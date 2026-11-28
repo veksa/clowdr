@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/apitest"
+	"github.com/veksa/clowdr/internal/deploy/fake"
 	"github.com/veksa/clowdr/internal/logs"
 )
 
@@ -344,6 +346,60 @@ services:
 	if got := images(); strings.Contains(got, ":v3") || !strings.Contains(got, ":v4") || !strings.Contains(got, ":v5") {
 		t.Fatalf("local images after gc --local:\n%s", got)
 	}
+}
+
+// A service with a migrate block builds and pushes its migrate image with the service's tag;
+// the server runs it before the release starts, and clowctl migrate runs it again.
+func TestDeployMigrate(t *testing.T) {
+	h := newHarness(t)
+	calls := installFakeDocker(t)
+	os.MkdirAll(filepath.Join(h.dir, "server"), 0o755)
+	os.WriteFile(filepath.Join(h.dir, "deploy.yml"), []byte(`
+project: shop
+envs:
+  prod: { context: test }
+services:
+  server:
+    path: server
+    port: 3000
+    health: { path: /health, interval: 1ms, timeout: 1s }
+    drain: 1ms
+    migrate:
+      dockerfile: Dockerfile.migrate
+      build: echo migrate > migrate.txt
+      build_args: { MODE: "${ENV}" }
+      timeout: 1m
+      memory: 128m
+`), 0o644)
+	t.Setenv("CLOWDR_TOKEN", h.srv.Project(t, "shop", "shop.example.com"))
+	h.srv.Docker.SetJob("clowdr.local/shop/server/migrate:v1", &fake.Job{Output: []string{"2 migrations applied"}})
+
+	out := h.ok("deploy", "server", "--tag", "v1")
+	contains(t, out, "2 migrations applied", "migrate (apply) done", "server r1 live")
+	if _, err := os.Stat(filepath.Join(h.dir, "server", "migrate.txt")); err != nil {
+		t.Fatal("the migrate build command did not run in the service directory")
+	}
+	host := strings.TrimPrefix(h.srv.URL, "http://")
+	ref := host + "/shop/server/migrate:v1"
+	contains(t, dockerCalls(t, calls), "-t "+ref, "Dockerfile.migrate", "--build-arg MODE=prod", "push "+ref)
+	runs := h.srv.Docker.JobRuns()
+	if len(runs) != 1 || runs[0].Memory != 128<<20 {
+		t.Fatalf("migrate runs: %+v", runs)
+	}
+	contains(t, h.ok("releases", "server"), "(migrated)")
+
+	contains(t, h.ok("migrate", "status", "server"), "migrate (status) done", "r1")
+	if runs := h.srv.Docker.JobRuns(); len(runs) != 2 || !slices.Contains(runs[1].Env, "CLOWDR_MIGRATE_ACTION=status") {
+		t.Fatalf("status run: %+v", runs)
+	}
+	contains(t, h.fails("migrate", "drop", "server"), "status or apply")
+	contains(t, h.fails("migrate", "status", "server", "--commit", "nope"), "7 characters")
+
+	// A failed migration fails the deploy and keeps r1.
+	h.srv.Docker.SetJob("clowdr.local/shop/server/migrate:v2", &fake.Job{Exit: 3, Output: []string{"P3018 migration failed"}})
+	contains(t, h.fails("deploy", "server", "--tag", "v2"), "exited with code 3", "P3018")
+	contains(t, h.ok("releases", "server"), "failed")
+	contains(t, h.ok("ps"), "r1")
 }
 
 func TestExecAndAccess(t *testing.T) {

@@ -91,30 +91,39 @@ func run(ctx context.Context, env []string, name string, args ...string) error {
 // buildImage runs the service's build command and docker build, returning the local tag.
 func (a *app) buildImage(ctx context.Context, d *config.Deploy, name, ref string) error {
 	s := d.Services[name]
-	dir := filepath.Join(d.Dir, filepath.FromSlash(s.Path))
-	if s.Build != "" {
-		cmdline := config.Expand(s.Build, a.env)
+	return a.dockerBuild(ctx, name, filepath.Join(d.Dir, filepath.FromSlash(s.Path)), s.Build, s.Dockerfile, s.Platform, s.BuildArgs, ref)
+}
+
+// buildMigrateImage builds the service's migrate image: the same context directory and
+// platform as the service, its own build command, Dockerfile and build args.
+func (a *app) buildMigrateImage(ctx context.Context, d *config.Deploy, name, ref string) error {
+	s := d.Services[name]
+	m := s.Migrate
+	return a.dockerBuild(ctx, name+" migrate", filepath.Join(d.Dir, filepath.FromSlash(s.Path)), m.Build, m.Dockerfile, s.Platform, m.BuildArgs, ref)
+}
+
+func (a *app) dockerBuild(ctx context.Context, name, dir, build, dockerfile, platform string, buildArgs map[string]string, ref string) error {
+	if build != "" {
+		cmdline := config.Expand(build, a.env)
 		fmt.Fprintf(a.err, "→ %s: %s\n", name, cmdline)
 		if err := shell(ctx, dir, cmdline, []string{"ENV=" + a.env}); err != nil {
 			return fmt.Errorf("build %s: %w", name, err)
 		}
 	}
-	dockerfile := s.Dockerfile
 	if dockerfile == "" {
 		dockerfile = "Dockerfile"
 	}
-	platform := s.Platform
 	if platform == "" {
 		platform = "linux/amd64"
 	}
 	args := []string{"build", "--platform", platform, "-f", filepath.Join(dir, filepath.FromSlash(dockerfile)), "-t", ref}
-	keys := make([]string, 0, len(s.BuildArgs))
-	for k := range s.BuildArgs {
+	keys := make([]string, 0, len(buildArgs))
+	for k := range buildArgs {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		args = append(args, "--build-arg", k+"="+config.Expand(s.BuildArgs[k], a.env))
+		args = append(args, "--build-arg", k+"="+config.Expand(buildArgs[k], a.env))
 	}
 	args = append(args, dir)
 	fmt.Fprintf(a.err, "→ %s: docker %s\n", name, strings.Join(args, " "))
@@ -149,8 +158,13 @@ func pushImage(ctx context.Context, ref, registryHost, project, token string) er
 }
 
 // usesDocker reports whether deploying s builds and pushes an image locally (anything but a
-// prebuilt image the server pulls).
+// prebuilt image the server pulls; a migrate image is always built).
 func usesDocker(s config.Service) bool {
+	return s.Image == "" || s.Build != "" || s.Dockerfile != "" || s.Migrate != nil
+}
+
+// buildsServiceImage reports whether the service image itself is built locally.
+func buildsServiceImage(s config.Service) bool {
 	return s.Image == "" || s.Build != "" || s.Dockerfile != ""
 }
 

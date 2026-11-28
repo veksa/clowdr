@@ -67,7 +67,13 @@ registry, stops the deploy. --allow-outdated deploys anyway and is recorded in t
 			} else if err := a.npmCheckDeploy(cmd.Context(), d); err != nil {
 				return err
 			}
-			if image == "" && slices.ContainsFunc(names, func(n string) bool { return usesDocker(d.Services[n]) }) {
+			migrates := slices.ContainsFunc(names, func(n string) bool { return d.Services[n].Migrate != nil })
+			if migrates {
+				if err := requireMigrate(cmd.Context(), t.client); err != nil {
+					return err
+				}
+			}
+			if (image == "" || migrates) && slices.ContainsFunc(names, func(n string) bool { return usesDocker(d.Services[n]) }) {
 				if err := requireLocalDocker(cmd.Context()); err != nil {
 					return err
 				}
@@ -79,20 +85,22 @@ registry, stops the deploy. --allow-outdated deploys anyway and is recorded in t
 			}
 			built := false
 			for _, name := range names {
-				ref, err := a.deployOne(cmd.Context(), d, t, name, noBuild, image, tag)
+				refs, err := a.deployOne(cmd.Context(), d, t, name, noBuild, image, tag)
 				if err != nil {
 					return err
 				}
-				if ref == "" || noGC {
-					continue
-				}
-				built = true
-				// The tag is always there, so the last colon is its, not a registry port's.
-				refs, err := pruneLocalImages(cmd.Context(), ref[:strings.LastIndex(ref, ":")], ref)
-				if err != nil {
-					fmt.Fprintf(a.err, "! %s: local images not cleaned: %v\n", name, err)
-				} else if len(refs) > 0 {
-					fmt.Fprintf(a.err, "→ %s: removed %d old local images\n", name, len(refs))
+				for _, ref := range refs {
+					if noGC {
+						break
+					}
+					built = true
+					// The tag is always there, so the last colon is its, not a registry port's.
+					old, err := pruneLocalImages(cmd.Context(), ref[:strings.LastIndex(ref, ":")], ref)
+					if err != nil {
+						fmt.Fprintf(a.err, "! %s: local images not cleaned: %v\n", name, err)
+					} else if len(old) > 0 {
+						fmt.Fprintf(a.err, "→ %s: removed %d old local images\n", name, len(old))
+					}
 				}
 			}
 			// Once per run, not per service: with the cache under the limit it is a no-op.
@@ -113,47 +121,63 @@ registry, stops the deploy. --allow-outdated deploys anyway and is recorded in t
 	return cmd
 }
 
-// deployOne returns the local image it built or pushed, empty when the server pulls one itself.
-func (a *app) deployOne(ctx context.Context, d *config.Deploy, t *target, name string, noBuild bool, image, tag string) (string, error) {
+// deployOne returns the local images it built or pushed (service, migrate), none when the
+// server pulls the service image itself and there is no migrate image.
+func (a *app) deployOne(ctx context.Context, d *config.Deploy, t *target, name string, noBuild bool, image, tag string) ([]string, error) {
 	sp, err := d.Spec(name, a.env)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	var ref string
+	var refs []string
 	s := d.Services[name]
 	dir := filepath.Join(d.Dir, filepath.FromSlash(s.Path))
 	req := api.DeployRequest{Spec: sp, Author: gitAuthor(), AllowOutdated: a.allowOutdated}
+	if tag == "" && (s.Migrate != nil || (image == "" && buildsServiceImage(s))) {
+		tag = versionTag(dir)
+	}
+	build := func(what, ref string, fn func() error) error {
+		if noBuild {
+			if err := exec.CommandContext(ctx, "docker", "image", "inspect", ref).Run(); err != nil {
+				return fmt.Errorf("--no-build: image %s is not built locally", ref)
+			}
+		} else if err := fn(); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.err, "→ %s: push %s\n", what, ref)
+		if err := pushImage(ctx, ref, t.client.Host(), t.project, t.client.Token); err != nil {
+			return fmt.Errorf("push %s: %w", what, err)
+		}
+		refs = append(refs, ref)
+		return nil
+	}
 	start := time.Now()
 	switch {
 	case image != "":
 		req.Image, req.Version = image, image
-	case !usesDocker(s):
+	case !buildsServiceImage(s):
 		req.Image, req.Version = s.Image, s.Image
 	default:
-		if tag == "" {
-			tag = versionTag(dir)
-		}
-		ref = fmt.Sprintf("%s/%s/%s:%s", t.client.Host(), t.project, name, tag)
-		if noBuild {
-			if err := exec.CommandContext(ctx, "docker", "image", "inspect", ref).Run(); err != nil {
-				return "", fmt.Errorf("--no-build: image %s is not built locally", ref)
-			}
-		} else if err := a.buildImage(ctx, d, name, ref); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(a.err, "→ %s: push %s\n", name, ref)
-		if err := pushImage(ctx, ref, t.client.Host(), t.project, t.client.Token); err != nil {
-			return "", fmt.Errorf("push %s: %w", name, err)
+		ref := fmt.Sprintf("%s/%s/%s:%s", t.client.Host(), t.project, name, tag)
+		if err := build(name, ref, func() error { return a.buildImage(ctx, d, name, ref) }); err != nil {
+			return nil, err
 		}
 		req.Tag, req.Version = tag, tag
+	}
+	// The migrate image carries the same tag; the server runs it before the new release starts.
+	if s.Migrate != nil {
+		ref := fmt.Sprintf("%s/%s/%s/migrate:%s", t.client.Host(), t.project, name, tag)
+		if err := build(name+" migrate", ref, func() error { return a.buildMigrateImage(ctx, d, name, ref) }); err != nil {
+			return nil, err
+		}
+		req.Migrate, req.MigrateTag = d.MigrateSpec(name), tag
 	}
 	fmt.Fprintf(a.err, "→ %s: deploy to %s (%s)\n", name, t.client.Server, a.env)
 	ev, err := t.client.Stream(ctx, "POST", api.Path("projects", t.project, "services", name, "deploy"), req, a.progress)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	fmt.Fprintf(a.err, "✓ %s r%d live in %s\n", name, ev.Release.ID, time.Since(start).Round(100*time.Millisecond))
-	return ref, nil
+	return refs, nil
 }
 
 func (a *app) applyCmd() *cobra.Command {
@@ -220,6 +244,42 @@ func (a *app) rollbackCmd() *cobra.Command {
 	return cmd
 }
 
+func (a *app) migrateCmd() *cobra.Command {
+	var commit string
+	cmd := &cobra.Command{
+		Use:   "migrate status|apply <service>",
+		Short: "Run the migrate image of the deployed release: status (read-only) or apply",
+		Long: `Runs the service's migrate image on the server, next to the service, with the env the
+service has now and CLOWDR_MIGRATE_ACTION=status|apply. By default the image of the current
+release runs; --commit picks the newest release of that commit whose image is still kept.
+A deploy runs apply on its own; this is for a check, or a retry after fixing the database.`,
+		Args:      cobra.ExactArgs(2),
+		ValidArgs: []string{"status", "apply"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			action, service := args[0], args[1]
+			if action != "status" && action != "apply" {
+				return fmt.Errorf("unknown action %q: status or apply", action)
+			}
+			t, err := a.target(true)
+			if err != nil {
+				return err
+			}
+			if err := requireMigrate(cmd.Context(), t.client); err != nil {
+				return err
+			}
+			req := api.MigrateRequest{Action: action, Version: commit, Author: gitAuthor()}
+			ev, err := t.client.Stream(cmd.Context(), "POST", api.Path("projects", t.project, "services", service, "migrate"), req, a.progress)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(a.err, "✓ %s: migrate %s of r%d (%s) done\n", service, action, ev.Release.ID, ev.Release.Version)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&commit, "commit", "", "run the migrate image of this commit (7+ characters) instead of the current release")
+	return cmd
+}
+
 func (a *app) releasesCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "releases <service>",
@@ -249,6 +309,9 @@ func (a *app) releasesCmd() *cobra.Command {
 				}
 				if r.AllowOutdated {
 					status += " (allow-outdated)"
+				}
+				if r.Migrated {
+					status += " (migrated)"
 				}
 				fmt.Fprintf(w, "r%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Version, status, r.Author, ago(r.Created), dur, firstLine(r.Error))
 			}
@@ -1153,6 +1216,19 @@ func hostLine(h monitor.Host) string {
 		s += fmt.Sprintf(", swap %s used of %s", used, human(h.SwapTotal))
 	}
 	return s + fmt.Sprintf(", disk %s free of %s", human(h.DiskFree), human(h.DiskTotal))
+}
+
+// requireMigrate refuses to deploy a service with a migrate block to a server that cannot run
+// it: deploying the service without its migrations would put it ahead of its database.
+func requireMigrate(ctx context.Context, c *api.Client) error {
+	var v api.Version
+	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
+		return err
+	}
+	if !slices.Contains(v.Features, api.FeatureMigrate) {
+		return fmt.Errorf("clowdrd %s cannot run migrations (needs 0.7.0 or newer): upgrade the server first", v.Version)
+	}
+	return nil
 }
 
 // confirmAllowOutdated reports whether the server lists the allow-outdated feature. The field is
