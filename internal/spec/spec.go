@@ -58,6 +58,9 @@ type Volume struct {
 	RO     bool   `json:"ro,omitempty"`
 }
 
+// MaxMemory is the largest memory limit of one replica, 1 TiB.
+const MaxMemory = 1 << 40
+
 const (
 	SwitchStartFirst = ""
 	SwitchStopFirst  = "stop-first"
@@ -132,6 +135,10 @@ func (s *Service) Validate() error {
 	}
 	if s.Replicas < 0 || s.Replicas > 32 {
 		return errf("replicas must be between 0 and 32")
+	}
+	// Quotas sum replicas × memory: a bound keeps that sum from wrapping around.
+	if s.Memory < 0 || s.Memory > MaxMemory {
+		return errf("memory must be between 0 and 1024g")
 	}
 	switch s.Switch {
 	case SwitchStartFirst, SwitchStopFirst:

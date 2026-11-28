@@ -328,6 +328,12 @@ func TestQuotaAndStopFirst(t *testing.T) {
 	if _, err := f.deploy(t, "v4", unlimited); err == nil || !strings.Contains(err.Error(), "memory is required") {
 		t.Fatalf("memory 0 under a quota: %v", err)
 	}
+	// replicas × memory must not wrap around past the quota.
+	wrap := serverSpec()
+	wrap.Replicas, wrap.Memory = 2, 1<<63-1
+	if _, err := f.deploy(t, "v5", wrap); err == nil {
+		t.Fatal("2 × the largest memory got under a 150m quota")
+	}
 	// Containers are capped and hardened.
 	c := f.d.ByName["shop-server-r1-1"].Config
 	if c.Pids != 1024 || !c.Hardened {
