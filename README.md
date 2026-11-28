@@ -124,6 +124,7 @@ clowctl diff -e prod                   # deploy.yml vs the server; clowctl apply
 clowctl ps -e prod
 clowctl logs api -f -e prod
 clowctl rollback api -e prod
+clowctl migrate status api -e prod     # with a migrate block: run its image read-only
 ```
 
 Images are always built by a local docker engine (Docker Desktop on Windows and macOS, or
@@ -152,6 +153,7 @@ also trims the docker build cache to `--keep-cache` (20GB). `--no-gc` skips the 
 | `max_body`, `timeout`, `nginx_extra` | nginx limits; raw snippet (only if the admin allowed it): headers, `proxy_*` tuning, `return`/`rewrite`/`set`, `location`/`if` blocks; `proxy_pass` only to `http://<project>__<service>`; file directives (`root`, `alias`, `include`, logs, certificates) are refused |
 | `volumes` | named volumes `name:/path[:ro]`, never removed automatically |
 | `env` | names whose values are set with `clowctl env set` |
+| `migrate` | `{dockerfile, build, build_args, command, user, timeout, memory}`: a migrate image built and pushed with the service and run on the server before the new release starts; a failure keeps the old release serving ([docs/migrations.md](docs/migrations.md)) |
 | `uses`, `expose_to` | addons the service sees; projects whose network the service joins, so their services reach it as `<project>-<service>` |
 | `accept_from` (top level) | projects allowed to join this project's network with `expose_to`; without it their deploy is refused, and dropping a project from the list disconnects its running containers |
 | `analytics` (top level) | product analytics: the S3 archive, the Telegram digest and install notifications, who counts as a test person ([docs/analytics.md](docs/analytics.md)); `clowctl apply` sends it |
@@ -237,13 +239,15 @@ the marketplace name, the zip format and access: [docs/plugins.md](docs/plugins.
 
 1. `build` and `docker build --platform linux/amd64` run on your machine.
 2. `docker push` sends only the layers the server does not have yet.
-3. clowdrd starts the new containers next to the old ones and waits until `health` answers.
+3. With a `migrate` block, clowdrd runs the migrate image once and waits for exit 0; anything
+   else fails the deploy here, with the old release untouched ([docs/migrations.md](docs/migrations.md)).
+4. clowdrd starts the new containers next to the old ones and waits until `health` answers.
    If health fails, the new containers are removed and the old ones keep serving.
-4. The nginx upstream switches (`nginx -t`, then a graceful reload). nginx resolves container
+5. The nginx upstream switches (`nginx -t`, then a graceful reload). nginx resolves container
    names only after a reload, so the new containers first serve next to the old ones for a
    second, until nginx has their addresses, and then take the traffic alone. The old containers
    are drained and removed.
-5. The current and previous images are kept for an instant rollback; older ones are removed.
+6. The current and previous images are kept for an instant rollback; older ones are removed.
 
 When there is not enough memory for two copies (or with `switch: stop-first`), the old copy is
 stopped first and started again if the new one fails.
