@@ -57,6 +57,10 @@ clowctl migrate status api -e prod --commit 1a2b3c4 # the image of an older rele
 the migrate image of the current release (or of the newest kept release of `--commit`) with the
 env the service has now. `apply` is recorded in `clowctl events`; `status` is not.
 
+A migrate run reports its own result: a failure (a non-zero exit, a timeout, an OOM kill) is the
+error of the deploy or of `clowctl migrate`. The monitor ignores migrate containers, so their exits
+are never `crash`, `oom` or `restart-loop` events and send no alert.
+
 ## The image contract
 
 | | |
