@@ -146,6 +146,10 @@ func (s *Server) traceOne(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, TraceDetail{Summary: trace.Summarize(id, rs), Records: rs})
 }
 
+// maxTraceRecords caps the records one trace-records request collects before it sends them:
+// they are merged in memory, and a long range of a busy project holds more than the host has.
+var maxTraceRecords = 10000
+
 // traceRecords streams raw records: GET /v1/projects/{project}/trace-records.
 func (s *Server) traceRecords(w http.ResponseWriter, r *http.Request) {
 	keys, ok := s.traceStreams(w, r)
@@ -163,6 +167,9 @@ func (s *Server) traceRecords(w http.ResponseWriter, r *http.Request) {
 		tail, _ = strconv.Atoi(v)
 	} else if !since.IsZero() {
 		tail = 0
+	}
+	if tail <= 0 || tail > maxTraceRecords {
+		tail = maxTraceRecords
 	}
 	f := traceFilter(r)
 	match := func(k logs.Key, l logs.Line) (trace.Record, bool) {

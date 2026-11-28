@@ -129,6 +129,14 @@ func TestTraces(t *testing.T) {
 	if got := records("tail=2"); len(got) != 2 || got[1].Name != "server.boot" {
 		t.Fatalf("records tail: %+v", got)
 	}
+	// A time range or a tail of its own never buffers more than maxTraceRecords.
+	defer func(n int) { maxTraceRecords = n }(maxTraceRecords)
+	maxTraceRecords = 3
+	for _, q := range []string{"since=1h", "tail=0", "tail=-1", "tail=1000"} {
+		if got := records(q); len(got) != 3 || got[2].Name != "server.boot" {
+			t.Fatalf("records %s: %d records, want the newest 3", q, len(got))
+		}
+	}
 
 	// Another project cannot read these traces.
 	other := e.projectClient(t, "blog", "example.org")
