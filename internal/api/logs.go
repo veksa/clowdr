@@ -161,9 +161,14 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	}
 	key := logs.Key{Project: project, Kind: logs.KindApp, Name: service}
 	toLine := func(l logs.Line) LogLine {
+		c := fmt.Sprintf("%s-%s-r%d-%d", project, service, l.R, l.I)
+		if l.I == 0 {
+			// Replicas count from 1: replica 0 is the release's migrate run.
+			c = fmt.Sprintf("%s-%s-r%d-migrate", project, service, l.R)
+		}
 		return LogLine{
 			Time:      l.Time().UTC().Format(time.RFC3339Nano),
-			Container: fmt.Sprintf("%s-%s-r%d-%d", project, service, l.R, l.I),
+			Container: c,
 			Stderr:    l.E,
 			Line:      l.L,
 		}

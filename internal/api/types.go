@@ -20,6 +20,19 @@ type DeployRequest struct {
 	// AllowOutdated is recorded in the release: the client skipped its check of locked private
 	// packages. Sent only to servers with FeatureAllowOutdated (older ones refuse unknown fields).
 	AllowOutdated bool `json:"allow_outdated,omitempty"`
+	// Migrate runs the service's migrate image, pushed as <project>/<service>/migrate:<MigrateTag>,
+	// before the new release starts. Its Image is set by the server. Sent only to servers with
+	// FeatureMigrate.
+	Migrate    *spec.Migrate `json:"migrate,omitempty"`
+	MigrateTag string        `json:"migrate_tag,omitempty"`
+}
+
+// MigrateRequest runs a deployed release's migrate image (clowctl migrate).
+type MigrateRequest struct {
+	Action string `json:"action"` // status | apply
+	// Version picks the newest release of that git commit (7+ characters); empty = current.
+	Version string `json:"version,omitempty"`
+	Author  string `json:"author,omitempty"`
 }
 
 // Features a server may list in Version.Features.
@@ -28,6 +41,8 @@ const (
 	FeatureAllowOutdated = "allow-outdated"
 	// FeaturePlugins is the Claude Code plugin marketplace at /plugins/ (clowdrd 0.5.0).
 	FeaturePlugins = "plugins"
+	// FeatureMigrate is the migrate step of a deploy and clowctl migrate (clowdrd 0.7.0).
+	FeatureMigrate = "migrate"
 )
 
 type RollbackRequest struct {

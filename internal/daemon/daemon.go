@@ -133,6 +133,10 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		logStore.RenameProject(old, name)
 	}
 	eng.LogConfig = fluentdLogConfig
+	// Migrate output is masked by the engine and stored as replica 0 of its release.
+	eng.MigrateLog = func(project, service string, release uint64, stderr bool, line string) {
+		logStore.Append(logs.Key{Project: project, Kind: logs.KindApp, Name: service}, logs.Line{T: time.Now().UnixNano(), R: release, E: stderr, L: line})
+	}
 	events := &monitor.Events{Logs: logStore}
 	if tg := plat.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {
 		events.Alert = (&notify.Telegram{Token: tg.Token, ChatID: tg.ChatID, Log: log}).Send

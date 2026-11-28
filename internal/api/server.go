@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	a("GET /v1/projects/{project}/services/{service}", s.getService)
 	a("DELETE /v1/projects/{project}/services/{service}", s.removeService)
 	a("POST /v1/projects/{project}/services/{service}/deploy", s.deploy)
+	a("POST /v1/projects/{project}/services/{service}/migrate", s.migrate)
 	a("POST /v1/projects/{project}/services/{service}/rollback", s.rollback)
 	a("POST /v1/projects/{project}/services/{service}/restart", s.restart)
 	a("POST /v1/projects/{project}/services/{service}/stop", s.stop)
@@ -247,7 +248,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	v := Version{Version: s.Version, Registry: s.RegistryKind, Principal: principal(r).Name()}
-	v.Features = append(v.Features, FeatureAllowOutdated)
+	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate)
 	if s.NPM != nil {
 		v.Features = append(v.Features, FeatureNPM, FeaturePlugins)
 	}
@@ -619,10 +620,57 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, err.Error())
 		return
 	}
+	var migrate *spec.Migrate
+	switch {
+	case req.Migrate == nil && req.MigrateTag != "":
+		writeErr(w, 400, "migrate_tag without migrate")
+		return
+	case req.Migrate != nil:
+		m := *req.Migrate
+		if m.Image != "" {
+			writeErr(w, 400, "migrate.image is set by the server: send migrate_tag")
+			return
+		}
+		if !registry.ValidTag(req.MigrateTag) {
+			writeErr(w, 400, "invalid or missing migrate_tag")
+			return
+		}
+		m.Image = deploy.MigrateImage(project, service, req.MigrateTag)
+		m.Defaults()
+		if err := m.Validate(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		migrate = &m
+	}
 	s.stream(w, r, func(ctx context.Context, p deploy.Progress) (*store.Release, error) {
 		rel, err := s.Engine.Deploy(ctx, deploy.Request{
 			Project: project, Spec: req.Spec, Image: image, Version: req.Version, Author: author(r, req.Author),
-			AllowOutdated: req.AllowOutdated,
+			AllowOutdated: req.AllowOutdated, Migrate: migrate, RunMigrate: migrate != nil,
+		}, p)
+		return &rel, err
+	})
+}
+
+// migrate runs a deployed release's migrate image (clowctl migrate status|apply): the same
+// project token as a deploy, and only an image this project pushed for that release.
+func (s *Server) migrate(w http.ResponseWriter, r *http.Request) {
+	var req MigrateRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Action != deploy.MigrateStatus && req.Action != deploy.MigrateApply {
+		writeErr(w, 400, "action must be status or apply")
+		return
+	}
+	project, service := r.PathValue("project"), r.PathValue("service")
+	if _, err := s.Store.Service(project, service); err != nil {
+		writeErr(w, errStatus(err), "service not found")
+		return
+	}
+	s.stream(w, r, func(ctx context.Context, p deploy.Progress) (*store.Release, error) {
+		rel, err := s.Engine.Migrate(ctx, deploy.MigrateRequest{
+			Project: project, Service: service, Action: req.Action, Version: req.Version, Author: author(r, req.Author),
 		}, p)
 		return &rel, err
 	})
@@ -726,7 +774,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 				p("%s: redeploying r%d with the new spec", sp.Name, rel.ID)
 				if _, err := s.Engine.Deploy(ctx, deploy.Request{
 					Project: project, Spec: sp, Image: rel.Image, Digest: rel.Digest,
-					Version: rel.Version, Author: author(r, req.Author),
+					Version: rel.Version, Author: author(r, req.Author), Migrate: rel.Migrate,
 				}, p); err != nil {
 					return nil, err
 				}

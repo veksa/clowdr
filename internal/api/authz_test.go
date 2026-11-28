@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/veksa/clowdr/internal/npm"
 	"github.com/veksa/clowdr/internal/spec"
@@ -42,6 +43,7 @@ var routes = []struct {
 	{"GET /v1/projects/{project}/services/{service}", false},
 	{"DELETE /v1/projects/{project}/services/{service}", false},
 	{"POST /v1/projects/{project}/services/{service}/deploy", false},
+	{"POST /v1/projects/{project}/services/{service}/migrate", false},
 	{"POST /v1/projects/{project}/services/{service}/rollback", false},
 	{"POST /v1/projects/{project}/services/{service}/restart", false},
 	{"POST /v1/projects/{project}/services/{service}/stop", false},
@@ -197,6 +199,12 @@ func TestErrorStatuses(t *testing.T) {
 		// another project's pushed image, by name or by image ID
 		{"POST", "/v1/projects/shop/services/server/deploy", DeployRequest{Spec: spec.Service{Name: "server", Port: 3000}, Image: "clowdr.local/blog/server:v1"}, 403},
 		{"POST", "/v1/projects/shop/services/server/deploy", DeployRequest{Spec: spec.Service{Name: "server", Port: 3000}, Image: "64d5d9"}, 403},
+		// the migrate image is named by the server from migrate_tag, never by the client
+		{"POST", "/v1/projects/shop/services/server/deploy", DeployRequest{Spec: spec.Service{Name: "server", Port: 3000}, Tag: "v1", MigrateTag: "v1"}, 400},
+		{"POST", "/v1/projects/shop/services/server/deploy", DeployRequest{Spec: spec.Service{Name: "server", Port: 3000}, Tag: "v1", Migrate: &spec.Migrate{Image: "clowdr.local/blog/server/migrate:v1"}, MigrateTag: "v1"}, 400},
+		{"POST", "/v1/projects/shop/services/server/deploy", DeployRequest{Spec: spec.Service{Name: "server", Port: 3000}, Tag: "v1", Migrate: &spec.Migrate{}, MigrateTag: "../x"}, 400},
+		{"POST", "/v1/projects/shop/services/server/deploy", DeployRequest{Spec: spec.Service{Name: "server", Port: 3000}, Tag: "v1", Migrate: &spec.Migrate{Timeout: 10 * time.Hour}, MigrateTag: "v1"}, 400},
+		{"POST", "/v1/projects/shop/services/server/migrate", MigrateRequest{Action: "drop"}, 400},
 		{"POST", "/v1/projects", ProjectRequest{Name: "Bad Name"}, 400},
 		{"POST", "/v1/projects", ProjectRequest{Name: "blog", Domains: []string{"example.com"}}, 409},
 	} {
@@ -216,6 +224,7 @@ func TestErrorStatuses(t *testing.T) {
 		want string
 	}{
 		{"/v1/projects/shop/services/nope/rollback", RollbackRequest{}, "not found"},
+		{"/v1/projects/shop/services/nope/migrate", MigrateRequest{Action: "status"}, "not found"},
 		{"/v1/projects/shop/services/nope/restart", nil, "not found"},
 		{"/v1/projects/shop/services/nope/scale", ScaleRequest{Replicas: 2}, "not found"},
 	} {
