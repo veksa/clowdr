@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/monitor"
 )
@@ -69,7 +70,7 @@ func timeParams(r *http.Request) (since, until time.Time, err error) {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			return t, nil
 		}
-		d, err := parseAgo(v)
+		d, err := config.ParseDuration(v)
 		if err != nil {
 			return time.Time{}, fmt.Errorf("bad time %q: use 2h, 30m, 7d or RFC 3339", v)
 		}
@@ -81,14 +82,6 @@ func timeParams(r *http.Request) (since, until time.Time, err error) {
 	}
 	until, err = parse(q.Get("until"))
 	return
-}
-
-func parseAgo(v string) (time.Duration, error) {
-	if n, ok := strings.CutSuffix(v, "d"); ok {
-		days, err := strconv.Atoi(n)
-		return time.Duration(days) * 24 * time.Hour, err
-	}
-	return time.ParseDuration(v)
 }
 
 // grepMatcher accepts a regular expression; grep-style "\|" alternation works too.

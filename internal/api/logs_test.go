@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,4 +97,18 @@ func shopSpec() spec.Service {
 	s := svcSpec()
 	s.Domains = []string{"api.example.com"}
 	return s
+}
+
+func TestTimeParamsRejectsOverflowAndNegative(t *testing.T) {
+	for _, v := range []string{"213504d", "-2h", "-1d", "7x"} {
+		r := httptest.NewRequest("GET", "/?since="+v, nil)
+		if _, _, err := timeParams(r); err == nil {
+			t.Errorf("since=%s accepted", v)
+		}
+	}
+	r := httptest.NewRequest("GET", "/?since=7d&until=2h", nil)
+	since, until, err := timeParams(r)
+	if err != nil || time.Since(since) < 7*24*time.Hour-time.Minute || time.Since(until) < 2*time.Hour-time.Minute {
+		t.Fatalf("since=7d until=2h: %v %v %v", since, until, err)
+	}
 }

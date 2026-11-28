@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/metric"
 )
@@ -58,7 +59,7 @@ func (s *Server) metricQuery(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	step := time.Hour
 	if v := q.Get("step"); v != "" {
-		d, err := parseAgo(v)
+		d, err := config.ParseDuration(v)
 		if err != nil || d < time.Minute {
 			writeErr(w, 400, "step: a duration of at least 1m, e.g. 5m, 1h, 1d")
 			return
