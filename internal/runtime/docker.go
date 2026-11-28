@@ -165,6 +165,9 @@ type ImageInspect struct {
 	RepoTags    []string
 	RepoDigests []string
 	Size        int64
+	Config      struct {
+		User string // USER of the image, "" = root
+	}
 }
 
 func (d *Docker) ImageInspect(ctx context.Context, ref string) (ImageInspect, error) {
@@ -253,6 +256,10 @@ type ContainerConfig struct {
 	Pids     int64
 	NanoCPUs int64
 	Hardened bool
+	// User overrides the image's USER; DropAllCaps drops every capability (one-off jobs that
+	// need none), on top of what Hardened does.
+	User        string
+	DropAllCaps bool
 }
 
 type Mount struct {
@@ -304,6 +311,9 @@ func (d *Docker) ContainerCreate(ctx context.Context, c ContainerConfig) (string
 		host["CapDrop"] = []string{"NET_RAW"}
 		host["SecurityOpt"] = []string{"no-new-privileges"}
 	}
+	if c.DropAllCaps {
+		host["CapDrop"] = []string{"ALL"}
+	}
 	exposed := map[string]struct{}{}
 	if len(c.Ports) > 0 {
 		pb := map[string][]map[string]string{}
@@ -329,6 +339,9 @@ func (d *Docker) ContainerCreate(ctx context.Context, c ContainerConfig) (string
 	}
 	if len(c.Cmd) > 0 {
 		body["Cmd"] = c.Cmd
+	}
+	if c.User != "" {
+		body["User"] = c.User
 	}
 	if c.Network != "" {
 		host["NetworkMode"] = c.Network
