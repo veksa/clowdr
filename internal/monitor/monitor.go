@@ -328,6 +328,14 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 	if project == "" {
 		return
 	}
+	switch role {
+	case "service", "addon":
+	default:
+		// One-off containers (runtime.RoleMigrate) report their own result: an exit, even an
+		// OOM kill, is the run's outcome, not a crash, and the same name starting again on each
+		// run is not a restart loop.
+		return
+	}
 	switch ev.Action {
 	case "oom":
 		// Docker may report it before or after the "die" of the same exit.

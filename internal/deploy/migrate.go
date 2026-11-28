@@ -23,7 +23,7 @@ const (
 )
 
 // RoleMigrate labels one-off migrate containers (runtime.LabelRole).
-const RoleMigrate = "migrate"
+const RoleMigrate = runtime.RoleMigrate
 
 // ErrMigrate marks a migrate run that failed: a non-zero exit, a timeout or an OOM kill.
 var ErrMigrate = errors.New("migration failed")

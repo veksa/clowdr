@@ -28,9 +28,13 @@ const (
 	LabelService = "clowdr.service"
 	LabelRelease = "clowdr.release"
 	LabelReplica = "clowdr.replica"
-	LabelRole    = "clowdr.role" // service | nginx | addon
+	LabelRole    = "clowdr.role" // service | nginx | addon | migrate
 	LabelAddon   = "clowdr.addon"
 )
+
+// RoleMigrate is the role of a one-off migrate container: it runs to an exit and reports its
+// result itself, so its exits are not crashes.
+const RoleMigrate = "migrate"
 
 var ErrNotFound = errors.New("not found")
 

@@ -583,3 +583,47 @@ func TestOOMKilled(t *testing.T) {
 		}
 	}
 }
+
+// A migrate container runs once and exits; its result goes through the migrate run (the
+// deploy error, an apply event), never through the crash watcher.
+func TestMigrateContainersAreNotCrashes(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const name = "shop-api-r1-migrate"
+	migrate := func(action string, attrs ...string) runtime.Event {
+		return ev(action, name, 1, append([]string{runtime.LabelRole, runtime.RoleMigrate, runtime.LabelReplica, ""}, attrs...)...)
+	}
+	run := func(exit string, oom bool) {
+		f.m.handle(ctx, migrate("start"))
+		if oom {
+			f.m.handle(ctx, migrate("oom"))
+		}
+		f.m.handle(ctx, migrate("die", "exitCode", exit))
+		f.m.handle(ctx, migrate("destroy"))
+	}
+	// A deploy's migrate step and a few clowctl migrate runs: the same name starts again each
+	// time, which must not look like a restart loop.
+	for range 5 {
+		run("0", false)
+	}
+	run("1", false)
+	run("137", true)
+	f.d.mu.Lock()
+	f.d.oomKilled = map[string]bool{name: true}
+	f.d.mu.Unlock()
+	run("137", false)
+	f.m.flushPending()
+	if got := f.sent(); len(got) != 0 {
+		t.Fatalf("alerts for migrate runs: %q", got)
+	}
+	var kinds []string
+	f.m.Events.Read("shop", logs.Query{}, func(e Event) { kinds = append(kinds, e.Kind) })
+	if len(kinds) != 0 {
+		t.Fatalf("events for migrate runs: %v", kinds)
+	}
+	// The service's own crash is still reported.
+	f.m.handle(ctx, ev("die", "shop-api-r1-1", 1, "exitCode", "2"))
+	if got := f.sent(); len(got) != 1 || !strings.Contains(got[0], "shop-api-r1-1 exited with code 2") {
+		t.Fatalf("service crash: %q", got)
+	}
+}
