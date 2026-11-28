@@ -135,6 +135,15 @@ func TestUnits(t *testing.T) {
 	if _, err := ParseDuration("-1s"); err == nil {
 		t.Error("negative duration accepted")
 	}
+	// Days past what a Duration holds would wrap around into a short or negative one.
+	for _, in := range []string{"106752d", "213504d"} {
+		if d, err := ParseDuration(in); err == nil {
+			t.Errorf("ParseDuration(%q) = %v, want an error", in, d)
+		}
+	}
+	if _, err := ParseBytes("9000000000g"); err == nil {
+		t.Error("a size past int64 accepted")
+	}
 	if FormatBytes(450<<20) != "450m" {
 		t.Error(FormatBytes(450 << 20))
 	}
