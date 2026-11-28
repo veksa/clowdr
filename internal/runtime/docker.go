@@ -478,6 +478,10 @@ func Demux(r io.Reader, fn func(stderr bool, line string)) error {
 	}
 }
 
+// maxExecOutput caps what Exec keeps of a command's output: clowdrd holds it in memory to
+// answer with one JSON, and a command printing without end would take the host's memory.
+const maxExecOutput = 4 << 20
+
 // Exec runs cmd in a container and returns combined output and exit code.
 func (d *Docker) Exec(ctx context.Context, id string, cmd []string) (string, int, error) {
 	var created struct{ Id string }
@@ -492,10 +496,18 @@ func (d *Docker) Exec(ctx context.Context, id string, cmd []string) (string, int
 		return "", -1, err
 	}
 	var out strings.Builder
-	err = Demux(resp.Body, func(_ bool, line string) { out.WriteString(line + "\n") })
+	body := &io.LimitedReader{R: resp.Body, N: maxExecOutput}
+	err = Demux(body, func(_ bool, line string) {
+		if out.Len()+len(line)+1 <= maxExecOutput {
+			out.WriteString(line + "\n")
+		}
+	})
 	resp.Body.Close()
 	if err != nil {
 		return out.String(), -1, err
+	}
+	if body.N <= 0 {
+		return out.String(), -1, fmt.Errorf("the output is larger than %d MiB: write it to a file in the container instead", maxExecOutput>>20)
 	}
 	var st struct{ ExitCode int }
 	if err := d.call(ctx, "GET", "/exec/"+created.Id+"/json", nil, nil, &st); err != nil {
