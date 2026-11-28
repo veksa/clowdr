@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -146,5 +147,42 @@ func TestSyslogServer(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Secrets in a query string never reach the store: the access log's uri and referrer and
+// nginx's error lines keep the parameter's name, not its value.
+func TestSyslogRedactsQuerySecrets(t *testing.T) {
+	s := newStore(t)
+	var seen []string
+	c := &Collector{Store: s, OnLine: func(_ Key, l Line) { seen = append(seen, l.L) }}
+	now := time.Now()
+	access := `{"host":"qt.example","method":"GET","uri":"/v1/chat?api_key=qtk_live_123&lang=en&X-Amz-Signature=abc123&code=4/0Ab#x",` +
+		`"status":200,"ref":"https://app.example/cb?state=s1&access_token=tok456&Password=hunter2","ua":"curl"}`
+	c.Syslog(SyslogTag("qt"), Record{Time: now, Line: access})
+	c.Syslog("nginx", Record{Time: now, Stderr: true,
+		Line: `upstream timed out, request: "GET /x?token=tok789&page=2 HTTP/1.1", referrer: "https://a.example/?client_secret=cs1"`})
+	want := []string{
+		`{"host":"qt.example","method":"GET","uri":"/v1/chat?api_key=<redacted>&lang=en&X-Amz-Signature=<redacted>&code=<redacted>#x",` +
+			`"status":200,"ref":"https://app.example/cb?state=s1&access_token=<redacted>&Password=<redacted>","ua":"curl"}`,
+		`upstream timed out, request: "GET /x?token=<redacted>&page=2 HTTP/1.1", referrer: "https://a.example/?client_secret=<redacted>"`,
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("seen %q", seen)
+	}
+	for i := range want {
+		if seen[i] != want[i] {
+			t.Errorf("line %d:\n got %s\nwant %s", i, seen[i], want[i])
+		}
+	}
+	s.FlushAll()
+	for _, k := range []Key{{"qt", KindAccess, "_"}, {Platform, KindNginx, "_"}} {
+		for _, l := range lines(s, k, Query{}) {
+			for _, leak := range []string{"qtk_live_123", "abc123", "4/0Ab", "tok456", "hunter2", "tok789", "cs1"} {
+				if strings.Contains(l, leak) {
+					t.Errorf("%s stored: %s", leak, l)
+				}
+			}
+		}
 	}
 }

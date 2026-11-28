@@ -2,6 +2,7 @@ package logs
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -68,8 +69,23 @@ func (c *Collector) Forward(tag string, r Record) {
 	c.emit(Key{parts[0], kind, parts[1]}, Line{T: r.Time.UnixNano(), R: rel, I: rep, E: r.Stderr, L: r.Line})
 }
 
-// Syslog handles a line from nginx.
+// querySecret matches a secret query parameter in a URI, a referrer or nginx's request line;
+// group 1 is the name and its "=", kept so the log still shows which parameter was sent.
+var querySecret = regexp.MustCompile(`(?i)([?&;](?:[\w.-]*(?:token|secret|password|passwd|signature|credential|key)|code|sig|otp|auth)=)[^&#;"'\s\\]+`)
+
+// RedactQuery masks the values of secret query parameters (api_key, token, code, signature,
+// X-Amz-Credential, password, …) wherever a URL sits in the line.
+func RedactQuery(line string) string {
+	if !strings.ContainsAny(line, "?&;") {
+		return line
+	}
+	return querySecret.ReplaceAllString(line, "${1}<redacted>")
+}
+
+// Syslog handles a line from nginx. URLs in it carry what clients put in query strings, so
+// secret parameter values are masked before anything is stored.
 func (c *Collector) Syslog(tag string, r Record) {
+	r.Line = RedactQuery(r.Line)
 	if p, ok := strings.CutPrefix(tag, "access_"); ok {
 		project := p
 		if c.Projects != nil {
