@@ -21,6 +21,8 @@ import (
 //     deploy stopped them, or the host rebooted), and stopped for services that are stopped.
 //   - Containers of the previous release are drained: the switch happened, the drain did not.
 //   - What still carries a project's old name after a rename is removed: traffic has moved.
+//   - Migrate containers are removed: their run was cut off with the deploy that ran it, and
+//     that release is failed above.
 func (e *Engine) Recover(ctx context.Context) error {
 	projects, err := e.Store.Projects()
 	if err != nil {
@@ -32,6 +34,7 @@ func (e *Engine) Recover(ctx context.Context) error {
 			e.finishRename(ctx, p.RenamedFrom, p.Name)
 		}
 	}
+	e.removeMigrateContainers(ctx)
 	svcs, err := e.Store.Services("")
 	if err != nil {
 		return err

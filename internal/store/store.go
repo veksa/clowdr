@@ -87,7 +87,12 @@ type Release struct {
 	// AllowOutdated is set when the deploy skipped the check of locked private packages
 	// (clowctl deploy --allow-outdated).
 	AllowOutdated bool `json:"allow_outdated,omitempty"`
-	// ImageRemoved is set when GC deleted the image; a failed release keeps its status.
+	// Migrate is the release's migrate image and its limits; Migrated is set when this release
+	// ran it (rollback, restart and apply carry it without running it).
+	Migrate  *spec.Migrate `json:"migrate,omitempty"`
+	Migrated bool          `json:"migrated,omitempty"`
+	// ImageRemoved is set when GC deleted the image (and the migrate image); a failed release
+	// keeps its status.
 	ImageRemoved bool      `json:"image_removed,omitempty"`
 	Created      time.Time `json:"created"`
 	Finished     time.Time `json:"finished,omitzero"`

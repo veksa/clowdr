@@ -233,6 +233,13 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 			r.ImageRemoved = r.ImageRemoved || removed[r.Image]
 			r.Image = ref
 		}
+		if r.Migrate != nil {
+			if ref, ok := refs[r.Migrate.Image]; ok {
+				m := *r.Migrate
+				m.Image = ref
+				r.Migrate = &m
+			}
+		}
 		r.Containers = containers[r.ID]
 	})
 	if err != nil {
@@ -246,7 +253,7 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 		ctx := context.WithoutCancel(ctx)
 		if rerr := e.Store.RenameProject(name, old, func(r *store.Release) {
 			if s, ok := saved[r.ID]; ok {
-				r.Image, r.Containers, r.ImageRemoved = s.Image, s.Containers, s.ImageRemoved
+				r.Image, r.Containers, r.ImageRemoved, r.Migrate = s.Image, s.Containers, s.ImageRemoved, s.Migrate
 			}
 		}); rerr != nil {
 			return errors.Join(err, rerr)
@@ -482,28 +489,34 @@ func (e *Engine) retagImages(ctx context.Context, old, name string, svcs []store
 		}
 		for _, r := range rels {
 			saved[r.ID] = r
-			if _, seen := refs[r.Image]; seen {
-				continue
+			images := []string{r.Image}
+			if r.Migrate != nil {
+				images = append(images, r.Migrate.Image)
 			}
-			rest, ok := strings.CutPrefix(r.Image, prefix)
-			if !ok {
-				refs[r.Image] = r.Image // pulled from a registry: the name does not change
-				continue
-			}
-			ref := registry.ImagePrefix + name + "/" + rest
-			refs[r.Image] = ref
-			if r.ImageRemoved {
-				continue
-			}
-			if err := e.Docker.ImageTag(ctx, r.Image, ref); err != nil {
-				if errors.Is(err, runtime.ErrNotFound) {
-					removed[r.Image] = true
+			for _, img := range images {
+				if _, seen := refs[img]; seen {
 					continue
 				}
-				return nil, nil, nil, fmt.Errorf("tag %s: %w", r.Image, err)
+				rest, ok := strings.CutPrefix(img, prefix)
+				if !ok {
+					refs[img] = img // pulled from a registry: the name does not change
+					continue
+				}
+				ref := registry.ImagePrefix + name + "/" + rest
+				refs[img] = ref
+				if r.ImageRemoved {
+					continue
+				}
+				if err := e.Docker.ImageTag(ctx, img, ref); err != nil {
+					if errors.Is(err, runtime.ErrNotFound) {
+						removed[img] = true
+						continue
+					}
+					return nil, nil, nil, fmt.Errorf("tag %s: %w", img, err)
+				}
+				*tagged = append(*tagged, ref)
+				e.Pushed(ref) // GC keeps it until the state knows about it
 			}
-			*tagged = append(*tagged, ref)
-			e.Pushed(ref) // GC keeps it until the state knows about it
 		}
 	}
 	return refs, removed, saved, nil
@@ -594,6 +607,10 @@ func (e *Engine) finishRename(ctx context.Context, old, name string) {
 		imgs, err := lister.Images(ctx, registry.ImagePrefix+old+"/*")
 		if err != nil {
 			e.Log.Warn("rename: list old images", "err", err)
+		}
+		// Migrate images: <project>/<service>/migrate.
+		if more, err := lister.Images(ctx, registry.ImagePrefix+old+"/*/*"); err == nil {
+			imgs = append(imgs, more...)
 		}
 		for _, img := range imgs {
 			for _, tag := range img.RepoTags {

@@ -102,13 +102,16 @@ type Engine struct {
 	// resolve before they take the traffic alone: the time nginx's freshly started workers need
 	// to resolve them (see ingress.RenderUpstreams). Zero only in tests.
 	ResolveSettle time.Duration
+	// MigrateLog stores a (masked) output line of a migrate run in the service's log. Optional.
+	MigrateLog func(project, service string, release uint64, stderr bool, line string)
 
-	locks   sync.Map // project/service -> *sync.Mutex
-	gates   sync.Map // project -> *sync.RWMutex: operations hold it shared, a rename exclusively
-	renames sync.Map // new project name -> old, while a rename is under way
-	renameM sync.Mutex
-	pushed  sync.Map // image -> time.Time of the last push
-	renderM sync.Mutex
+	migrates sync.Map // project -> *sync.Mutex: one migrate run per project at a time
+	locks    sync.Map // project/service -> *sync.Mutex
+	gates    sync.Map // project -> *sync.RWMutex: operations hold it shared, a rename exclusively
+	renames  sync.Map // new project name -> old, while a rename is under way
+	renameM  sync.Mutex
+	pushed   sync.Map // image -> time.Time of the last push
+	renderM  sync.Mutex
 	// overlaps are targets rendered next to a service's current ones while a start-first
 	// switch lets nginx resolve them, project/service -> host:port. Guarded by renderM.
 	overlaps map[string][]string
@@ -164,6 +167,11 @@ type Request struct {
 	Rollback bool
 	// AllowOutdated records that the client skipped its check of locked private packages.
 	AllowOutdated bool
+	// Migrate is the release's migrate image, recorded in it; RunMigrate runs it (action apply)
+	// before the new containers start, and a failure stops the deploy with the old release
+	// serving. Rollback, restart and apply carry Migrate without running it.
+	Migrate    *spec.Migrate
+	RunMigrate bool
 }
 
 var (
@@ -412,11 +420,28 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 	if err := CheckImage(req.Project, req.Image); err != nil {
 		return store.Release{}, err
 	}
+	var migrate *spec.Migrate
+	if req.Migrate != nil {
+		m := *req.Migrate
+		m.Defaults()
+		if err := m.Validate(); err != nil {
+			return store.Release{}, err
+		}
+		if !strings.HasPrefix(m.Image, registry.ImagePrefix+req.Project+"/") {
+			return store.Release{}, fmt.Errorf("migrate image %s: only images pushed to this server run as migrations", m.Image)
+		}
+		if err := CheckImage(req.Project, m.Image); err != nil {
+			return store.Release{}, err
+		}
+		migrate = &m
+	} else if req.RunMigrate {
+		return store.Release{}, errors.New("migrate: no migrate image")
+	}
 
 	rel := store.Release{
 		Project: req.Project, Service: s.Name, Image: req.Image, Digest: req.Digest,
 		Version: req.Version, Author: req.Author, Status: store.StatusDeploying,
-		Spec: s, Rollback: req.Rollback, AllowOutdated: req.AllowOutdated,
+		Spec: s, Rollback: req.Rollback, AllowOutdated: req.AllowOutdated, Migrate: migrate,
 	}
 	if err := e.Store.CreateRelease(&rel); err != nil {
 		return rel, err
@@ -446,8 +471,25 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 	if err := e.ensureImage(ctx, req.Project, req.Image, progress); err != nil {
 		return fail(err)
 	}
+	if req.RunMigrate {
+		if _, err := e.Docker.ImageInspect(ctx, migrate.Image); err != nil {
+			return fail(fmt.Errorf("migrate image %s is not on the server (push it first)", migrate.Image))
+		}
+	}
 	if err := e.prepare(ctx, req.Project, s, progress); err != nil {
 		return fail(err)
+	}
+	env := e.containerEnv(req.Project, s, svc.Env)
+	// Migrations run before anything of the old release is touched: a failure leaves it serving.
+	if req.RunMigrate {
+		if p, err := e.Store.Project(req.Project); err == nil && p.Memory > 0 && migrate.Memory > p.Memory {
+			return fail(fmt.Errorf("migrate: memory %s is above the project quota %s", config.FormatBytes(migrate.Memory), config.FormatBytes(p.Memory)))
+		}
+		if err := e.runMigrate(ctx, req.Project, s.Name, rel.ID, *migrate, MigrateApply, env, progress); err != nil {
+			return fail(fmt.Errorf("%w (r%d not started, the running release is untouched)", err, rel.ID))
+		}
+		rel.Migrated = true
+		e.Store.PutRelease(rel)
 	}
 
 	stopFirst, err := e.planMemory(ctx, req.Project, s, old)
@@ -462,7 +504,6 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 		}
 	}
 
-	env := e.containerEnv(req.Project, s, svc.Env)
 	var started []string
 	cleanup := func() {
 		for _, c := range started {
@@ -939,8 +980,11 @@ func (e *Engine) gc(ctx context.Context, project, service string) {
 	}
 	keep := map[string]bool{}
 	for _, r := range rels {
-		if r.ID == svc.Current || r.ID == svc.Previous {
+		if r.ID == svc.Current || r.ID == svc.Previous || r.Status == store.StatusDeploying {
 			keep[r.Image] = true
+			if r.Migrate != nil {
+				keep[r.Migrate.Image] = true
+			}
 		}
 	}
 	for _, r := range rels {
@@ -951,6 +995,11 @@ func (e *Engine) gc(ctx context.Context, project, service string) {
 			if err := e.Docker.ImageRemove(ctx, r.Image); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 				e.Log.Warn("gc image", "image", r.Image, "err", err)
 				continue
+			}
+		}
+		if r.Migrate != nil && !keep[r.Migrate.Image] {
+			if err := e.Docker.ImageRemove(ctx, r.Migrate.Image); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+				e.Log.Warn("gc migrate image", "image", r.Migrate.Image, "err", err)
 			}
 		}
 		r.ImageRemoved = true
@@ -993,9 +1042,10 @@ func (e *Engine) Rollback(ctx context.Context, project, service string, to uint6
 		return store.Release{}, fmt.Errorf("release r%d failed, refusing to roll back to it", to)
 	}
 	progress("rolling back %s/%s to r%d (%s)", project, service, to, short(target.Version))
+	// Migrations are not run or reverted: the schema stays as the newest release left it.
 	return e.Deploy(ctx, Request{
 		Project: project, Spec: target.Spec, Image: target.Image, Digest: target.Digest,
-		Version: target.Version, Author: author, Rollback: true,
+		Version: target.Version, Author: author, Rollback: true, Migrate: target.Migrate,
 	}, progress)
 }
 
@@ -1011,7 +1061,7 @@ func (e *Engine) Restart(ctx context.Context, project, service, author string, p
 	}
 	return e.Deploy(ctx, Request{
 		Project: project, Spec: svc.Spec, Image: cur.Image, Digest: cur.Digest,
-		Version: cur.Version, Author: author,
+		Version: cur.Version, Author: author, Migrate: cur.Migrate,
 	}, progress)
 }
 
@@ -1106,6 +1156,9 @@ func (e *Engine) Remove(ctx context.Context, project, service string) error {
 	for _, r := range rels {
 		if strings.HasPrefix(r.Image, "clowdr.local/") {
 			e.Docker.ImageRemove(ctx, r.Image)
+		}
+		if r.Migrate != nil {
+			e.Docker.ImageRemove(ctx, r.Migrate.Image)
 		}
 	}
 	return nil

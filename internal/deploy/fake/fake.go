@@ -21,6 +21,19 @@ type Container struct {
 	Running    bool
 	Restarting bool // in Docker's restart backoff; Running stays true, as Docker reports it
 	Exit       int
+	OOM        bool
+	job        *Job
+}
+
+// Job makes containers of an image one-off runs, like a migrate image: they print Output and
+// exit with Exit instead of staying up.
+type Job struct {
+	Output []string
+	Exit   int
+	OOM    bool
+	// Hold keeps the container running until it is closed (nil: it exits right away); a
+	// container held past a timeout is stopped by the caller.
+	Hold chan struct{}
 }
 
 type Docker struct {
@@ -46,12 +59,18 @@ type Docker struct {
 	NoPull map[string]bool
 	// InspectErr makes ContainerInspect fail, as when Docker does not answer.
 	InspectErr error
+	// Jobs makes containers of these images one-off runs; Ran records the config of every
+	// job container started, since they are gone once they have run.
+	Jobs map[string]*Job
+	Ran  []runtime.ContainerConfig
+	// Users is the USER of these images (ImageInspect); others run as root.
+	Users map[string]string
 }
 
 func NewDocker() *Docker {
 	return &Docker{ByName: map[string]*Container{}, Local: map[string]bool{}, Crash: map[string]bool{}, NoPull: map[string]bool{},
 		Vols: map[string]map[string]string{}, Networks: map[string][]string{}, StartedIn: map[string][]string{},
-		ConnectErr: map[string]error{}}
+		ConnectErr: map[string]error{}, Jobs: map[string]*Job{}, Users: map[string]string{}}
 }
 
 func (f *Docker) Info(context.Context) (runtime.Info, error) {
@@ -64,7 +83,9 @@ func (f *Docker) ImageInspect(_ context.Context, ref string) (runtime.ImageInspe
 	if !f.Local[ref] {
 		return runtime.ImageInspect{}, &runtime.APIError{Status: 404}
 	}
-	return runtime.ImageInspect{ID: ref}, nil
+	ii := runtime.ImageInspect{ID: ref}
+	ii.Config.User = f.Users[ref]
+	return ii, nil
 }
 
 func (f *Docker) ImagePull(_ context.Context, ref string) error {
@@ -116,6 +137,11 @@ func (f *Docker) ContainerStart(_ context.Context, id string) error {
 	if !c.Running {
 		c.Exit = 1
 	}
+	if j := f.Jobs[c.Config.Image]; j != nil {
+		c.job = j
+		c.Running, c.Exit, c.OOM = j.Hold != nil, j.Exit, j.OOM
+		f.Ran = append(f.Ran, c.Config)
+	}
 	var nets []string
 	for n, members := range f.Networks {
 		if slices.Contains(members, id) {
@@ -161,7 +187,15 @@ func (f *Docker) ContainerInspect(_ context.Context, id string) (runtime.Contain
 	ci.Name = "/" + id
 	ci.Config.Image = c.Config.Image
 	ci.Config.Labels = c.Config.Labels
+	if c.job != nil && c.Running {
+		select {
+		case <-c.job.Hold:
+			c.Running = false
+		default:
+		}
+	}
 	ci.State.Running = c.Running
+	ci.State.OOMKilled = c.OOM
 	ci.State.Restarting = c.Restarting
 	ci.State.ExitCode = c.Exit
 	switch {
@@ -187,11 +221,38 @@ func (f *Docker) ContainerInspect(_ context.Context, id string) (runtime.Contain
 	return ci, nil
 }
 
-// ContainerLogs returns one stdout line in docker's multiplexed format.
-func (f *Docker) ContainerLogs(_ context.Context, id string, _ bool, _ string, _ time.Time) (io.ReadCloser, error) {
-	line := "2026-01-01T00:00:00Z hello from " + id + "\n"
-	hdr := []byte{1, 0, 0, 0, 0, 0, 0, byte(len(line))}
-	return io.NopCloser(strings.NewReader(string(hdr) + line)), nil
+// ContainerLogs returns one stdout line in docker's multiplexed format; a job's Output, held
+// open while the job is.
+func (f *Docker) ContainerLogs(ctx context.Context, id string, _ bool, _ string, _ time.Time) (io.ReadCloser, error) {
+	f.mu.Lock()
+	c := f.ByName[id]
+	f.mu.Unlock()
+	if c == nil || c.job == nil {
+		return io.NopCloser(strings.NewReader(frame("hello from " + id))), nil
+	}
+	var b strings.Builder
+	for _, l := range c.job.Output {
+		b.WriteString(frame(l))
+	}
+	if c.job.Hold == nil {
+		return io.NopCloser(strings.NewReader(b.String())), nil
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		pw.Write([]byte(b.String()))
+		select {
+		case <-c.job.Hold:
+		case <-ctx.Done():
+		}
+		pw.Close()
+	}()
+	return pr, nil
+}
+
+func frame(l string) string {
+	line := "2026-01-01T00:00:00Z " + l + "\n"
+	n := len(line)
+	return string([]byte{1, 0, 0, 0, byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}) + line
 }
 
 // AddImage makes ref available locally.
@@ -199,6 +260,20 @@ func (f *Docker) AddImage(ref string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Local[ref] = true
+}
+
+// SetJob makes containers of ref one-off runs (see Jobs).
+func (f *Docker) SetJob(ref string, j *Job) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Jobs[ref] = j
+}
+
+// JobRuns returns the configs of the job containers started so far.
+func (f *Docker) JobRuns() []runtime.ContainerConfig {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Ran)
 }
 
 func (f *Docker) Containers(_ context.Context, labels ...string) ([]runtime.ContainerSummary, error) {

@@ -299,8 +299,11 @@ func (e *Engine) GC(ctx context.Context) (GCResult, error) {
 		e.gc(ctx, v.Project, v.Name)
 		rels, _ := e.Store.Releases(v.Project, v.Name)
 		for _, r := range rels {
-			if r.ID == v.Current || r.ID == v.Previous {
+			if r.ID == v.Current || r.ID == v.Previous || r.Status == store.StatusDeploying {
 				keepI[r.Image] = true
+				if r.Migrate != nil {
+					keepI[r.Migrate.Image] = true
+				}
 			}
 			if r.Status == store.StatusDeploying {
 				deploying[fmt.Sprintf("%s/%s/%d", r.Project, r.Service, r.ID)] = true
@@ -331,7 +334,11 @@ func (e *Engine) GC(ctx context.Context) (GCResult, error) {
 	if lister, ok := e.Docker.(interface {
 		Images(ctx context.Context, reference string) ([]runtime.ImageSummary, error)
 	}); ok {
+		// Service images are clowdr.local/<project>/<service>, migrate images one level deeper.
 		imgs, err := lister.Images(ctx, "clowdr.local/*/*")
+		if more, merr := lister.Images(ctx, "clowdr.local/*/*/*"); err == nil && merr == nil {
+			imgs = append(imgs, more...)
+		}
 		if err == nil {
 			for _, img := range imgs {
 				for _, tag := range img.RepoTags {
