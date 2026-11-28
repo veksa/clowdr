@@ -251,7 +251,11 @@ func (c *S3) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxObject+1))
+	if err == nil && len(b) > maxObject {
+		return nil, fmt.Errorf("object %s is larger than %d MiB", key, maxObject>>20)
+	}
+	return b, err
 }
 
 // Head reports an object's size; ErrNotFound when it is missing.

@@ -257,3 +257,18 @@ func TestS3ErrorEchoesOnlyS3Errors(t *testing.T) {
 		t.Fatalf("a foreign body echoed: %q", got)
 	}
 }
+
+// An archive is the project's own bucket: what it sends back is not trusted to be small.
+func TestArchiveReadsAreCapped(t *testing.T) {
+	f := newFakeS3(t)
+	f.objects["big"] = make([]byte, maxObject+1)
+	if _, err := f.client().Get(context.Background(), "big"); err == nil {
+		t.Error("an object larger than maxObject was read whole")
+	}
+	if _, err := decompress(compress(make([]byte, maxDecoded+1))); err == nil {
+		t.Error("an object that unpacks past maxDecoded was unpacked")
+	}
+	if b, err := decompress(compress([]byte("ok"))); err != nil || string(b) != "ok" {
+		t.Errorf("small object: %q, %v", b, err)
+	}
+}

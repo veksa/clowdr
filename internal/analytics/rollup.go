@@ -504,7 +504,7 @@ func rollupPath(dir, day string) string { return filepath.Join(dir, "days", day+
 
 var (
 	zenc, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBetterCompression), zstd.WithEncoderConcurrency(1))
-	zdec, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	zdec, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxDecoded))
 	zmu     sync.Mutex
 )
 
@@ -515,6 +515,10 @@ func compress(b []byte) []byte {
 }
 
 func decompress(b []byte) ([]byte, error) { return zdec.DecodeAll(b, nil) }
+
+// maxDecoded caps what one object unpacks to. Archive objects come from a bucket the project
+// configures, so a small one must not unpack into more memory than the host has.
+const maxDecoded = 512 << 20
 
 // encodeRollup serialises a rollup as zstd JSON.
 func encodeRollup(d *DayRollup) ([]byte, error) {
