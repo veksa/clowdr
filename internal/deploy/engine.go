@@ -209,13 +209,53 @@ func CheckImage(project, ref string) error {
 		if h, _, err := net.SplitHostPort(first); err == nil {
 			host = h
 		}
-		ip := net.ParseIP(host)
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
-			ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
-			return fmt.Errorf("image %s: registry %s is on the host or a private network", ref, first)
+		onHost := fmt.Errorf("image %s: registry %s is on the host or a private network", ref, first)
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") || numericHost(host) {
+			return onHost
+		}
+		ips := []net.IP{net.ParseIP(host)}
+		if ips[0] == nil && !strings.HasPrefix(r, registry.ImagePrefix) {
+			// A name is checked by what it resolves to now (127.0.0.1.nip.io): dockerd resolves
+			// it again when it pulls, so this is not a guard against a name that changes.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ips, _ = lookupIP(ctx, host)
+			cancel()
+		}
+		for _, ip := range ips {
+			if ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || cgnat.Contains(ip)) {
+				return onHost
+			}
 		}
 	}
 	return nil
+}
+
+// cgnat is the shared address space (RFC 6598) that carrier NAT and overlay VPNs use.
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+var defaultLookupIP = func(ctx context.Context, host string) ([]net.IP, error) {
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
+// lookupIP resolves a registry host; tests replace it.
+var lookupIP = defaultLookupIP
+
+// numericHost reports a host whose last label is a number: no top-level domain is, and the C
+// resolver reads such names (127.1, 2130706433) as addresses.
+func numericHost(host string) bool {
+	last := strings.ToLower(host[strings.LastIndexByte(host, '.')+1:])
+	if hex, ok := strings.CutPrefix(last, "0x"); ok {
+		last = strings.Trim(hex, "0123456789abcdef") + "0"
+	}
+	if last == "" {
+		return false
+	}
+	for _, c := range last {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return net.ParseIP(host) == nil
 }
 
 // CheckSpec validates a spec against the project and the rest of the host.

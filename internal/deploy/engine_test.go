@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -246,6 +247,21 @@ func TestChecks(t *testing.T) {
 }
 
 func TestCheckImage(t *testing.T) {
+	lookupIP = func(_ context.Context, host string) ([]net.IP, error) {
+		switch host {
+		case "127.0.0.1.nip.io":
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		case "internal.example.com":
+			return []net.IP{net.ParseIP("203.0.113.7"), net.ParseIP("10.1.2.3")}, nil
+		case "cgnat.example.com":
+			return []net.IP{net.ParseIP("100.100.1.1")}, nil
+		case "ghcr.io", "registry.example.com":
+			return []net.IP{net.ParseIP("203.0.113.8")}, nil
+		}
+		t.Errorf("unexpected lookup of %s", host)
+		return nil, errors.New("no such host")
+	}
+	t.Cleanup(func() { lookupIP = defaultLookupIP })
 	for ref, ok := range map[string]bool{
 		"nginx:alpine":             true,
 		"ghcr.io/example/app:1.2":  true,
@@ -268,7 +284,13 @@ func TestCheckImage(t *testing.T) {
 		"64d5d9":                                                  false,
 		"a":                                                       false,
 		"sha256:" + strings.Repeat("a", 64):                       false,
-		"cafe:latest":                                             true, // a name with a tag, not an ID
+		"cafe:latest":                                             true,  // a name with a tag, not an ID
+		"127.0.0.1.nip.io:5000/app":                               false, // a name that resolves to the host
+		"internal.example.com/app":                                false, // a name that resolves to a private network
+		"cgnat.example.com/app":                                   false,
+		"127.1:5000/app":                                          false, // numeric hosts some resolvers read as addresses
+		"2130706433:5000/app":                                     false,
+		"0x7f000001:5000/app":                                     false,
 	} {
 		if err := CheckImage("shop", ref); (err == nil) != ok {
 			t.Errorf("CheckImage(shop, %q) = %v, want ok=%v", ref, err, ok)
