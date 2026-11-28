@@ -251,3 +251,58 @@ func TestArchiveRefusesObjectsRestoreCannotRead(t *testing.T) {
 		})
 	}
 }
+
+// A restore that failed is not tried again right after a restart: the wait is in the state.
+func TestRestoreBackoffSurvivesRestart(t *testing.T) {
+	f := newFakeS3(t)
+	f.fail = 1000
+	now := time.Date(2026, 11, 15, 3, 0, 0, 0, time.UTC)
+	e := newEnv(t, now)
+	e.m.HTTP = f.srv.Client()
+	secrets := map[string]string{SecretS3Key: "key", SecretS3Secret: f.secret, SecretS3Prefix: "analytics/00ff"}
+	e.configure(config.AnalyticsConf{Archive: &config.ArchiveConf{Endpoint: f.srv.URL, Region: "auto", Bucket: "bucket"}}, secrets)
+	attempts := func() int { // restores: each starts by listing the snapshots
+		n := 0
+		for _, q := range f.queries {
+			if strings.HasSuffix(q, "/state/") {
+				n++
+			}
+		}
+		return n
+	}
+	e.m.Tick(context.Background())
+	if attempts() == 0 {
+		t.Fatal("the first tick did not try to restore")
+	}
+	tried := attempts()
+
+	restart := func() {
+		dir, log, http := e.m.Dir, e.m.Log, e.m.HTTP
+		e.m.Close()
+		e.m = &Manager{Dir: dir, Logs: e.ls, Log: log, HTTP: http, Now: func() time.Time { return e.now }}
+	}
+	restart()
+	e.now = e.now.Add(time.Minute)
+	e.m.Tick(context.Background())
+	if attempts() != tried {
+		t.Fatal("a restart retried the failed restore at once")
+	}
+	// The wait grows after every failure and the retry comes once it is over.
+	e.now = now.Add(time.Hour)
+	e.m.Tick(context.Background())
+	if attempts() == tried {
+		t.Fatal("no retry after an hour")
+	}
+	tried = attempts()
+	restart()
+	e.now = e.now.Add(90 * time.Minute)
+	e.m.Tick(context.Background())
+	if attempts() != tried {
+		t.Fatal("the second wait did not grow")
+	}
+	e.now = e.now.Add(31 * time.Minute)
+	e.m.Tick(context.Background())
+	if attempts() == tried {
+		t.Fatal("no retry after two hours")
+	}
+}

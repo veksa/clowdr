@@ -94,6 +94,7 @@ type fakeS3 struct {
 	puts    int
 	page    int // keys per list page; 0 = 1000
 	lists   int
+	queries []string // every request's query, failed ones too
 	srv     *httptest.Server
 }
 
@@ -141,6 +142,7 @@ func (f *fakeS3) client() *S3 {
 }
 
 func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
+	f.queries = append(f.queries, r.URL.Query().Get("prefix"))
 	if f.fail > 0 {
 		f.fail--
 		w.WriteHeader(500)

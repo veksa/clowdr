@@ -84,7 +84,6 @@ type Project struct {
 	eachSent   int                  // per-install messages sent in eachHour
 	eachMissed map[string]int       // hour → installs over the per-message limit
 	noRollup   map[string]time.Time // day → when a query last found nothing to roll up
-	restoreAt  time.Time            // next look into the archive for a lost index
 	rollupMu   sync.Mutex
 	indexMu    sync.Mutex
 	archMu     sync.Mutex // raw days of the archive: the daily upload and an import
@@ -569,6 +568,13 @@ func (m *Manager) Tick(ctx context.Context) {
 	}
 }
 
+// restoreRetry is the backoff after a failed restore, kept in the state so a restart does not
+// hit the archive again at once: 1h, doubling up to a day.
+type restoreRetry struct {
+	At   time.Time     `json:"at"`
+	Wait time.Duration `json:"wait"`
+}
+
 func (p *Project) tick(ctx context.Context) {
 	cfg := p.Config()
 	if cfg == nil {
@@ -580,20 +586,23 @@ func (p *Project) tick(ctx context.Context) {
 	// A lost disk (or a new server): the index comes back from the archive before anything
 	// is rolled up on top of an empty one.
 	if cfg.ArchiveOn() {
-		p.mu.Lock()
-		due := !now.Before(p.restoreAt)
-		if due {
-			p.restoreAt = now.Add(time.Hour)
-		}
-		p.mu.Unlock()
-		if due && p.state.Empty() {
+		var retry restoreRetry
+		p.state.GetMeta("restore_retry", &retry)
+		if !now.Before(retry.At) && p.state.Empty() {
 			if _, _, err := p.S3(); err == nil {
 				restored, err := p.Restore(ctx, func(msg string) { log.Info("analytics: restore", "step", msg) })
-				if err != nil {
+				switch {
+				case err != nil:
 					log.Error("analytics: restore", "err", err)
-				} else if restored {
+					retry.Wait = min(max(2*retry.Wait, time.Hour), 24*time.Hour)
+					retry.At = now.Add(retry.Wait)
+				case restored:
 					log.Info("analytics: index restored from the archive")
+					retry = restoreRetry{}
+				default: // an empty archive: look again in an hour
+					retry = restoreRetry{At: now.Add(time.Hour)}
 				}
+				p.state.SetMeta("restore_retry", retry)
 			}
 		}
 	}
