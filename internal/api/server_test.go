@@ -150,6 +150,17 @@ func TestEndToEnd(t *testing.T) {
 	if strings.Join(keys, ",") != "A" {
 		t.Fatal(keys)
 	}
+	// Env grows only up to maxEnv per service, however many requests add to it.
+	big := strings.Repeat("x", 512<<10)
+	for _, k := range []string{"B", "C", "D"} {
+		if err := pc.Do(ctx, "PATCH", Path("projects", "shop", "services", "server", "env"), EnvRequest{Set: map[string]string{k: big}}, nil); err != nil {
+			break
+		}
+		if k == "D" {
+			t.Fatal("env grew past maxEnv")
+		}
+	}
+	pc.Do(ctx, "PATCH", Path("projects", "shop", "services", "server", "env"), EnvRequest{Unset: []string{"B", "C", "D"}}, nil)
 
 	// apply: route-only change reloads nginx without a release.
 	s2 := svcSpec()

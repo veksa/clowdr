@@ -762,6 +762,10 @@ func (s *Server) getEnv(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, keys)
 }
 
+// maxEnv caps a service's env, names and values together: it lives in the state database and
+// is passed to every container start, and the kernel refuses a process a much larger one.
+const maxEnv = 1 << 20
+
 func (s *Server) patchEnv(w http.ResponseWriter, r *http.Request) {
 	project, service := r.PathValue("project"), r.PathValue("service")
 	var req EnvRequest
@@ -789,6 +793,13 @@ func (s *Server) patchEnv(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, k := range req.Unset {
 			delete(v.Env, k)
+		}
+		size := 0
+		for k, val := range v.Env {
+			size += len(k) + len(val) + 2
+		}
+		if size > maxEnv {
+			return fmt.Errorf("env of %s would take %d KiB, more than the %d KiB a service may hold", service, size>>10, maxEnv>>10)
 		}
 		return nil
 	})
