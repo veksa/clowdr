@@ -479,8 +479,9 @@ func Demux(r io.Reader, fn func(stderr bool, line string)) error {
 }
 
 // maxExecOutput caps what Exec keeps of a command's output: clowdrd holds it in memory to
-// answer with one JSON, and a command printing without end would take the host's memory.
-const maxExecOutput = 4 << 20
+// answer with one JSON, and a command printing without end would take the host's memory. It
+// leaves room for `clowctl profile`, which reads a CPU profile of up to 300 s through exec.
+const maxExecOutput = 32 << 20
 
 // Exec runs cmd in a container and returns combined output and exit code.
 func (d *Docker) Exec(ctx context.Context, id string, cmd []string) (string, int, error) {
