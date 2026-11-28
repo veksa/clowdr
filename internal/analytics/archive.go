@@ -29,6 +29,10 @@ type ArchiveState struct {
 // maxObject is the largest object the archive writes in one PUT; a larger day is split by hour.
 const maxObject = 100 << 20
 
+// packedLimit and unpackedLimit are what Restore reads back: S3.Get refuses more than maxObject
+// and decompress more than maxDecoded. Variables only so tests can lower them.
+var packedLimit, unpackedLimit = maxObject, maxDecoded
+
 // archiveRetryDays bounds how many missing days one run uploads.
 const archiveRetryDays = 40
 
@@ -141,7 +145,9 @@ func (p *Project) ArchiveDue(ctx context.Context) error {
 			var buf bytes.Buffer
 			if err := p.state.WriteSnapshot(&buf); err != nil {
 				firstErr = err
-			} else if err := c.Put(ctx, StateKey(base, day), compressBest(buf.Bytes()), "application/zstd"); err != nil {
+			} else if body, err := pack(StateKey(base, day), buf.Bytes()); err != nil {
+				firstErr = err
+			} else if err := c.Put(ctx, StateKey(base, day), body, "application/zstd"); err != nil {
 				firstErr = err
 			} else {
 				a = p.archiveState()
@@ -165,6 +171,10 @@ func (p *Project) uploadRollups(ctx context.Context, c *S3, base string) error {
 		if rerr != nil {
 			done++ // gone: nothing to send
 			continue
+		}
+		if len(raw) > packedLimit {
+			err = fmt.Errorf("rollup %s is larger than %d MiB: restore could not read it back", day, packedLimit>>20)
+			break
 		}
 		if err = c.Put(ctx, RollupKey(base, day), raw, "application/zstd"); err != nil {
 			break
@@ -235,7 +245,19 @@ func compressBest(b []byte) []byte {
 	return zbest.EncodeAll(b, nil)
 }
 
-// uploadRawDay writes one day as NDJSON+zstd (split by hour when larger than maxObject) and
+// pack compresses an archive object, refusing one Restore could not read back.
+func pack(key string, raw []byte) ([]byte, error) {
+	if len(raw) > unpackedLimit {
+		return nil, fmt.Errorf("%s unpacks to %d MiB, larger than %d MiB: restore could not read it back", key, len(raw)>>20, unpackedLimit>>20)
+	}
+	body := compressBest(raw)
+	if len(body) > packedLimit {
+		return nil, fmt.Errorf("%s is larger than %d MiB packed: restore could not read it back", key, packedLimit>>20)
+	}
+	return body, nil
+}
+
+// uploadRawDay writes one day as NDJSON+zstd (split by hour when it does not fit one object) and
 // returns the number of parts.
 func (p *Project) uploadRawDay(ctx context.Context, c *S3, base, day string) (int, error) {
 	lines, err := p.rawLines(day, -1)
@@ -245,16 +267,23 @@ func (p *Project) uploadRawDay(ctx context.Context, c *S3, base, day string) (in
 	if len(lines) == 0 {
 		return 0, nil
 	}
-	body := compressBest(joinLines(lines))
-	if len(body) <= maxObject {
+	if body, err := pack(RawKey(base, day, -1), joinLines(lines)); err == nil {
 		return 1, c.Put(ctx, RawKey(base, day, -1), body, "application/zstd")
 	}
-	for h := 0; h < 24; h++ {
+	// Every hour is packed and checked before the first PUT: a day is either whole in the
+	// archive or not at all.
+	bodies := make([][]byte, 24)
+	for h := range bodies {
 		ls, err := p.rawLines(day, h)
 		if err != nil {
 			return 0, err
 		}
-		if err := c.Put(ctx, RawKey(base, day, h), compressBest(joinLines(ls)), "application/zstd"); err != nil {
+		if bodies[h], err = pack(RawKey(base, day, h), joinLines(ls)); err != nil {
+			return 0, err
+		}
+	}
+	for h, body := range bodies {
+		if err := c.Put(ctx, RawKey(base, day, h), body, "application/zstd"); err != nil {
 			return 0, err
 		}
 	}

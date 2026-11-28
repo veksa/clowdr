@@ -213,3 +213,41 @@ func TestRecomputeReadsLooseJSON(t *testing.T) {
 		t.Fatalf("rollup %+v", r)
 	}
 }
+
+// Nothing goes up that Restore would refuse to read back: an hour or a snapshot over the
+// object limits is an archive error, not an object written.
+func TestArchiveRefusesObjectsRestoreCannotRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		feed   bool
+		packed int
+		want   string
+	}{
+		{"raw hour", true, 200, "raw/"},
+		{"state snapshot", false, 1, "state/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := packedLimit
+			packedLimit = tc.packed
+			t.Cleanup(func() { packedLimit = old })
+			f := newFakeS3(t)
+			now := time.Date(2026, 11, 15, 3, 0, 0, 0, time.UTC) // a Sunday: the snapshot goes up
+			e := newEnv(t, now)
+			e.m.HTTP = f.srv.Client()
+			secrets := map[string]string{SecretS3Key: "key", SecretS3Secret: f.secret, SecretS3Prefix: "analytics/00ff"}
+			e.configure(config.AnalyticsConf{Archive: &config.ArchiveConf{Endpoint: f.srv.URL, Region: "auto", Bucket: "bucket"}}, secrets)
+			if tc.feed {
+				e.feed(time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC), fixtureLines(t)...)
+			}
+			err := e.project().ArchiveDue(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "larger than") {
+				t.Fatalf("want a size error, got %v", err)
+			}
+			for k, v := range f.objects {
+				if strings.Contains(k, tc.want) && len(v) > tc.packed {
+					t.Errorf("%s written with %d bytes", k, len(v))
+				}
+			}
+		})
+	}
+}
