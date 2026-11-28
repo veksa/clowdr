@@ -444,3 +444,13 @@ func TestRenameProjectMovesMigrateImages(t *testing.T) {
 		t.Errorf("migrate after rename: %v", err)
 	}
 }
+
+// Docker misses some OOM kills (OOMKilled stays false): a 137 exit still names the memory
+// limit in the migrate result, which is where a migrate OOM surfaces.
+func TestMigrateKilledWithoutOOMFlag(t *testing.T) {
+	f := newFixture(t)
+	m := f.pushMigrate("v1", 137)
+	if _, err := f.deployMigrate(t, "v1", m, nil); !errors.Is(err, ErrMigrate) || !strings.Contains(err.Error(), "out of memory") || !strings.Contains(err.Error(), "137") {
+		t.Fatalf("err = %v", err)
+	}
+}

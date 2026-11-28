@@ -157,6 +157,9 @@ func (e *Engine) runMigrate(ctx context.Context, project, service string, releas
 		return fmt.Errorf("migrate: %s: %w", name, err)
 	case ci.State.OOMKilled:
 		return failed("killed: out of memory (limit " + config.FormatBytes(m.Memory) + ", migrate.memory)")
+	case ci.State.ExitCode == 137:
+		// Docker misses some OOM kills (OOMKilled stays false when the cgroup is gone first).
+		return failed("killed (exit code 137): out of memory (limit " + config.FormatBytes(m.Memory) + ", migrate.memory) or a SIGKILL")
 	case ci.State.ExitCode != 0:
 		return failed(fmt.Sprintf("exited with code %d", ci.State.ExitCode))
 	}
