@@ -12,7 +12,7 @@ const BLOB_THRESHOLD = 512;
 
 // Suffix patterns rather than today's names: the next credential field will be written by
 // somebody who never read this file. Singular `token` on purpose: `prompt_tokens` is a count.
-const SECRET_KEY_RE = /^(authorization|cookie|set-cookie|key|apikey|signature|x-signature|code[-_]?verifier|credentials?|[\w-]*(token|api[-_]?key|secret|secret[-_]?key|password|passwd|private[-_]?key|encrypted[-_]?key))$/i;
+const SECRET_KEY_RE = /^(authorization|proxy-authorization|cookie|set-cookie|key|apikey|signature|x-signature|x-amz-signature|x-amz-credential|code[-_]?verifier|credentials?|otp|pin|session|[\w-]*(token|api[-_]?key|secret|secret[-_]?key|password|passwd|private[-_]?key|encrypted[-_]?key))$/i;
 
 const SECRET_VALUE_RES: RegExp[] = [
     /sk-or-v1-[A-Za-z0-9]{16,}/g, // OpenRouter
@@ -22,9 +22,16 @@ const SECRET_VALUE_RES: RegExp[] = [
     /\d{8,12}:AA[A-Za-z0-9_-]{30,}/g, // Telegram bot token, also inside Bot API URLs
     /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
     /Bearer\s+[A-Za-z0-9._:-]{8,}/gi,
+    /Basic\s+[A-Za-z0-9+/]{8,}={0,2}/gi, // HTTP basic credentials
+    /clwn?_[0-9a-f]{12}_[0-9a-f]{48}/g, // clowdr admin, project and npm tokens
+    /npm_[A-Za-z0-9]{36}/g, // npmjs access tokens
     /EAA[A-Za-z0-9]{40,}/g, // Meta Graph API
     /AKIA[0-9A-Z]{16}/g, // AWS access key id
 ];
+
+// Secrets that sit in a query string or an .npmrc line: the name stays, the value goes.
+// `code` is the OAuth authorisation code; as a plain field name it is usually an error code.
+const SECRET_PARAM_RE = /([?&;](?:x-amz-signature|x-amz-credential|x-amz-security-token|code|access_token|refresh_token|id_token|token|sig|signature|otp|password)=|:_authToken=)[^&#\s"']+/gi;
 
 const extraKeys: RegExp[] = [];
 
@@ -37,7 +44,7 @@ export function addSecretPattern(p: {key?: RegExp; value?: RegExp}): void {
 const BASE64_RE = /^[A-Za-z0-9+/\s]{512,}={0,2}$/;
 
 export function maskSecrets(value: string): string {
-    let out = value;
+    let out = value.replace(SECRET_PARAM_RE, '$1<redacted>');
     for (const re of SECRET_VALUE_RES) out = out.replace(re, '<redacted>');
     return out;
 }

@@ -233,8 +233,10 @@ them in a deployment; a test that reads records calls `setTracing(true)`.
 ### Secrets
 
 Values are masked by key (`authorization`, `cookie`, `password`, `*token`, `*apiKey`,
-`*secret`, …) and by shape (`sk-…`, JWTs, `Bearer …`, Telegram bot tokens, AWS key ids);
-outgoing URLs lose their query string. Add your own shapes once at start:
+`*secret`, `otp`, `pin`, `session`, …) and by shape (`sk-…`, JWTs, `Bearer …`, `Basic …`,
+Telegram bot tokens, AWS key ids, clowdr and npm tokens); presigned signatures and OAuth codes
+in a query string keep their name and lose their value, an inbound `code` query parameter is
+masked; outgoing URLs lose their query string. Add your own shapes once at start:
 
 ```ts
 import {addSecretPattern} from 'clowdr-node';

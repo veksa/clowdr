@@ -58,7 +58,7 @@ export function httpTraceMiddleware(options: HttpTraceOptions = {}) {
                     data: {
                         dir: 'in',
                         path,
-                        query: nonEmpty(req.query),
+                        query: redactQuery(nonEmpty(req.query)),
                         body: method === 'GET' ? undefined : req.body,
                         ip: req.ip,
                         userAgent: req.headers?.['user-agent'],
@@ -106,6 +106,15 @@ export function httpTraceMiddleware(options: HttpTraceOptions = {}) {
             next();
         });
     };
+}
+
+/**
+ * In a query `code` is an OAuth authorisation code, so it goes by name here; elsewhere a `code`
+ * field is usually an error code and stays readable.
+ */
+function redactQuery(q: unknown): unknown {
+    if (!q || typeof q !== 'object' || !('code' in q)) return q;
+    return {...(q as Record<string, unknown>), code: '<redacted>'};
 }
 
 function nonEmpty(v: unknown): unknown {

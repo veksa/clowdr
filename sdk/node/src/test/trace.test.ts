@@ -60,6 +60,36 @@ test('secrets are redacted by key and by shape; huge records are cut to fit a li
     assert.ok(c.lines[1].length < 1 << 20, String(c.lines[1].length));
 });
 
+test('presigned urls, one-time codes, basic auth and clowdr tokens are redacted', () => {
+    const c = capture();
+    const tok = 'clw_' + 'a1'.repeat(6) + '_' + 'b2'.repeat(24);
+    const npm = 'clwn_' + 'c3'.repeat(6) + '_' + 'd4'.repeat(24);
+    emitTrace({
+        type: 'note', name: 'secrets',
+        data: {
+            url: 'https://s3.example/b/k?X-Amz-Algorithm=AWS4&X-Amz-Credential=AKIAX%2F20261128%2Fus&X-Amz-Signature=abcdef0123456789&x=1',
+            callback: 'https://app.example/cb?state=s1&code=4/0AbCdEf_secretcode&scope=email',
+            auth: 'Basic dXNlcjpwYXNzd29yZA==',
+            msg: `login with ${tok} then ${npm}`,
+            npmrc: '//registry.npmjs.org/:_authToken=npm_abcdefghijklmnopqrstuvwxyz0123456789',
+            otp: '123456', pin: '0000', session: 's3ss10n', 'proxy-authorization': 'x',
+            'X-Amz-Signature': 'sig', 'x-amz-credential': 'cred',
+            headers: {'Proxy-Authorization': 'Basic Zm9vOmJhcg=='},
+        },
+    });
+    const d = c.records[0].data;
+    const line = c.lines[0];
+    for (const leak of ['abcdef0123456789', 'AKIAX', 'secretcode', 'dXNlcjpwYXNzd29yZA', tok, npm, 'npm_abcdef', 'Zm9vOmJhcg']) {
+        assert.ok(!line.includes(leak), `${leak} leaked: ${line}`);
+    }
+    assert.match(d.url, /X-Amz-Algorithm=AWS4/);
+    assert.match(d.url, /x=1$/);
+    assert.match(d.callback, /state=s1&code=<redacted>&scope=email/);
+    for (const k of ['otp', 'pin', 'session', 'proxy-authorization', 'X-Amz-Signature', 'x-amz-credential']) {
+        assert.equal(d[k], '<redacted>', k);
+    }
+});
+
 test('jobs, channels', () => {
     const c = capture();
     traceJob('invoice.send', {id: 1}, {ok: false});
@@ -109,7 +139,7 @@ test('http middleware: one trace per request, quiet probes, error bodies', () =>
             send(b: any) { return b; },
             setHeader(k: string, v: string) { headers[k] = v; },
         });
-        mw({method, originalUrl: url, query: {t: 'x'}, body: {a: 1}}, res, () => {
+        mw({method, originalUrl: url, query: {t: 'x', code: '4/0AbCd-oauth', state: 's1'}, body: {a: 1}}, res, () => {
             emitTrace({type: 'note', name: 'inside'});
             setTraceUser(5);
             res.statusCode = status;
@@ -128,6 +158,8 @@ test('http middleware: one trace per request, quiet probes, error bodies', () =>
     assert.equal(inbound.name, 'POST /orders');
     assert.equal(inbound.source, 'http:POST /orders');
     assert.equal(inside.traceId, inbound.traceId);
+    // An OAuth callback's authorisation code is a credential in the query.
+    assert.deepEqual(inbound.data.query, {t: 'x', code: '<redacted>', state: 's1'});
     assert.equal(out.name, 'POST /orders ←');
     assert.equal(out.traceId, inbound.traceId);
     assert.equal(out.userId, 5);
