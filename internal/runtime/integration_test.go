@@ -310,3 +310,61 @@ func TestDockerOOM(t *testing.T) {
 		t.Fatalf("running %v, OOMKilled %v, exit code %d", ci.State.Running, ci.State.OOMKilled, ci.State.ExitCode)
 	}
 }
+
+// The "die" docker reports for a container the client stopped is known as stopped on purpose
+// (by the event's id or name); the exit of a container that ends by itself is not.
+func TestStoppedOnPurposeEvents(t *testing.T) {
+	d := realDocker(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	id := randomName("clowdr-test")
+	t.Cleanup(func() {
+		ctx := context.Background()
+		cs, _ := d.Containers(ctx, "clowdr.test="+id)
+		for _, c := range cs {
+			d.ContainerRemove(ctx, c.ID)
+		}
+	})
+	if err := d.ImagePull(ctx, testImage); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := d.Events(ctx, []string{"die"}, "clowdr.test="+id)
+	time.Sleep(200 * time.Millisecond) // the stream is open before anything dies
+	run := func(name string, cmd ...string) {
+		t.Helper()
+		cid, err := d.ContainerCreate(ctx, ContainerConfig{Name: name, Image: testImage, Cmd: cmd, Labels: map[string]string{"clowdr.test": id}, Restart: "no"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.ContainerStart(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	die := func() Event {
+		t.Helper()
+		select {
+		case ev := <-evs:
+			return ev
+		case <-ctx.Done():
+			t.Fatal("no die event")
+		}
+		return Event{}
+	}
+
+	stopped := id + "-stopped"
+	run(stopped, "sleep", "600")
+	if err := d.ContainerStop(ctx, stopped, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	ev := die()
+	if ev.Actor.Attributes["name"] != stopped || !d.StoppedOnPurpose(ev.Actor.ID, ev.Actor.Attributes["name"]) {
+		t.Fatalf("a stopped container's die is not known: %+v", ev)
+	}
+
+	crashed := id + "-crashed"
+	run(crashed, "sh", "-c", "exit 3")
+	ev = die()
+	if ev.Actor.Attributes["name"] != crashed || ev.Actor.Attributes["exitCode"] != "3" || d.StoppedOnPurpose(ev.Actor.ID, ev.Actor.Attributes["name"]) {
+		t.Fatalf("a crash is taken for a stop: %+v", ev)
+	}
+}

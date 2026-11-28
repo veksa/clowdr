@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func frame(stream byte, s string) []byte {
@@ -109,5 +110,60 @@ func TestExecOutputCapped(t *testing.T) {
 	}
 	if len(out) > maxExecOutput {
 		t.Fatalf("kept %d bytes of output, cap is %d", len(out), maxExecOutput)
+	}
+}
+
+// The containers the client stops or removes are known as stopped on purpose while the call
+// runs (docker's "die" can come before it returns) and for a while after; a start forgets it.
+func TestStoppedOnPurpose(t *testing.T) {
+	var d *Docker
+	var during []bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/stop"), r.Method == "DELETE":
+			during = append(during, d.StoppedOnPurpose("shop-api-r1-1"))
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(204)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("DOCKER_HOST", "tcp://"+strings.TrimPrefix(srv.URL, "http://"))
+	var err error
+	if d, err = New(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if d.StoppedOnPurpose("shop-api-r1-1") {
+		t.Fatal("known before any stop")
+	}
+	if err := d.ContainerStop(ctx, "shop-api-r1-1", 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !d.StoppedOnPurpose("0123abcd", "shop-api-r1-1") {
+		t.Fatal("a stop is not known after the call returned")
+	}
+	if d.StoppedOnPurpose("shop-api-r2-1", "") {
+		t.Fatal("another container is taken for the stopped one")
+	}
+	if err := d.ContainerStart(ctx, "shop-api-r1-1"); err != nil {
+		t.Fatal(err)
+	}
+	if d.StoppedOnPurpose("shop-api-r1-1") {
+		t.Fatal("a started container is still known as stopped: its crash would be missed")
+	}
+	if err := d.ContainerRemove(ctx, "shop-api-r1-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !d.StoppedOnPurpose("shop-api-r1-1") {
+		t.Fatal("a removal is not known")
+	}
+	if len(during) != 2 || !during[0] || !during[1] {
+		t.Fatalf("known during the calls: %v", during)
+	}
+	// Marks expire.
+	d.stops.mark("old", -stopMarkTTL-time.Second)
+	if d.StoppedOnPurpose("old") {
+		t.Fatal("an expired mark still counts")
 	}
 }

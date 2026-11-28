@@ -26,6 +26,27 @@ type fakeDocker struct {
 
 	mu        sync.Mutex
 	oomKilled map[string]bool
+	stopped   map[string]bool // what clowdrd stopped or removed itself
+}
+
+func (f *fakeDocker) StoppedOnPurpose(keys ...string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, k := range keys {
+		if f.stopped[k] {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeDocker) stop(key string, on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopped == nil {
+		f.stopped = map[string]bool{}
+	}
+	f.stopped[key] = on
 }
 
 func (f *fakeDocker) Events(ctx context.Context, _ []string, _ ...string) (<-chan runtime.Event, <-chan error) {
@@ -625,5 +646,48 @@ func TestMigrateContainersAreNotCrashes(t *testing.T) {
 	f.m.handle(ctx, ev("die", "shop-api-r1-1", 1, "exitCode", "2"))
 	if got := f.sent(); len(got) != 1 || !strings.Contains(got[0], "shop-api-r1-1 exited with code 2") {
 		t.Fatalf("service crash: %q", got)
+	}
+}
+
+// clowdrd stops containers on purpose while their release is still the current one (a
+// stop-first switch stops the old release before the state moves to the new one) and stops
+// addons and nginx to recreate them: none of those exits is a crash. A live container that
+// exits by itself still is.
+func TestStoppedOnPurposeIsNotACrash(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	downs := 0
+	f.m.NginxDown = func() { downs++ }
+
+	f.d.stop("shop-api-r1-1", true)
+	f.m.handle(ctx, ev("die", "shop-api-r1-1", 1, "exitCode", "143"))
+	f.m.handle(ctx, ev("die", "shop-api-r1-1", 1, "exitCode", "137")) // SIGKILL after the grace
+	f.m.handle(ctx, ev("destroy", "shop-api-r1-1", 1))
+	addon := ev("die", "shop-redis", 0, runtime.LabelRole, "addon", runtime.LabelAddon, "redis", "exitCode", "0")
+	addon.Actor.ID = "f00dfeed"
+	f.d.stop("f00dfeed", true) // by id, as the event carries it
+	f.m.handle(ctx, addon)
+	f.d.stop("clowdr-nginx", true)
+	for _, action := range []string{"die", "destroy"} {
+		var e runtime.Event
+		e.Action = action
+		e.Actor.Attributes = map[string]string{"name": "clowdr-nginx", runtime.LabelRole: "nginx", "exitCode": "0"}
+		f.m.handle(ctx, e)
+	}
+	f.m.flushPending()
+	if got := f.sent(); len(got) != 0 || downs != 0 {
+		t.Fatalf("alerts for containers clowdrd stopped: %q, nginx down %d", got, downs)
+	}
+	var kinds []string
+	f.m.Events.Read("shop", logs.Query{}, func(e Event) { kinds = append(kinds, e.Kind) })
+	if len(kinds) != 0 {
+		t.Fatalf("events for containers clowdrd stopped: %v", kinds)
+	}
+
+	// Started again (a failed stop-first deploy restarts the old release): its own exit is a crash.
+	f.d.stop("shop-api-r1-1", false)
+	f.m.handle(ctx, ev("die", "shop-api-r1-1", 1, "exitCode", "143"))
+	if got := f.sent(); len(got) != 1 || !strings.Contains(got[0], "shop-api-r1-1 exited with code 143") {
+		t.Fatalf("crash of the live release: %q", got)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,8 +49,9 @@ func (e *APIError) Error() string { return fmt.Sprintf("docker: %s (%d)", e.Mess
 func (e *APIError) Is(target error) bool { return target == ErrNotFound && e.Status == 404 }
 
 type Docker struct {
-	hc   *http.Client
-	base string
+	hc    *http.Client
+	base  string
+	stops stopMarks
 }
 
 // New connects to DOCKER_HOST, else /var/run/docker.sock (Docker Desktop's pipe on Windows).
@@ -359,11 +361,15 @@ func (d *Docker) ContainerCreate(ctx context.Context, c ContainerConfig) (string
 }
 
 func (d *Docker) ContainerStart(ctx context.Context, id string) error {
+	// A container started again runs on its own: its next exit is a crash unless stopped again.
+	d.stops.clear(id)
 	return d.call(ctx, "POST", "/containers/"+id+"/start", nil, nil, nil)
 }
 
 // ContainerStop sends SIGTERM and SIGKILL after grace.
 func (d *Docker) ContainerStop(ctx context.Context, id string, grace time.Duration) error {
+	d.stops.mark(id, grace)
+	defer d.stops.mark(id, 0)
 	err := d.call(ctx, "POST", "/containers/"+id+"/stop", url.Values{"t": {fmt.Sprint(int(grace.Seconds()))}}, nil, nil)
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Status == 304 { // already stopped
@@ -373,11 +379,62 @@ func (d *Docker) ContainerStop(ctx context.Context, id string, grace time.Durati
 }
 
 func (d *Docker) ContainerRemove(ctx context.Context, id string) error {
+	d.stops.mark(id, 0)
+	defer d.stops.mark(id, 0)
 	err := d.call(ctx, "DELETE", "/containers/"+id, url.Values{"force": {"true"}, "v": {"false"}}, nil, nil)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+// StoppedOnPurpose reports whether this client stopped or removed the container (by any of
+// its keys: id or name) a moment ago, so that the exit docker reports for it is not a crash.
+func (d *Docker) StoppedOnPurpose(keys ...string) bool { return d.stops.has(keys...) }
+
+// stopMarkTTL is how long a stop or removal stays known after its call returns: docker's "die"
+// event comes on another connection and may arrive after the call has returned.
+const stopMarkTTL = time.Minute
+
+// stopMarks remembers the containers clowdrd stops or removes itself (a release switch, a
+// drain, a rollback, a stop, a rename, an addon change), keyed by the id or name it passed.
+type stopMarks struct {
+	mu sync.Mutex
+	m  map[string]time.Time // key -> until
+}
+
+// mark keeps key known until grace (the stop may take that long) plus stopMarkTTL from now.
+func (s *stopMarks) mark(key string, grace time.Duration) {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = map[string]time.Time{}
+	}
+	for k, until := range s.m {
+		if now.After(until) {
+			delete(s.m, k)
+		}
+	}
+	s.m[key] = now.Add(grace + stopMarkTTL)
+}
+
+func (s *stopMarks) clear(key string) {
+	s.mu.Lock()
+	delete(s.m, key)
+	s.mu.Unlock()
+}
+
+func (s *stopMarks) has(keys ...string) bool {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range keys {
+		if until, ok := s.m[k]; ok && k != "" && !now.After(until) {
+			return true
+		}
+	}
+	return false
 }
 
 type ContainerInspect struct {

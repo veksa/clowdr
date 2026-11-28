@@ -21,6 +21,13 @@ type Docker interface {
 	ContainerInspect(ctx context.Context, id string) (runtime.ContainerInspect, error)
 }
 
+// Stopper is the part of the docker client that knows which containers clowdrd stopped or
+// removed itself (runtime.Docker.StoppedOnPurpose). Optional: without it every exit of a live
+// container is a crash.
+type Stopper interface {
+	StoppedOnPurpose(keys ...string) bool
+}
+
 type Prober interface {
 	Probe(ctx context.Context, url string) error
 }
@@ -312,6 +319,9 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 		service = a[runtime.LabelAddon]
 	}
 	if role == "nginx" {
+		if (ev.Action == "die" || ev.Action == "destroy") && m.stoppedOnPurpose(id, name) {
+			return // recreated by clowdrd (a new nginx image)
+		}
 		switch ev.Action {
 		case "die":
 			m.Events.Emit(ctx, Event{Kind: "nginx", Severity: Error, Message: "nginx exited with code " + a["exitCode"]}, "")
@@ -369,6 +379,14 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 	case "die":
 		if role == "service" && !m.isCurrent(project, service, name) {
 			return // drained, replaced, failed deploy or stopped on purpose
+		}
+		if m.stoppedOnPurpose(id, name) {
+			// clowdrd stopped it: a stop-first switch, a drain, a rollback, a stop, a rename or
+			// an addon change. The release may still be current at that moment.
+			if role == "service" && m.Logs != nil {
+				m.Logs.Flush(logs.Key{Project: project, Kind: logs.KindApp, Name: service})
+			}
+			return
 		}
 		if m.inLoop(name) {
 			// Already reported as a restart loop; keep the logs, skip the noise.
@@ -431,6 +449,11 @@ func (m *Monitor) waitOOM(ctx context.Context, id string, emit func(oom bool)) {
 		}
 	})
 	m.pending[id] = p
+}
+
+func (m *Monitor) stoppedOnPurpose(id, name string) bool {
+	st, ok := m.Docker.(Stopper)
+	return ok && st.StoppedOnPurpose(id, name)
 }
 
 func (m *Monitor) oomKilled(ctx context.Context, id string) bool {
