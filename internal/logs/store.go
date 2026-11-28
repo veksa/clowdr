@@ -381,7 +381,12 @@ type Query struct {
 	Tail         int
 }
 
+// MaxTail caps Query.Tail: the tail is collected in memory before it is passed on, and a tail
+// asked for as a huge number would hold the whole stream.
+var MaxTail = 100000
+
 func (s *Store) Read(k Key, q Query, fn func(Line)) error {
+	q.Tail = min(q.Tail, MaxTail)
 	keep := func(l Line) bool {
 		t := l.Time()
 		if !q.Since.IsZero() && t.Before(q.Since) {

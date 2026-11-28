@@ -55,6 +55,12 @@ func TestStoreFlushReadTail(t *testing.T) {
 	if strings.Join(tail, ",") != "a8,a9,a10,a11,a12,a13,a14" {
 		t.Fatalf("tail: %v", tail)
 	}
+	// A tail larger than MaxTail is read as MaxTail: the tail is collected in memory.
+	defer func(n int) { MaxTail = n }(MaxTail)
+	MaxTail = 4
+	if huge := lines(s, k, Query{Tail: 1 << 30}); strings.Join(huge, ",") != "a11,a12,a13,a14" {
+		t.Fatalf("huge tail: %v", huge)
+	}
 	since := lines(s, k, Query{Since: base.Add(12 * time.Second)})
 	if strings.Join(since, ",") != "a12,a13,a14" {
 		t.Fatalf("since: %v", since)
