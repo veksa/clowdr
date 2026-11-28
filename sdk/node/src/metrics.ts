@@ -39,11 +39,18 @@ function key(name: string, labels: Record<string, string>): string {
     return name + JSON.stringify(Object.keys(labels).sort().map(k => [k, labels[k]]));
 }
 
+// One beforeExit listener per process: setMetricsWriter clears the timer, and a listener added on every
+// restart of it would pile up (Node warns past ten).
+let exitHooked = false;
+
 function start(): void {
     if (timer || !isTracing()) return;
     timer = setInterval(() => void flushMetrics(), 60_000);
     timer.unref?.();
-    process.once('beforeExit', () => void flushMetrics());
+    if (!exitHooked) {
+        exitHooked = true;
+        process.on('beforeExit', () => void flushMetrics());
+    }
 }
 
 export const metrics = {

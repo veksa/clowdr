@@ -406,3 +406,17 @@ test('profileOnce writes a CPU profile; installProfiler leaves a pid file', asyn
     assert.ok(profile.endTime > profile.startTime);
     assert.ok(!existsSync(`${file}.part`));
 });
+
+test('metrics add one beforeExit listener however often the writer is reset', async () => {
+    const {metrics, setMetricsWriter, setTracing} = await import('../index');
+    setTracing(true);
+    setMetricsWriter(() => undefined);
+    metrics.gauge('reset_probe', 1);
+    const before = process.listenerCount('beforeExit');
+    for (let i = 0; i < 12; i++) {
+        setMetricsWriter(() => undefined);
+        metrics.gauge('reset_probe', i);
+    }
+    setMetricsWriter(null);
+    assert.equal(process.listenerCount('beforeExit'), before);
+});
