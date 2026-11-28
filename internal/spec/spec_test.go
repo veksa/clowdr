@@ -1,6 +1,10 @@
 package spec
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestPaths(t *testing.T) {
 	for p, ok := range map[string]bool{
@@ -29,6 +33,39 @@ func TestPaths(t *testing.T) {
 		s.Defaults()
 		if err := s.Validate(); (err == nil) != ok {
 			t.Errorf("health %q: %v", p, err)
+		}
+	}
+}
+
+func TestMigrateValidate(t *testing.T) {
+	ok := Migrate{}
+	ok.Defaults()
+	if ok.Timeout != MigrateTimeout || ok.Memory != MigrateMemory {
+		t.Fatalf("defaults: %+v", ok)
+	}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range map[string]Migrate{
+		"short timeout": {Timeout: time.Millisecond},
+		"long timeout":  {Timeout: 3 * time.Hour},
+		"tiny memory":   {Memory: 1 << 20},
+		"bad user":      {User: "root; rm"},
+		"empty arg":     {Command: []string{"node", ""}},
+		"nul arg":       {Command: []string{"a\x00b"}},
+		"long arg":      {Command: []string{strings.Repeat("a", 4097)}},
+		"many args":     {Command: make([]string, 65)},
+	} {
+		m.Defaults()
+		if err := m.Validate(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	for _, u := range []string{"node", "1000", "1000:1000", "app:app"} {
+		m := Migrate{User: u}
+		m.Defaults()
+		if err := m.Validate(); err != nil {
+			t.Errorf("user %q: %v", u, err)
 		}
 	}
 }

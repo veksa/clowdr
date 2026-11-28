@@ -3,6 +3,7 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -34,6 +35,59 @@ type Service struct {
 	// expose_to). It is project-wide in deploy.yml and copied into every service.
 	AcceptFrom []string          `json:"accept_from,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
+}
+
+// Migrate is a service's migration step: a one-off container from its own image that runs
+// before a new release starts and has to exit 0 for the deploy to go on (README, Migrations).
+// It is not part of Service: rollback, restart and apply redeploy a Service without running it.
+type Migrate struct {
+	// Image is the reference clowdrd runs; it sets it from the pushed tag, clients leave it empty.
+	Image   string        `json:"image,omitempty"`
+	Command []string      `json:"command,omitempty"` // replaces the image's CMD
+	User    string        `json:"user,omitempty"`    // "" = the image's USER, nobody when that is root
+	Timeout time.Duration `json:"timeout"`
+	Memory  int64         `json:"memory"`
+}
+
+// Migration limits and defaults.
+const (
+	MigrateTimeout    = 10 * time.Minute
+	MigrateMaxTimeout = 2 * time.Hour
+	MigrateMemory     = 256 << 20
+)
+
+// Defaults fills zero values.
+func (m *Migrate) Defaults() {
+	if m.Timeout == 0 {
+		m.Timeout = MigrateTimeout
+	}
+	if m.Memory == 0 {
+		m.Memory = MigrateMemory
+	}
+}
+
+var userRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?$`)
+
+// Validate checks a migrate step after Defaults.
+func (m *Migrate) Validate() error {
+	if m.Timeout < time.Second || m.Timeout > MigrateMaxTimeout {
+		return fmt.Errorf("migrate: timeout must be between 1s and %s", MigrateMaxTimeout)
+	}
+	if m.Memory < 16<<20 || m.Memory > MaxMemory {
+		return errors.New("migrate: memory must be between 16m and 1024g")
+	}
+	if m.User != "" && !userRe.MatchString(m.User) {
+		return fmt.Errorf("migrate: invalid user %q (name or uid, optionally :group)", m.User)
+	}
+	if len(m.Command) > 64 {
+		return errors.New("migrate: command has more than 64 arguments")
+	}
+	for _, a := range m.Command {
+		if a == "" || len(a) > 4096 || strings.ContainsRune(a, 0) {
+			return errors.New("migrate: command arguments must be non-empty, without NUL, up to 4096 bytes")
+		}
+	}
+	return nil
 }
 
 type Health struct {

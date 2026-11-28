@@ -109,6 +109,11 @@ func TestParseErrors(t *testing.T) {
 		"bad switch":          "services: {a: {switch: blue-green}}",
 		"bad memory":          "services: {a: {memory: lots}}",
 		"bad env name":        "services: {a: {env: [A-B]}}",
+		"migrate no file":     "services: {a: {migrate: {timeout: 5m}}}",
+		"migrate timeout":     "services: {a: {migrate: {dockerfile: Dockerfile.migrate, timeout: 3h}}}",
+		"migrate memory":      "services: {a: {migrate: {dockerfile: Dockerfile.migrate, memory: 1m}}}",
+		"migrate user":        "services: {a: {migrate: {dockerfile: Dockerfile.migrate, user: 'a b'}}}",
+		"migrate field":       "services: {a: {migrate: {dockerfile: Dockerfile.migrate, image: x}}}",
 	}
 	for name, tail := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,4 +167,42 @@ func FuzzParseDeploy(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestParseMigrate(t *testing.T) {
+	d, err := ParseDeploy([]byte(`
+project: shop
+envs: {prod: {server: https://deploy.example.com}}
+services:
+  server:
+    port: 3000
+    migrate:
+      dockerfile: Dockerfile.migrate
+      build: yarn build:migrate
+      build_args: {NODE_ENV: production}
+      command: [node, migrate.js]
+      timeout: 5m
+      memory: 512m
+  worker:
+    migrate:
+      dockerfile: Dockerfile.migrate
+  web:
+    port: 80
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := d.MigrateSpec("server")
+	if m == nil || m.Timeout != 5*time.Minute || m.Memory != 512<<20 || strings.Join(m.Command, " ") != "node migrate.js" || m.Image != "" {
+		t.Errorf("server: %+v", m)
+	}
+	if s := d.Services["server"].Migrate; s.Build != "yarn build:migrate" || s.BuildArgs["NODE_ENV"] != "production" {
+		t.Errorf("server build: %+v", s)
+	}
+	if m := d.MigrateSpec("worker"); m == nil || m.Timeout != 10*time.Minute || m.Memory != 256<<20 {
+		t.Errorf("worker defaults: %+v", m)
+	}
+	if m := d.MigrateSpec("web"); m != nil {
+		t.Errorf("web has no migrate block: %+v", m)
+	}
 }

@@ -62,6 +62,19 @@ type Service struct {
 	Env        []string            `yaml:"env"`
 	Uses       []string            `yaml:"uses"`
 	ExposeTo   []string            `yaml:"expose_to"`
+	Migrate    *Migrate            `yaml:"migrate"`
+}
+
+// Migrate is a service's migration image: built next to the service image, run on the server
+// before the new release starts (README, Migrations).
+type Migrate struct {
+	Dockerfile string            `yaml:"dockerfile"`
+	Build      string            `yaml:"build"`
+	BuildArgs  map[string]string `yaml:"build_args"`
+	Command    []string          `yaml:"command"`
+	User       string            `yaml:"user"`
+	Timeout    Duration          `yaml:"timeout"`
+	Memory     Bytes             `yaml:"memory"`
 }
 
 // HealthConf accepts either `health: /health` or a mapping.
@@ -213,6 +226,14 @@ func (d *Deploy) validate() error {
 				return fmt.Errorf("service %s: uses %q which is not in project addons", name, u)
 			}
 		}
+		if s.Migrate != nil {
+			if s.Migrate.Dockerfile == "" {
+				return fmt.Errorf("service %s: migrate.dockerfile is required", name)
+			}
+			if err := d.MigrateSpec(name).Validate(); err != nil {
+				return fmt.Errorf("service %s: %w", name, err)
+			}
+		}
 	}
 	// Validate every env's resolved specs so mistakes show up before building anything.
 	envs := d.EnvNames()
@@ -325,6 +346,22 @@ func (d *Deploy) Spec(name, env string) (spec.Service, error) {
 	}
 	out.Defaults()
 	return out, nil
+}
+
+// MigrateSpec returns the service's migrate step with defaults, nil without a migrate block.
+func (d *Deploy) MigrateSpec(name string) *spec.Migrate {
+	s, ok := d.Services[name]
+	if !ok || s.Migrate == nil {
+		return nil
+	}
+	m := &spec.Migrate{
+		Command: s.Migrate.Command,
+		User:    s.Migrate.User,
+		Timeout: s.Migrate.Timeout.D(),
+		Memory:  int64(s.Migrate.Memory),
+	}
+	m.Defaults()
+	return m
 }
 
 // parseVolume parses "name:/target[:ro]". Host paths are not allowed: a project token must not
