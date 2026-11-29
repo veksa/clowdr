@@ -56,6 +56,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      # Architecture check of the TypeScript in sdk/ (shallowlint is pinned in the root package.json).
+      - run: corepack enable && yarn install --immutable
+        working-directory: .
+      - run: npx shallowlint --format github
+        working-directory: .
       - run: npm run build
       - run: npm test
       - name: embedded package matches the sources
