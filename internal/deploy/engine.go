@@ -1297,9 +1297,8 @@ func (e *Engine) renderAll(ctx context.Context, reload bool) error {
 		}
 		files = append(files, ingress.File{Path: ingress.ProjectFile(p.Name), Content: content})
 	}
-	if es, err := os.ReadDir(filepath.Join(e.Ingress.Dir, "conf.d")); err == nil {
-		for _, de := range es {
-			f := "conf.d/" + de.Name()
+	if fs, err := e.Ingress.List("conf.d"); err == nil {
+		for _, f := range fs {
 			if strings.HasSuffix(f, ".conf") && !known[f] {
 				files = append(files, ingress.File{Path: f})
 			}

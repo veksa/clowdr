@@ -33,6 +33,24 @@ type File struct {
 	Content string // "" removes the file
 }
 
+// Read returns the content of a config file relative to Dir.
+func (c *Controller) Read(path string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(c.Dir, filepath.FromSlash(path)))
+}
+
+// List returns the paths, relative to Dir, of what a config folder ("conf.d") holds.
+func (c *Controller) List(dir string) ([]string, error) {
+	es, err := os.ReadDir(filepath.Join(c.Dir, filepath.FromSlash(dir)))
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(es))
+	for _, de := range es {
+		paths = append(paths, dir+"/"+de.Name())
+	}
+	return paths, nil
+}
+
 var ErrInvalidConfig = errors.New("nginx rejected the config")
 
 // ErrNginxUnreachable marks a Test or Reload whose command could not run at all (no container,

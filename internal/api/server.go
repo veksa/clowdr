@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -528,7 +527,7 @@ func (s *Server) status(ctx context.Context, v store.Service, withStats bool) Se
 }
 
 func (s *Server) routes(w http.ResponseWriter, r *http.Request) {
-	b, err := os.ReadFile(filepath.Join(s.Engine.Ingress.Dir, filepath.FromSlash(ingress.ProjectFile(r.PathValue("project")))))
+	b, err := s.Engine.Ingress.Read(ingress.ProjectFile(r.PathValue("project")))
 	if err != nil {
 		writeErr(w, 404, "no routes")
 		return

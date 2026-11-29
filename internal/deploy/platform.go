@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -184,7 +183,7 @@ func (e *Engine) nginxState(ctx context.Context) (up, current bool) {
 func (e *Engine) mainOnDisk() ([]ingress.File, error) {
 	var files []ingress.File
 	for _, f := range e.mainConf() {
-		b, err := os.ReadFile(filepath.Join(e.Ingress.Dir, filepath.FromSlash(f.Path)))
+		b, err := e.Ingress.Read(f.Path)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
