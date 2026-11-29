@@ -135,7 +135,7 @@ func (a *app) anQuery(ctx context.Context, s analytics.Spec) error {
 	return a.printAnalytics(&res)
 }
 
-func (a *app) anQueryCmd(use, short string, args cobra.PositionalArgs, since string, breakdown bool, build func(*analytics.Spec, []string), more func(*cobra.Command)) *cobra.Command {
+func (a *app) anQueryCmd(use, short string, args cobra.PositionalArgs, since string, breakdown bool, build func(analytics.Spec, []string) analytics.Spec, more func(*cobra.Command)) *cobra.Command {
 	var f anFlags
 	cmd := &cobra.Command{
 		Use:   use,
@@ -147,8 +147,7 @@ func (a *app) anQueryCmd(use, short string, args cobra.PositionalArgs, since str
 			if err != nil {
 				return err
 			}
-			build(&s, args)
-			return a.anQuery(cmd.Context(), s)
+			return a.anQuery(cmd.Context(), build(s, args))
 		},
 	}
 	f.add(cmd, since, breakdown)
@@ -162,8 +161,9 @@ func (a *app) anTrendsCmd() *cobra.Command {
 	var math, prop, interval string
 	var compare bool
 	return a.anQueryCmd("trends <event...>", "Events over time (any = any activity): counts, uniques, DAU/WAU/MAU, sums",
-		cobra.MinimumNArgs(1), "14d", true, func(s *analytics.Spec, args []string) {
+		cobra.MinimumNArgs(1), "14d", true, func(s analytics.Spec, args []string) analytics.Spec {
 			s.Events, s.Math, s.Prop, s.Interval, s.Compare = args, math, prop, interval, compare
+			return s
 		}, func(cmd *cobra.Command) {
 			f := cmd.Flags()
 			f.StringVar(&math, "math", "", "total|uniques|dau|wau|mau|per_user_avg|sum|avg|p50|p75|p90|p95|p99 (default total)")
@@ -176,8 +176,9 @@ func (a *app) anTrendsCmd() *cobra.Command {
 func (a *app) anFunnelCmd() *cobra.Command {
 	var window, order string
 	return a.anQueryCmd("funnel <step...>", "Conversion through steps (event or event:k=v,k=v), per actor",
-		cobra.MinimumNArgs(2), "30d", true, func(s *analytics.Spec, args []string) {
+		cobra.MinimumNArgs(2), "30d", true, func(s analytics.Spec, args []string) analytics.Spec {
 			s.Events, s.Window, s.Order = args, window, order
+			return s
 		}, func(cmd *cobra.Command) {
 			cmd.Flags().StringVar(&window, "window", "", "conversion window, e.g. 1h or 7d (default 14d)")
 			cmd.Flags().StringVar(&order, "order", "", "ordered (default) | strict | any")
@@ -187,8 +188,9 @@ func (a *app) anFunnelCmd() *cobra.Command {
 func (a *app) anRetentionCmd() *cobra.Command {
 	var start, ret, period string
 	return a.anQueryCmd("retention", "Cohorts by first activity (or --start) and how many come back",
-		cobra.NoArgs, "56d", true, func(s *analytics.Spec, _ []string) {
+		cobra.NoArgs, "56d", true, func(s analytics.Spec, _ []string) analytics.Spec {
 			s.Start, s.Return, s.Period = start, ret, period
+			return s
 		}, func(cmd *cobra.Command) {
 			f := cmd.Flags()
 			f.StringVar(&start, "start", "", "cohort event (default: first seen)")
@@ -200,8 +202,9 @@ func (a *app) anRetentionCmd() *cobra.Command {
 func (a *app) anStickinessCmd() *cobra.Command {
 	var event string
 	return a.anQueryCmd("stickiness [event]", "How many days of the window actors were active (default: any activity)",
-		cobra.MaximumNArgs(1), "30d", false, func(s *analytics.Spec, args []string) {
+		cobra.MaximumNArgs(1), "30d", false, func(s analytics.Spec, args []string) analytics.Spec {
 			s.Event = firstOr(args, firstOr(nonEmpty(event), "any"))
+			return s
 		}, func(cmd *cobra.Command) {
 			cmd.Flags().StringVar(&event, "event", "", "the event (or as the argument)")
 		})
@@ -217,8 +220,9 @@ func nonEmpty(s string) []string {
 func (a *app) anLifecycleCmd() *cobra.Command {
 	var interval, event string
 	return a.anQueryCmd("lifecycle [event]", "New, returning, resurrecting and dormant actors per period",
-		cobra.MaximumNArgs(1), "30d", false, func(s *analytics.Spec, args []string) {
+		cobra.MaximumNArgs(1), "30d", false, func(s analytics.Spec, args []string) analytics.Spec {
 			s.Event, s.Interval = firstOr(args, firstOr(nonEmpty(event), "any")), interval
+			return s
 		}, func(cmd *cobra.Command) {
 			cmd.Flags().StringVar(&interval, "interval", "", "day|week|month (default week)")
 			cmd.Flags().StringVar(&event, "event", "", "the event (or as the argument; default any)")
@@ -229,8 +233,9 @@ func (a *app) anPathsCmd() *cobra.Command {
 	var from, to string
 	var depth, limit int
 	return a.anQueryCmd("paths", "Screen paths ($pageview screen_name): from or to a screen, or the commonest steps",
-		cobra.NoArgs, "7d", false, func(s *analytics.Spec, _ []string) {
+		cobra.NoArgs, "7d", false, func(s analytics.Spec, _ []string) analytics.Spec {
 			s.From, s.To, s.Depth, s.Limit = from, to, depth, limit
+			return s
 		}, func(cmd *cobra.Command) {
 			f := cmd.Flags()
 			f.StringVar(&from, "from", "", "paths starting at this screen")
@@ -243,8 +248,9 @@ func (a *app) anPathsCmd() *cobra.Command {
 func (a *app) anPersonCmd() *cobra.Command {
 	var limit int
 	return a.anQueryCmd("person <user>", "One person: properties, devices, install source and recent events",
-		cobra.ExactArgs(1), "30d", false, func(s *analytics.Spec, args []string) {
+		cobra.ExactArgs(1), "30d", false, func(s analytics.Spec, args []string) analytics.Spec {
 			s.User, s.Limit = args[0], limit
+			return s
 		}, func(cmd *cobra.Command) {
 			cmd.Flags().IntVar(&limit, "events", 0, "events to show (default 100)")
 		})
@@ -254,8 +260,9 @@ func (a *app) anEventsCmd() *cobra.Command {
 	var event, user, device string
 	var limit int
 	return a.anQueryCmd("events", "Raw records, newest first, by event, user or device",
-		cobra.NoArgs, "1d", false, func(s *analytics.Spec, _ []string) {
+		cobra.NoArgs, "1d", false, func(s analytics.Spec, _ []string) analytics.Spec {
 			s.Event, s.User, s.Device, s.Limit = event, user, device, limit
+			return s
 		}, func(cmd *cobra.Command) {
 			f := cmd.Flags()
 			f.StringVar(&event, "event", "", "only this event")
@@ -268,8 +275,9 @@ func (a *app) anEventsCmd() *cobra.Command {
 func (a *app) anInstallsCmd() *cobra.Command {
 	var by string
 	return a.anQueryCmd("installs", "Installs, reinstalls and web first visits by source, with D1/D7/D30 retention",
-		cobra.NoArgs, "30d", false, func(s *analytics.Spec, _ []string) {
+		cobra.NoArgs, "30d", false, func(s analytics.Spec, _ []string) analytics.Spec {
 			s.Breakdown = by
+			return s
 		}, func(cmd *cobra.Command) {
 			cmd.Flags().StringVar(&by, "by", "", "source (default) | campaign | store | cc | pf | app")
 		})
