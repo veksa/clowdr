@@ -102,11 +102,11 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 
 	current := plat
 	ing := &ingress.Controller{Dir: ingress.ConfDir, Nginx: deploy.NginxExec{Docker: docker}}
-	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log)
+	prober := deploy.HTTPProber()
 
 	// Logs: containers -> fluentd protocol, nginx -> syslog socket; buffered in tmpfs, flushed
 	// to disk in compressed batches.
-	mon := &monitor.Monitor{Docker: docker, Store: st, Prober: eng.Prober, Platform: func() *config.Platform { return current }, StateDir: o.StateDir, Log: log}
+	mon := &monitor.Monitor{Docker: docker, Store: st, Prober: prober, Platform: func() *config.Platform { return current }, StateDir: o.StateDir, Log: log}
 	mon.Init()
 	// Product analytics (docs/analytics.md): records from the same log pipeline, indexed and
 	// rolled up per project. Closed after the logs stop, so the last lines reach the index.
@@ -126,28 +126,39 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	am.Retention = func() time.Duration { return current.Logs.Analytics.Retention.D() }
 	am.RollupCache = func() int64 { return int64(current.Analytics.RollupCache) }
 	am.AllowPrivate = func() []string { return current.Analytics.Archive.AllowPrivate }
-	eng.Syslog = true
-	eng.LogTail = logStore.Tail
-	eng.MoveLogs = func(old, name string) {
-		am.RenameProject(old, name)
-		logStore.RenameProject(old, name)
-	}
-	eng.LogConfig = fluentdLogConfig
-	// Migrate output is masked by the engine and stored as replica 0 of its release.
-	eng.MigrateLog = func(project, service string, release uint64, stderr bool, line string) {
-		logStore.Append(logs.Key{Project: project, Kind: logs.KindApp, Name: service}, logs.Line{T: time.Now().UnixNano(), R: release, E: stderr, L: line})
-	}
 	events := &monitor.Events{Logs: logStore}
 	if tg := plat.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {
 		events.Alert = (&notify.Telegram{Token: tg.Token, ChatID: tg.ChatID, Log: log}).Send
 	}
-	eng.OnEvent = func(ctx context.Context, project, service, kind string, failed bool, msg string) {
-		sev := monitor.Info
-		if failed {
-			sev = monitor.Error
-		}
-		events.Emit(ctx, monitor.Event{Project: project, Service: service, Kind: kind, Severity: sev, Message: msg}, "")
-	}
+	// Route changes wake the certificate loop below.
+	kick := make(chan struct{}, 1)
+	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log, deploy.Hooks{
+		Prober:  prober,
+		Syslog:  true,
+		LogTail: logStore.Tail,
+		MoveLogs: func(old, name string) {
+			am.RenameProject(old, name)
+			logStore.RenameProject(old, name)
+		},
+		LogConfig: fluentdLogConfig,
+		// Migrate output is masked by the engine and stored as replica 0 of its release.
+		MigrateLog: func(project, service string, release uint64, stderr bool, line string) {
+			logStore.Append(logs.Key{Project: project, Kind: logs.KindApp, Name: service}, logs.Line{T: time.Now().UnixNano(), R: release, E: stderr, L: line})
+		},
+		OnEvent: func(ctx context.Context, project, service, kind string, failed bool, msg string) {
+			sev := monitor.Info
+			if failed {
+				sev = monitor.Error
+			}
+			events.Emit(ctx, monitor.Event{Project: project, Service: service, Kind: kind, Severity: sev, Message: msg}, "")
+		},
+		RoutesChanged: func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		},
+	})
 	mon.Logs, mon.Events = logStore, events
 	nginxDown := make(chan struct{}, 1)
 	mon.NginxDown = func() {
@@ -240,13 +251,6 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	certs := &acme.Manager{
 		Directory: plat.ACMEDirectory, Email: plat.ACMEEmail, StateDir: o.StateDir,
 		CertDir: ingress.CertDir, ChallengeDir: api.ACMEDir, Log: log,
-	}
-	kick := make(chan struct{}, 1)
-	eng.RoutesChanged = func() {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
 	}
 	go func() {
 		t := time.NewTicker(12 * time.Hour)

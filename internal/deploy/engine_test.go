@@ -42,10 +42,9 @@ func newFixture(t *testing.T) *fixture {
 	plat.Addons["redis"] = config.AddonConf{Image: "redis:7-alpine", Port: 6379, Allow: []string{"shop"}}
 	d := fake.NewDocker()
 	ng := &fake.Nginx{}
-	e := New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: dir, Nginx: ng}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	sick := map[string]bool{}
-	e.Prober = fake.Prober{D: d, Sick: sick}
-	e.CertExists = func(string) bool { return false }
+	e := New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: dir, Nginx: ng}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Hooks{Prober: fake.Prober{D: d, Sick: sick}, CertExists: func(string) bool { return false }})
 	e.ResolveSettle = 0
 	if err := st.PutProject(store.Project{Name: "shop", Domains: []string{"example.com", "*.example.com"}}); err != nil {
 		t.Fatal(err)

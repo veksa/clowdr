@@ -51,9 +51,8 @@ func newEnv(t *testing.T) *env {
 	logs := &lockedBuf{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
 	plat.NPM.Publish = true
-	eng := deploy.New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: dir, Nginx: &fake.Nginx{}}, log)
-	eng.Prober = fake.Prober{D: d, Sick: map[string]bool{}}
-	eng.CertExists = func(string) bool { return false }
+	eng := deploy.New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: dir, Nginx: &fake.Nginx{}}, log,
+		deploy.Hooks{Prober: fake.Prober{D: d, Sick: map[string]bool{}}, CertExists: func(string) bool { return false }})
 	s := &Server{Store: st, Engine: eng, Log: log, Version: "test", RegistryKind: "fs"}
 	s.Registry = &registry.Handler{
 		Store: &registry.FSStore{Dir: filepath.Join(dir, "registry")}, Owners: st,

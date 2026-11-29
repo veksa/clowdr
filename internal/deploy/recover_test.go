@@ -146,7 +146,7 @@ func TestRecoverKeepsStoppedServicesStopped(t *testing.T) {
 
 	// A container of the current release that disappeared is reported, not fatal.
 	var events []string
-	f.e.OnEvent = func(_ context.Context, _, _, kind string, failed bool, msg string) {
+	f.e.hooks.OnEvent = func(_ context.Context, _, _, kind string, failed bool, msg string) {
 		events = append(events, kind+": "+msg)
 	}
 	f.st.UpdateService("shop", "server", func(v *store.Service) error { v.Stopped = false; return nil })

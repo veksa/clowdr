@@ -134,8 +134,8 @@ func (e *Engine) runMigrate(ctx context.Context, project, service string, releas
 	e.followMigrate(rctx, id, func(stderr bool, line string) {
 		line = logs.Redact(line, secrets)
 		progress("  | %s", line)
-		if e.MigrateLog != nil {
-			e.MigrateLog(project, service, release, stderr, line)
+		if e.hooks.MigrateLog != nil {
+			e.hooks.MigrateLog(project, service, release, stderr, line)
 		}
 		tail = append(tail, line)
 		if len(tail) > migrateTail {

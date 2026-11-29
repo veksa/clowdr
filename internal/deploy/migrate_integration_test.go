@@ -64,7 +64,7 @@ CMD ["sh", "-c", "echo action=$CLOWDR_MIGRATE_ACTION uid=$(id -u) url=$DATABASE_
 	t.Cleanup(func() { st.Close() })
 	plat, _ := config.ParsePlatform([]byte(config.DefaultPlatform))
 	e := New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: dir, Nginx: &fake.Nginx{}},
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+		slog.New(slog.NewTextHandler(io.Discard, nil)), Hooks{})
 	if err := d.NetworkEnsure(ctx, NetworkName(project), map[string]string{runtime.LabelManaged: "1", runtime.LabelProject: project}); err != nil {
 		t.Fatal(err)
 	}

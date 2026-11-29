@@ -35,7 +35,7 @@ func TestRenameProject(t *testing.T) {
 	f.st.PutToken(store.Token{ID: "t1", Hash: "h", Project: "shop"})
 	f.st.Own("shop", "sha256:abc")
 	var moved [][2]string
-	f.e.MoveLogs = func(old, name string) { moved = append(moved, [2]string{old, name}) }
+	f.e.hooks.MoveLogs = func(old, name string) { moved = append(moved, [2]string{old, name}) }
 
 	if err := f.e.RenameProject(ctx, "shop", "store", "test", nil); err != nil {
 		t.Fatal(err)

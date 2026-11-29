@@ -66,17 +66,18 @@ func start(t testing.TB, tls bool) *Server {
 	t.Cleanup(func() { ls.Close() })
 
 	d := fake.NewDocker()
-	eng := deploy.New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: filepath.Join(dir, "nginx"), Nginx: &fake.Nginx{}}, log)
-	eng.Prober = fake.Prober{D: d, Sick: map[string]bool{}}
-	eng.CertExists = func(string) bool { return false }
 	events := &monitor.Events{Logs: ls}
-	eng.OnEvent = func(ctx context.Context, project, service, kind string, failed bool, msg string) {
-		sev := monitor.Info
-		if failed {
-			sev = monitor.Error
-		}
-		events.Emit(ctx, monitor.Event{Project: project, Service: service, Kind: kind, Severity: sev, Message: msg}, "")
-	}
+	eng := deploy.New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: filepath.Join(dir, "nginx"), Nginx: &fake.Nginx{}}, log, deploy.Hooks{
+		Prober:     fake.Prober{D: d, Sick: map[string]bool{}},
+		CertExists: func(string) bool { return false },
+		OnEvent: func(ctx context.Context, project, service, kind string, failed bool, msg string) {
+			sev := monitor.Info
+			if failed {
+				sev = monitor.Error
+			}
+			events.Emit(ctx, monitor.Event{Project: project, Service: service, Kind: kind, Severity: sev, Message: msg}, "")
+		},
+	})
 
 	am := &analytics.Manager{Dir: filepath.Join(dir, "analytics"), Logs: ls, Log: log}
 	t.Cleanup(am.Close)

@@ -154,7 +154,7 @@ func TestMigrateFailureKeepsOldRelease(t *testing.T) {
 	}
 	before := f.d.RunningWith("shop-server-")
 	var events []string
-	f.e.OnEvent = func(_ context.Context, _, _, kind string, failed bool, msg string) {
+	f.e.hooks.OnEvent = func(_ context.Context, _, _, kind string, failed bool, msg string) {
 		events = append(events, fmt.Sprintf("%s %v %s", kind, failed, msg))
 	}
 	rel, err := f.deployMigrate(t, "v2", f.pushMigrate("v2", 1, "Error: P3009 migrate found failed migrations", "password=hunter2xyz"), nil)
@@ -277,7 +277,7 @@ func TestEngineMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var events []string
-	f.e.OnEvent = func(_ context.Context, _, _, kind string, failed bool, msg string) {
+	f.e.hooks.OnEvent = func(_ context.Context, _, _, kind string, failed bool, msg string) {
 		events = append(events, kind)
 	}
 	rel, err := f.e.Migrate(context.Background(), MigrateRequest{Project: "shop", Service: "server", Action: MigrateStatus}, nil)

@@ -76,16 +76,14 @@ func (p httpProber) Probe(ctx context.Context, url string) error {
 	return nil
 }
 
-type Engine struct {
-	Docker   Docker
-	Store    *store.Store
-	Platform func() *config.Platform
-	Ingress  *ingress.Controller
-	Prober   Prober
-	Log      *slog.Logger
-	// CertExists reports whether a certificate for domain is installed.
+// Hooks connect the engine to the rest of clowdrd. Every one is optional.
+type Hooks struct {
+	// Prober checks health URLs; nil probes over HTTP.
+	Prober Prober
+	// CertExists reports whether a certificate for domain is installed; nil looks in
+	// ingress.CertDir.
 	CertExists func(domain string) bool
-	// OnEvent records deploy results (events journal, alerts). Optional.
+	// OnEvent records deploy results (events journal, alerts).
 	OnEvent func(ctx context.Context, project, service, kind string, failed bool, msg string)
 	// RoutesChanged is called after a project's nginx config changed (ACME picks up new domains).
 	RoutesChanged func()
@@ -96,14 +94,27 @@ type Engine struct {
 	LogTail func(project, service string, release uint64, replica, n int) []string
 	// Syslog makes nginx send access and error logs to clowdrd.
 	Syslog bool
-	// MoveLogs moves a renamed project's logs, traces and metrics to its new name. Optional.
+	// MoveLogs moves a renamed project's logs, traces and metrics to its new name.
 	MoveLogs func(old, name string)
+	// MigrateLog stores a (masked) output line of a migrate run in the service's log.
+	MigrateLog func(project, service string, release uint64, stderr bool, line string)
+}
+
+// HTTPProber probes health URLs over HTTP, as the engine does by default.
+func HTTPProber() Prober { return httpProber{c: &http.Client{Timeout: 5 * time.Second}} }
+
+type Engine struct {
+	Docker   Docker
+	Store    *store.Store
+	Platform func() *config.Platform
+	Ingress  *ingress.Controller
+	Log      *slog.Logger
 	// ResolveSettle is how long new container names stay in nginx next to names that already
 	// resolve before they take the traffic alone: the time nginx's freshly started workers need
 	// to resolve them (see ingress.RenderUpstreams). Zero only in tests.
 	ResolveSettle time.Duration
-	// MigrateLog stores a (masked) output line of a migrate run in the service's log. Optional.
-	MigrateLog func(project, service string, release uint64, stderr bool, line string)
+
+	hooks Hooks
 
 	migrates sync.Map // project -> *sync.Mutex: one migrate run per project at a time
 	locks    sync.Map // project/service -> *sync.Mutex
@@ -123,16 +134,17 @@ type Engine struct {
 	drains   sync.WaitGroup
 }
 
-func New(d Docker, st *store.Store, platform func() *config.Platform, ing *ingress.Controller, log *slog.Logger) *Engine {
-	return &Engine{
-		Docker: d, Store: st, Platform: platform, Ingress: ing, Log: log,
-		Prober:        httpProber{c: &http.Client{Timeout: 5 * time.Second}},
-		ResolveSettle: time.Second,
-		CertExists: func(domain string) bool {
+func New(d Docker, st *store.Store, platform func() *config.Platform, ing *ingress.Controller, log *slog.Logger, h Hooks) *Engine {
+	if h.Prober == nil {
+		h.Prober = HTTPProber()
+	}
+	if h.CertExists == nil {
+		h.CertExists = func(domain string) bool {
 			_, err := os.Stat(filepath.Join(ingress.CertDir, domain, "fullchain.pem"))
 			return err == nil
-		},
+		}
 	}
+	return &Engine{Docker: d, Store: st, Platform: platform, Ingress: ing, Log: log, ResolveSettle: time.Second, hooks: h}
 }
 
 func (e *Engine) lock(project, service string) func() {
@@ -609,8 +621,8 @@ func short(v string) string {
 }
 
 func (e *Engine) event(ctx context.Context, project, service, kind string, failed bool, msg string) {
-	if e.OnEvent != nil {
-		e.OnEvent(context.WithoutCancel(ctx), project, service, kind, failed, msg)
+	if e.hooks.OnEvent != nil {
+		e.hooks.OnEvent(context.WithoutCancel(ctx), project, service, kind, failed, msg)
 	}
 }
 
@@ -888,7 +900,7 @@ func (e *Engine) waitHealthy(ctx context.Context, project string, s spec.Service
 			ip := ci.NetworkSettings.Networks[NetworkName(project)].IPAddress
 			url := fmt.Sprintf("http://%s:%d%s", ip, s.Port, s.Health.Path)
 			pctx, cancel := context.WithTimeout(ctx, max(s.Health.Interval, 2*time.Second))
-			err := e.Prober.Probe(pctx, url)
+			err := e.hooks.Prober.Probe(pctx, url)
 			cancel()
 			if err == nil {
 				ok++
@@ -915,11 +927,11 @@ func (e *Engine) waitHealthy(ctx context.Context, project string, s spec.Service
 }
 
 func (e *Engine) tail(ctx context.Context, project, service string, release uint64, replica int, container string, n int) string {
-	if e.LogTail != nil {
+	if e.hooks.LogTail != nil {
 		// The log driver delivers asynchronously; give the last lines a moment to arrive.
 		time.Sleep(500 * time.Millisecond)
 		var b strings.Builder
-		for _, l := range e.LogTail(project, service, release, replica, n) {
+		for _, l := range e.hooks.LogTail(project, service, release, replica, n) {
 			b.WriteString("  " + l + "\n")
 		}
 		return strings.TrimRight(b.String(), "\n")
@@ -1216,8 +1228,8 @@ func (e *Engine) RenderProject(ctx context.Context, project string) error {
 	if err := e.Ingress.Apply(ctx, ingress.File{Path: ingress.ProjectFile(project), Content: content}); err != nil {
 		return err
 	}
-	if e.RoutesChanged != nil {
-		e.RoutesChanged()
+	if e.hooks.RoutesChanged != nil {
+		e.hooks.RoutesChanged()
 	}
 	return nil
 }
@@ -1265,12 +1277,12 @@ func (e *Engine) renderProject(project string) (string, error) {
 func (e *Engine) IngressOptions() ingress.Options {
 	p := e.Platform()
 	return ingress.Options{
-		Syslog:                e.Syslog,
+		Syslog:                e.hooks.Syslog,
 		TrustedProxies:        p.TrustedProxies,
 		WorkerShutdownTimeout: p.Nginx.WorkerShutdownTimeout.D(),
 		ClientMaxBody:         int64(p.Nginx.ClientMaxBodySize),
 		DeployHost:            p.DeployHost(),
-		HasCert:               e.CertExists,
+		HasCert:               e.hooks.CertExists,
 	}
 }
 
@@ -1353,8 +1365,8 @@ func (e *Engine) CertDomains() []string {
 }
 
 func (e *Engine) logConfig(project, service string, release uint64, replica int) *runtime.LogConfig {
-	if e.LogConfig != nil {
-		return e.LogConfig(project, service, release, replica)
+	if e.hooks.LogConfig != nil {
+		return e.hooks.LogConfig(project, service, release, replica)
 	}
 	return &runtime.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "10m", "max-file": "3"}}
 }

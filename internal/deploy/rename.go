@@ -258,8 +258,8 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 
 	// History is readable under the new name at once; what the old containers still say while
 	// they drain is moved after them.
-	if e.MoveLogs != nil {
-		e.MoveLogs(old, name)
+	if e.hooks.MoveLogs != nil {
+		e.hooks.MoveLogs(old, name)
 	}
 	var wait time.Duration
 	for _, v := range svcs {
@@ -522,8 +522,8 @@ func (e *Engine) switchProjectFile(ctx context.Context, from, to string) error {
 	if err != nil {
 		return err
 	}
-	if e.RoutesChanged != nil {
-		e.RoutesChanged()
+	if e.hooks.RoutesChanged != nil {
+		e.hooks.RoutesChanged()
 	}
 	return nil
 }
@@ -609,8 +609,8 @@ func (e *Engine) finishRename(ctx context.Context, old, name string) {
 			}
 		}
 	}
-	if e.MoveLogs != nil {
-		e.MoveLogs(old, name)
+	if e.hooks.MoveLogs != nil {
+		e.hooks.MoveLogs(old, name)
 	}
 	if err := e.Store.FinishRename(name); err != nil {
 		e.Log.Error("rename: finish", "project", name, "err", err)

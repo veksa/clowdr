@@ -89,8 +89,7 @@ func TestRenameProjectRealDocker(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	plat, _ := config.ParsePlatform([]byte(config.DefaultPlatform))
 	e := New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: dir, Nginx: &fake.Nginx{}},
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	e.CertExists = func(string) bool { return false }
+		slog.New(slog.NewTextHandler(io.Discard, nil)), Hooks{CertExists: func(string) bool { return false }})
 	for _, p := range []string{old, shared} {
 		if err := st.PutProject(store.Project{Name: p}); err != nil {
 			t.Fatal(err)
