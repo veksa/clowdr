@@ -56,7 +56,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
-      # Architecture check of the TypeScript in sdk/ (shallowlint is pinned in the root package.json).
+      # Architecture check of the Go code and the TypeScript in sdk/ (shallowlint is pinned in the root package.json).
       - run: corepack enable && yarn install --immutable
         working-directory: .
       - run: npx shallowlint --format github
