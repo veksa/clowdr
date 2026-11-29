@@ -61,6 +61,35 @@ type Service struct {
 	Updated  time.Time         `json:"updated"`
 }
 
+// Activate makes release the service's active one with spec sp and starts it; the release it
+// replaces is kept for rollback.
+func (v *Service) Activate(sp spec.Service, release uint64) {
+	v.Spec = sp
+	if v.Current != release {
+		v.Previous = v.Current
+	}
+	v.Current = release
+	v.Stopped = false
+}
+
+// PatchEnv sets and then unsets env values and returns the size of the env, names and values
+// together.
+func (v *Service) PatchEnv(set map[string]string, unset []string) (size int) {
+	if v.Env == nil {
+		v.Env = map[string]string{}
+	}
+	for k, val := range set {
+		v.Env[k] = val
+	}
+	for _, k := range unset {
+		delete(v.Env, k)
+	}
+	for k, val := range v.Env {
+		size += len(k) + len(val) + 2
+	}
+	return size
+}
+
 type ReleaseStatus string
 
 const (
@@ -311,6 +340,19 @@ func (s *Store) UpdateService(project, name string, fn func(*Service) error) (Se
 	return out, err
 }
 
+// SetSpec replaces the spec of a deployed service without a new release (a change nginx alone
+// carries).
+func (s *Store) SetSpec(project, name string, sp spec.Service) error {
+	_, err := s.UpdateService(project, name, func(v *Service) error { v.Spec = sp; return nil })
+	return err
+}
+
+// SetStopped records whether the service's containers are stopped (out of nginx and the quota).
+func (s *Store) SetStopped(project, name string, stopped bool) error {
+	_, err := s.UpdateService(project, name, func(v *Service) error { v.Stopped = stopped; return nil })
+	return err
+}
+
 func (s *Store) DeleteService(project, name string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		if err := tx.Bucket(bServices).Delete([]byte(svcKey(project, name))); err != nil {
@@ -326,6 +368,29 @@ func relKey(project, service string, id uint64) string {
 	var b [8]byte
 	binary.BigEndian.PutUint64(b[:], id)
 	return svcKey(project, service) + "/" + string(b[:])
+}
+
+// Moved points the release at its images retagged for a renamed project (refs maps each old
+// reference to the new one, removed marks the images that were already gone) and at the
+// containers that now run it.
+func (r *Release) Moved(refs map[string]string, removed map[string]bool, containers []string) {
+	if ref, ok := refs[r.Image]; ok {
+		r.ImageRemoved = r.ImageRemoved || removed[r.Image]
+		r.Image = ref
+	}
+	if r.Migrate != nil {
+		if ref, ok := refs[r.Migrate.Image]; ok {
+			m := *r.Migrate
+			m.Image = ref
+			r.Migrate = &m
+		}
+	}
+	r.Containers = containers
+}
+
+// Restore undoes Moved: saved is the same release as it was before.
+func (r *Release) Restore(saved Release) {
+	r.Image, r.Containers, r.ImageRemoved, r.Migrate = saved.Image, saved.Containers, saved.ImageRemoved, saved.Migrate
 }
 
 // CreateRelease assigns the next ID and stores r.

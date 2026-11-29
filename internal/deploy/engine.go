@@ -555,15 +555,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 
 	// Switch: state first (the renderer reads it), then nginx; on nginx failure revert both.
 	prevSvc := svc
-	_, err = e.Store.UpdateService(req.Project, s.Name, func(v *store.Service) error {
-		v.Spec = s
-		if v.Current != rel.ID {
-			v.Previous = v.Current
-		}
-		v.Current = rel.ID
-		v.Stopped = false
-		return nil
-	})
+	_, err = e.Store.UpdateService(req.Project, s.Name, func(v *store.Service) error { v.Activate(s, rel.ID); return nil })
 	if overlap {
 		e.endOverlap(req.Project, s.Name)
 	}
@@ -1073,7 +1065,7 @@ func (e *Engine) Stop(ctx context.Context, project, service string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.Store.UpdateService(project, service, func(v *store.Service) error { v.Stopped = true; return nil }); err != nil {
+	if err := e.Store.SetStopped(project, service, true); err != nil {
 		return err
 	}
 	if err := e.RenderProject(ctx, project); err != nil {
@@ -1128,7 +1120,7 @@ func (e *Engine) Start(ctx context.Context, project, service string, progress Pr
 			return err
 		}
 	}
-	if _, err := e.Store.UpdateService(project, service, func(v *store.Service) error { v.Stopped = false; return nil }); err != nil {
+	if err := e.Store.SetStopped(project, service, false); err != nil {
 		return err
 	}
 	return e.RenderProject(ctx, project)

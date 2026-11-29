@@ -228,20 +228,7 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 	}
 
 	// The switch: state first (the renderer reads it), then nginx; on nginx failure back to both.
-	err = e.Store.RenameProject(old, name, func(r *store.Release) {
-		if ref, ok := refs[r.Image]; ok {
-			r.ImageRemoved = r.ImageRemoved || removed[r.Image]
-			r.Image = ref
-		}
-		if r.Migrate != nil {
-			if ref, ok := refs[r.Migrate.Image]; ok {
-				m := *r.Migrate
-				m.Image = ref
-				r.Migrate = &m
-			}
-		}
-		r.Containers = containers[r.ID]
-	})
+	err = e.Store.RenameProject(old, name, func(r *store.Release) { r.Moved(refs, removed, containers[r.ID]) })
 	if err != nil {
 		if warmed {
 			e.dropFile(name)
@@ -253,7 +240,7 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 		ctx := context.WithoutCancel(ctx)
 		if rerr := e.Store.RenameProject(name, old, func(r *store.Release) {
 			if s, ok := saved[r.ID]; ok {
-				r.Image, r.Containers, r.ImageRemoved, r.Migrate = s.Image, s.Containers, s.ImageRemoved, s.Migrate
+				r.Restore(s)
 			}
 		}); rerr != nil {
 			return errors.Join(err, rerr)

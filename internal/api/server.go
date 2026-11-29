@@ -758,11 +758,11 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			case reflect.DeepEqual(cur.Spec, sp):
 				p("%s: unchanged", sp.Name)
 			case IngressOnly(cur.Spec, sp):
-				if _, err := s.Store.UpdateService(project, sp.Name, func(v *store.Service) error { v.Spec = sp; return nil }); err != nil {
+				if err := s.Store.SetSpec(project, sp.Name, sp); err != nil {
 					return nil, err
 				}
 				if err := s.Engine.RenderProject(ctx, project); err != nil {
-					s.Store.UpdateService(project, sp.Name, func(v *store.Service) error { v.Spec = cur.Spec; return nil })
+					s.Store.SetSpec(project, sp.Name, cur.Spec)
 					return nil, err
 				}
 				p("%s: routes updated (nginx reloaded)", sp.Name)
@@ -833,20 +833,7 @@ func (s *Server) patchEnv(w http.ResponseWriter, r *http.Request) {
 				return errors.New("invalid service name")
 			}
 		}
-		if v.Env == nil {
-			v.Env = map[string]string{}
-		}
-		for k, val := range req.Set {
-			v.Env[k] = val
-		}
-		for _, k := range req.Unset {
-			delete(v.Env, k)
-		}
-		size := 0
-		for k, val := range v.Env {
-			size += len(k) + len(val) + 2
-		}
-		if size > maxEnv {
+		if size := v.PatchEnv(req.Set, req.Unset); size > maxEnv {
 			return fmt.Errorf("env of %s would take %d KiB, more than the %d KiB a service may hold", service, size>>10, maxEnv>>10)
 		}
 		return nil
