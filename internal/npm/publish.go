@@ -515,26 +515,21 @@ func (c *call) distTags(name, tag string) {
 	status, msg := 200, ""
 	err := c.h.Store.UpdateNPM(name, func(p *store.NPMPackage, vs []store.NPMVersion) ([]store.NPMVersion, error) {
 		if r.Method == http.MethodDelete {
-			if _, ok := p.DistTags[tag]; !ok {
+			if !p.RemoveTag(tag, c.h.now()) {
 				status, msg = 404, "no such tag"
 				return nil, errBadRequest
 			}
-			delete(p.DistTags, tag)
-		} else {
-			ok := false
-			for _, v := range vs {
-				ok = ok || (v.Version == version && !v.Removed)
-			}
-			if !ok {
-				status, msg = 404, "version "+version+" is not published"
-				return nil, errBadRequest
-			}
-			if p.DistTags == nil {
-				p.DistTags = map[string]string{}
-			}
-			p.DistTags[tag] = version
+			return nil, nil
 		}
-		p.Modified = c.h.now()
+		ok := false
+		for _, v := range vs {
+			ok = ok || (v.Version == version && !v.Removed)
+		}
+		if !ok {
+			status, msg = 404, "version "+version+" is not published"
+			return nil, errBadRequest
+		}
+		p.SetTag(tag, version, c.h.now())
 		return nil, nil
 	})
 	switch {

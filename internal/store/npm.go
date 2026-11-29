@@ -109,6 +109,25 @@ type NPMPackage struct {
 	Modified time.Time         `json:"modified"`
 }
 
+// SetTag points the dist-tag at version.
+func (p *NPMPackage) SetTag(tag, version string, now time.Time) {
+	if p.DistTags == nil {
+		p.DistTags = map[string]string{}
+	}
+	p.DistTags[tag] = version
+	p.Modified = now
+}
+
+// RemoveTag removes the dist-tag and reports whether the package had it.
+func (p *NPMPackage) RemoveTag(tag string, now time.Time) bool {
+	if _, ok := p.DistTags[tag]; !ok {
+		return false
+	}
+	delete(p.DistTags, tag)
+	p.Modified = now
+	return true
+}
+
 // NPMVersion is one published version. A version deleted by retention stays as a tombstone
 // (Removed set, no manifest), so the same version can never be published again.
 type NPMVersion struct {
