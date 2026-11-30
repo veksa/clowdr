@@ -53,18 +53,41 @@ func TestCollectorRoutes(t *testing.T) {
 func TestRemoveAndTrimOldest(t *testing.T) {
 	s := newStore(t)
 	web, api := Key{"shop", KindApp, "web"}, Key{"shop", KindApp, "api"}
-	blog := Key{"blog", KindAccess, "_"}
-	for _, k := range []Key{web, api, blog} {
+	webTrace, webMetric, webAnalytics := Key{"shop", KindTrace, "web"}, Key{"shop", KindMetric, "web"}, Key{"shop", KindAnalytics, "web"}
+	access, blog := Key{"shop", KindAccess, "_"}, Key{"blog", KindAccess, "_"}
+	for _, k := range []Key{web, webTrace, webMetric, webAnalytics, api, access, blog} {
 		s.Append(k, Line{T: time.Now().UnixNano(), L: "x"})
 		s.Flush(k)
 	}
-	s.Remove(web)
-	if len(lines(s, web, Query{})) != 0 || len(lines(s, api, Query{})) != 1 {
-		t.Fatal("Remove(stream) must remove exactly that stream")
+	// Lines still in the buffer go too, and their bytes leave the shared buffer total.
+	s.Append(web, Line{T: time.Now().UnixNano(), L: "buffered"})
+	s.Append(webTrace, Line{T: time.Now().UnixNano(), L: "buffered"})
+	s.Append(api, Line{T: time.Now().UnixNano(), L: "buffered"})
+	apiSize := s.streams[api].size
+	s.RemoveService("shop", "web")
+	for _, k := range []Key{web, webTrace, webMetric, webAnalytics} {
+		if n := len(lines(s, k, Query{})); n != 0 {
+			t.Fatalf("RemoveService left %d lines in %s", n, k)
+		}
 	}
-	s.Remove(Key{Project: "shop"})
+	if s.bufTotal != apiSize {
+		t.Fatalf("buffer total %d after RemoveService, want the other stream's %d", s.bufTotal, apiSize)
+	}
+	if len(lines(s, api, Query{})) != 2 || len(lines(s, access, Query{})) != 1 {
+		t.Fatal("RemoveService must remove only that service's streams")
+	}
+	if got := s.Streams("shop", KindApp); len(got) != 1 || got[0] != "api" {
+		t.Fatalf("streams after RemoveService: %v", got)
+	}
+	s.RemoveProject("shop")
 	if _, err := os.Stat(filepath.Join(s.DataDir, "shop")); !os.IsNotExist(err) {
-		t.Fatal("Remove(project) left data")
+		t.Fatal("RemoveProject left data")
+	}
+	if _, err := os.Stat(filepath.Join(s.BufDir, "shop")); !os.IsNotExist(err) {
+		t.Fatal("RemoveProject left buffers")
+	}
+	if s.bufTotal != 0 {
+		t.Fatalf("buffer total %d after RemoveProject, want 0", s.bufTotal)
 	}
 	if len(lines(s, blog, Query{})) != 1 {
 		t.Fatal("another project's logs were removed")

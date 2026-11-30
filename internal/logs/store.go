@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -497,30 +498,36 @@ func scanLines(r io.Reader, fn func(Line)) error {
 	return nil
 }
 
-// Remove deletes everything of a project or of one stream (service removed).
-func (s *Store) Remove(k Key) {
-	s.mu.Lock()
-	for sk, st := range s.streams {
-		if sk.Project == k.Project && (k.Kind == "" || sk == k) {
-			st.wal.Close()
-			delete(s.streams, sk)
-		}
-	}
-	s.mu.Unlock()
-	p := k.Project
-	if k.Kind != "" {
-		p = k.path()
-	}
-	os.RemoveAll(filepath.Join(s.BufDir, p))
-	os.RemoveAll(filepath.Join(s.DataDir, p))
+// serviceKinds are the streams a service writes; access and nginx streams belong to the project.
+var serviceKinds = []string{KindApp, KindTrace, KindMetric, KindAnalytics}
+
+// RemoveProject deletes everything stored for a project (project removed), its buffers included.
+func (s *Store) RemoveProject(project string) {
+	s.drop(func(k Key) bool { return k.Project == project })
+	os.RemoveAll(filepath.Join(s.BufDir, project))
+	os.RemoveAll(filepath.Join(s.DataDir, project))
 }
 
-// RenameProject moves everything stored for a project to a new name, the buffers included. It
-// can run twice: lines may still arrive under the old name while old containers drain.
-func (s *Store) RenameProject(old, name string) {
+// RemoveService deletes a service's logs, traces, metrics and analytics records (service
+// removed), its buffers included. The project's access log stays.
+func (s *Store) RemoveService(project, service string) {
+	s.drop(func(k Key) bool {
+		return k.Project == project && k.Name == service && slices.Contains(serviceKinds, k.Kind)
+	})
+	for _, kind := range serviceKinds {
+		k := Key{Project: project, Kind: kind, Name: service}
+		os.Remove(filepath.Join(s.BufDir, k.path()+".wal"))
+		os.Remove(filepath.Join(s.BufDir, k.path()+".flushing"))
+		os.RemoveAll(filepath.Join(s.DataDir, k.path()))
+	}
+}
+
+// drop closes the matching streams and takes their buffered bytes off the shared total.
+func (s *Store) drop(match func(Key) bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for k, st := range s.streams {
-		if k.Project != old {
+		if !match(k) {
 			continue
 		}
 		st.mu.Lock()
@@ -530,7 +537,12 @@ func (s *Store) RenameProject(old, name string) {
 		st.mu.Unlock()
 		delete(s.streams, k)
 	}
-	s.mu.Unlock()
+}
+
+// RenameProject moves everything stored for a project to a new name, the buffers included. It
+// can run twice: lines may still arrive under the old name while old containers drain.
+func (s *Store) RenameProject(old, name string) {
+	s.drop(func(k Key) bool { return k.Project == old })
 
 	// Buffers go to the old segments first and travel with them.
 	root := filepath.Join(s.BufDir, old)
