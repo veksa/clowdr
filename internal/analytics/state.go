@@ -120,9 +120,6 @@ func (a Actor) Attr(k string) string {
 	return ""
 }
 
-// ActorAttrs are the actor attributes queries break down by.
-var ActorAttrs = []string{"first_source", "first_campaign", "first_pf", "first_app", "first_cc", "first_day"}
-
 func idKey(id uint32) []byte {
 	var b [4]byte
 	binary.BigEndian.PutUint32(b[:], id)

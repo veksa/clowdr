@@ -179,7 +179,7 @@ func TestRollupCacheIsBoundedByBytes(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		rollCache.put("/x/"+itoa(i), mod, &DayRollup{}, 300)
 	}
-	n, used := rollCache.stats()
+	n, used := rollCache.ll.Len(), rollCache.used
 	if used > 1000 || n != 3 {
 		t.Fatalf("%d entries, %d bytes", n, used)
 	}

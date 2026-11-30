@@ -183,10 +183,6 @@ type NPMAudit struct {
 
 // npm tokens
 
-func (s *Store) PutNPMToken(t NPMToken) error {
-	return s.db.Update(func(tx *bolt.Tx) error { return put(tx, bNPMTokens, t.ID, t) })
-}
-
 func (s *Store) NPMToken(id string) (t NPMToken, err error) {
 	err = s.db.View(func(tx *bolt.Tx) error {
 		t, err = get[NPMToken](tx, bNPMTokens, id)

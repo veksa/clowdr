@@ -196,15 +196,3 @@ func (w *mpWriter) str(s string) {
 }
 
 func (w *mpWriter) mapHeader(n int) { w.b = append(w.b, 0x80|byte(n)) }
-func (w *mpWriter) arrHeader(n int) { w.b = append(w.b, 0x90|byte(n)) }
-
-func (w *mpWriter) eventTime(t time.Time) {
-	w.b = append(w.b, 0xd7, 0)
-	w.b = binary.BigEndian.AppendUint32(w.b, uint32(t.Unix()))
-	w.b = binary.BigEndian.AppendUint32(w.b, uint32(t.Nanosecond()))
-}
-
-func (w *mpWriter) int(v int64) {
-	w.b = append(w.b, 0xd3)
-	w.b = binary.BigEndian.AppendUint64(w.b, uint64(v))
-}

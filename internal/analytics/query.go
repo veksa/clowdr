@@ -391,12 +391,6 @@ func (c *rollupCache) remove(e *list.Element) {
 	c.used -= cr.size
 }
 
-func (c *rollupCache) stats() (n int, used int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.ll.Len(), c.used
-}
-
 // firstComputable is the first day whose rollup the raw records on disk compute whole. A stream
 // younger than the retention holds everything ever received, so a day up to a late week before
 // it is computed from late events. A window trimmed by age has lost the first hours of its first

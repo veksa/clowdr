@@ -13,10 +13,7 @@ import (
 	"github.com/veksa/clowdr/internal/store"
 )
 
-var (
-	ErrUnauthorized = errors.New("unauthorized")
-	ErrForbidden    = errors.New("forbidden")
-)
+var ErrUnauthorized = errors.New("unauthorized")
 
 const prefix = "clw_"
 

@@ -329,11 +329,11 @@ func TestBitmapJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	var c Bitmap
-	if err := c.UnmarshalJSON(raw); err != nil || c.Card() != 3 || !c.Contains(1<<20) {
+	if err := c.UnmarshalJSON(raw); err != nil || c.Card() != 3 || !c.b.Contains(1<<20) {
 		t.Fatal(err, c.Card())
 	}
 	var nilB *Bitmap
-	if nilB.Card() != 0 || nilB.Contains(1) {
+	if nilB.Card() != 0 {
 		t.Fatal("nil bitmap")
 	}
 	if raw, _ := nilB.MarshalJSON(); string(raw) != `""` {

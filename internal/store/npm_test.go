@@ -59,7 +59,9 @@ func TestOpensV030Database(t *testing.T) {
 	if p, err := s.Project("shop"); err != nil || p.Domains[0] != "example.com" {
 		t.Fatalf("old project: %+v %v", p, err)
 	}
-	if err := s.PutNPMToken(NPMToken{ID: "n1", Name: "laptop", Scopes: []string{"npm:read:@a/*"}}); err != nil {
+	if err := s.UpdateNPMTokens(func([]NPMToken) ([]NPMToken, []string, error) {
+		return []NPMToken{{ID: "n1", Name: "laptop", Scopes: []string{"npm:read:@a/*"}}}, nil, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PublishNPM(NPMVersion{Name: "@a/b", Version: "1.0.0", SHA512: "x", Published: time.Now()}, nil); err != nil {

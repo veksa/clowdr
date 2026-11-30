@@ -21,8 +21,6 @@ func (m *Bitmap) Add(x uint32) {
 	m.b.Add(x)
 }
 
-func (m *Bitmap) Contains(x uint32) bool { return m != nil && m.b != nil && m.b.Contains(x) }
-
 func (m *Bitmap) Card() int {
 	if m == nil || m.b == nil {
 		return 0

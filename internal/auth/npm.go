@@ -145,6 +145,3 @@ func CheckNPM(ts NPMTokens, secret string, now time.Time) (store.NPMToken, error
 	}
 	return t, nil
 }
-
-// IsNPMToken reports whether s looks like an npm token (for messages, never for access).
-func IsNPMToken(s string) bool { return strings.HasPrefix(s, npmPrefix) }

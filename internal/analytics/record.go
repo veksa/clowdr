@@ -152,12 +152,6 @@ func (r *Record) Dim(k string) string {
 	return str(r.DM[k])
 }
 
-// Prop returns a property from p, or "" with ok false.
-func (r *Record) Prop(k string) (any, bool) {
-	v, ok := r.P[k]
-	return v, ok
-}
-
 // BuiltinDims are the dimensions every rollup keeps for every event.
 // pf_av is the platform and the version together.
 var BuiltinDims = []string{"app", "pf", "ff", "av", "cc", PFAV}
