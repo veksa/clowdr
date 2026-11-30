@@ -2,6 +2,6 @@
   "private": true,
   "packageManager": "yarn@4.18.1",
   "devDependencies": {
-    "shallowlint": "^0.3.0"
+    "shallowlint": "^0.3.1"
   }
 }
