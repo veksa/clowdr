@@ -824,4 +824,25 @@ func TestManagerProjectsAndRename(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.m.Dir, "other")); err == nil {
 		t.Fatal("rename created a directory")
 	}
+
+	// A removed project's state and rollups go; a new project of the same name starts empty.
+	if _, err := p.Recompute([]string{"2026-11-16"}); err != nil {
+		t.Fatal(err)
+	}
+	e.m.RemoveProject("store")
+	if _, err := os.Stat(filepath.Join(e.m.Dir, "store")); !os.IsNotExist(err) {
+		t.Fatalf("the removed project's directory is still there: %v", err)
+	}
+	if len(e.m.Projects()) != 0 {
+		t.Fatalf("projects after remove: %v", e.m.Projects())
+	}
+	p, err := e.m.Project("store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fresh Catalog
+	if p.state.GetMeta("catalog", &fresh) {
+		t.Fatal("a new project of the same name inherited the removed one's catalogue")
+	}
+	e.m.RemoveProject("ghost") // nothing to remove: no error
 }

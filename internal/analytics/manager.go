@@ -52,7 +52,7 @@ type Manager struct {
 	// host. Any other endpoint that does is refused when dialled.
 	AllowPrivate func() []string
 	// Exists reports whether a project still exists; the schedule skips deleted ones (their
-	// directory stays until removed by hand). Nil: every project exists.
+	// directory goes with RemoveProject). Nil: every project exists.
 	Exists func(project string) bool
 	Log    *slog.Logger
 	// Now is the clock (tests).
@@ -224,6 +224,24 @@ func (m *Manager) RenameProject(old, name string) {
 	}
 	if err := os.Rename(from, to); err != nil {
 		m.log().Error("analytics: rename", "err", err)
+	}
+}
+
+// RemoveProject deletes a removed project's analytics: its state (catalogue, config, secrets)
+// and its daily rollups. A new project of the same name starts empty.
+func (m *Manager) RemoveProject(name string) {
+	m.mu.Lock()
+	p := m.projects[name]
+	delete(m.projects, name)
+	m.mu.Unlock()
+	if p != nil {
+		p.close()
+	}
+	if name == "" || strings.ContainsAny(name, `/\.`) {
+		return
+	}
+	if err := os.RemoveAll(filepath.Join(m.Dir, name)); err != nil {
+		m.log().Error("analytics: remove project", "project", name, "err", err)
 	}
 }
 
