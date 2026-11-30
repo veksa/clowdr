@@ -603,14 +603,14 @@ func (a *app) rmCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "rm <service>",
-		Short: "Remove a service, its routes and images (volumes stay)",
+		Short: "Remove a service, its routes, images, logs, traces and metrics (volumes stay)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := a.target(true)
 			if err != nil {
 				return err
 			}
-			if !yes && !confirm(fmt.Sprintf("Remove %s/%s from %s?", t.project, args[0], t.client.Server)) {
+			if !yes && !confirm(fmt.Sprintf("Remove %s/%s from %s? Its logs, traces and metrics are deleted too.", t.project, args[0], t.client.Server)) {
 				return errors.New("aborted")
 			}
 			return t.client.Do(cmd.Context(), "DELETE", api.Path("projects", t.project, "services", args[0]), nil, nil)
@@ -896,14 +896,14 @@ func (a *app) projectCmd() *cobra.Command {
 	var yes, rmVolumes bool
 	rm := &cobra.Command{
 		Use:   "rm <name>",
-		Short: "Remove a project: services, addons, routes, tokens (volumes stay unless --volumes)",
+		Short: "Remove a project: services, addons, routes, tokens, logs and analytics (volumes stay unless --volumes)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := a.target(false)
 			if err != nil {
 				return err
 			}
-			what := "all its services and addons"
+			what := "all its services and addons, its logs, traces, metrics and analytics"
 			path := api.Path("projects", args[0])
 			if rmVolumes {
 				what += ", and DELETE ITS DATA (volumes)"

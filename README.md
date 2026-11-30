@@ -72,6 +72,7 @@ clowctl project create shop --domains example.com,*.example.com --platform redis
 clowctl token create --project shop --env prod      # give this to the project / CI
 clowctl platform status                             # nginx, certificates, memory and disk, projects
 clowctl project rename shop store                   # tokens, releases, images and logs move along
+clowctl project rm shop                             # logs, traces, metrics and analytics are deleted too
 ```
 
 `project rename` starts every service's current release in new containers next to the old ones and
@@ -184,6 +185,10 @@ Product analytics is the third stream: lines starting with `{"$":"analytics"` ar
 keeps daily rollups, archives to the project's S3 bucket and sends a daily Telegram digest.
 `clowctl analytics trends|funnel|retention|installs|person …`; format, config and secrets:
 [docs/analytics.md](docs/analytics.md).
+
+Removing a service (`clowctl rm`) deletes its logs, traces, metrics and raw analytics records;
+removing a project (`clowctl project rm`) deletes all of the project's, its access log and
+analytics rollups included, so a new project of the same name starts with no history.
 
 ## npm packages
 
