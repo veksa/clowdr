@@ -217,8 +217,8 @@ func (e *Engine) RemoveAddon(ctx context.Context, project, addon string, volumes
 	return nil
 }
 
-// RemoveProject removes what a project runs on the host: services, addon containers and the
-// project network; its volumes (data) only with volumes=true. The project record is the
+// RemoveProject removes what a project runs on the host: services, addon containers, the
+// project network, its logs and analytics; its volumes (data) only with volumes=true. The project record is the
 // caller's (the store). Addons used to keep running after the project was gone, and a new
 // project of the same name, possibly someone else's, inherited them; leftover volumes are
 // guarded by LeftoverVolumes.
@@ -246,6 +246,9 @@ func (e *Engine) RemoveProject(ctx context.Context, project string, volumes bool
 		// Still in use (a container docker has not finished removing): harmless, it is
 		// recreated for a new project of the same name either way.
 		e.Log.Warn("remove project network", "network", NetworkName(project), "err", err)
+	}
+	if e.hooks.DropLogs != nil {
+		e.hooks.DropLogs(project, "")
 	}
 	if !volumes {
 		return nil

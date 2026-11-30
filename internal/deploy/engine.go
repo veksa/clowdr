@@ -96,6 +96,10 @@ type Hooks struct {
 	Syslog bool
 	// MoveLogs moves a renamed project's logs, traces and metrics to its new name.
 	MoveLogs func(old, name string)
+	// DropLogs deletes the logs, traces, metrics and analytics records of a removed service, or
+	// of a whole project (service == "") with its analytics. Lines a container still had in
+	// flight may land after it; retention ages them out.
+	DropLogs func(project, service string)
 	// MigrateLog stores a (masked) output line of a migrate run in the service's log.
 	MigrateLog func(project, service string, release uint64, stderr bool, line string)
 }
@@ -1138,7 +1142,7 @@ func (e *Engine) Start(ctx context.Context, project, service string, progress Pr
 	return e.RenderProject(ctx, project)
 }
 
-// Remove deletes a service: routes, containers, images. Volumes stay.
+// Remove deletes a service: routes, containers, images, logs. Volumes stay.
 func (e *Engine) Remove(ctx context.Context, project, service string) error {
 	unlock := e.lock(project, service)
 	defer unlock()
@@ -1164,6 +1168,9 @@ func (e *Engine) Remove(ctx context.Context, project, service string) error {
 		if r.Migrate != nil {
 			e.Docker.ImageRemove(ctx, r.Migrate.Image)
 		}
+	}
+	if e.hooks.DropLogs != nil {
+		e.hooks.DropLogs(project, service)
 	}
 	return nil
 }

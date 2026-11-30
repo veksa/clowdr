@@ -140,6 +140,14 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 			am.RenameProject(old, name)
 			logStore.RenameProject(old, name)
 		},
+		DropLogs: func(project, service string) {
+			if service != "" {
+				logStore.RemoveService(project, service)
+				return
+			}
+			logStore.RemoveProject(project)
+			am.RemoveProject(project)
+		},
 		LogConfig: fluentdLogConfig,
 		// Migrate output is masked by the engine and stored as replica 0 of its release.
 		MigrateLog: func(project, service string, release uint64, stderr bool, line string) {

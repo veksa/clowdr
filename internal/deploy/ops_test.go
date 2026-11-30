@@ -732,9 +732,15 @@ func TestRemoveProject(t *testing.T) {
 	if _, err := f.deploy(t, "v1", s); err != nil {
 		t.Fatal(err)
 	}
+	var dropped []string
+	f.e.hooks.DropLogs = func(project, service string) { dropped = append(dropped, project+"/"+service) }
 
 	if err := f.e.RemoveProject(ctx, "shop", false); err != nil {
 		t.Fatal(err)
+	}
+	// Each service's logs go after its containers, then the project's (access log, analytics).
+	if !slices.Equal(dropped, []string{"shop/server", "shop/"}) {
+		t.Fatalf("dropped logs %v", dropped)
 	}
 	if cs, _ := f.d.Containers(ctx, "clowdr.project=shop"); len(cs) != 0 {
 		t.Fatalf("containers left, the addon included: %+v", cs)
@@ -752,5 +758,26 @@ func TestRemoveProject(t *testing.T) {
 	}
 	if left, _ := f.e.LeftoverVolumes(ctx, "shop"); len(left) != 0 {
 		t.Fatalf("volumes=true left %v", left)
+	}
+}
+
+func TestRemoveDropsServiceLogs(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.deploy(t, "v1", serverSpec()); err != nil {
+		t.Fatal(err)
+	}
+	var dropped []string
+	f.e.hooks.DropLogs = func(project, service string) {
+		if cs, _ := f.d.Containers(ctx, "clowdr.project="+project, "clowdr.service="+service); len(cs) != 0 {
+			t.Errorf("logs dropped while %d containers still run", len(cs))
+		}
+		dropped = append(dropped, project+"/"+service)
+	}
+	if err := f.e.Remove(ctx, "shop", "server"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(dropped, []string{"shop/server"}) {
+		t.Fatalf("dropped logs %v", dropped)
 	}
 }
