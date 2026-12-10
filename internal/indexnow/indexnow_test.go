@@ -158,6 +158,21 @@ func TestNotifySitemapIndex(t *testing.T) {
 	}
 }
 
+// A host that only redirects to the site serves the key file from nginx, but not the sitemap:
+// the warning says where it points and what to set.
+func TestNotifySitemapRedirect(t *testing.T) {
+	w := newWorld(t)
+	w.pages["/sitemap.xml"] = func(rw http.ResponseWriter) {
+		rw.Header().Set("Location", "https://www.example.com/sitemap.xml")
+		rw.WriteHeader(http.StatusMovedPermanently)
+	}
+	r := w.notifier.Notify(context.Background(), site, nil)
+	if out := output(r); r.OK() || w.postCount() != 0 || !strings.Contains(out,
+		"skipped: sitemap /sitemap.xml: answered 301 Moved Permanently to https://www.example.com/sitemap.xml: submit the domain the site is served from (indexnow.host in deploy.yml)") {
+		t.Fatalf("report:\n%s", out)
+	}
+}
+
 func TestNotifyBatches(t *testing.T) {
 	w := newWorld(t)
 	locs := make([]string, 25_000)
@@ -199,7 +214,7 @@ func TestNotifyChecksTheKeyFile(t *testing.T) {
 		"redirect": {func(rw http.ResponseWriter) {
 			rw.Header().Set("Location", "https://www.example.com/"+key+".txt")
 			rw.WriteHeader(http.StatusMovedPermanently)
-		}, "answered 301"},
+		}, "answered 301 Moved Permanently to https://www.example.com/" + key + ".txt: submit the domain the site is served from (indexnow.host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -321,7 +336,7 @@ func TestNotifySitemapProblems(t *testing.T) {
 		"html":       {"<html><body>hi</body></html>", "<html> is not a urlset"},
 		"broken":     {"<urlset><url><loc>https://example.com/</loc>", "unexpected EOF"},
 		"empty":      {"<urlset></urlset>", "no URLs of example.com"},
-		"other host": {urlset("https://other.example.com/"), "no URLs of example.com"},
+		"other host": {urlset("https://other.example.com/"), "no URLs of example.com in /sitemap.xml, its URLs are on other hosts (indexnow.host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)

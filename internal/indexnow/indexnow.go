@@ -121,6 +121,10 @@ func (n *Notifier) Notify(ctx context.Context, s spec.IndexNow, paths []string) 
 		if off > 0 {
 			r.warn("left out %d URLs on other hosts than %s", off, s.Host)
 		}
+		if len(urls) == 0 && off > 0 {
+			r.warn("skipped: no URLs of %s in %s, its URLs are on other hosts (indexnow.host in deploy.yml)", s.Host, s.Sitemap)
+			return r
+		}
 		if len(urls) == 0 {
 			r.warn("skipped: no URLs of %s in %s", s.Host, s.Sitemap)
 			return r
@@ -168,6 +172,9 @@ func checkKeyFile(ctx context.Context, c *http.Client, keyURL, key string) error
 		return err
 	}
 	defer resp.Body.Close()
+	if redirect(resp) {
+		return errors.New(answered(resp))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("answered %s, want 200 with the key (serve it from the site, or update clowdrd to serve it)", resp.Status)
 	}
@@ -179,6 +186,20 @@ func checkKeyFile(ctx context.Context, c *http.Client, keyURL, key string) error
 		return errors.New("does not hold the key from deploy.yml")
 	}
 	return nil
+}
+
+func redirect(resp *http.Response) bool {
+	return resp.StatusCode/100 == 3 && resp.Header.Get("Location") != ""
+}
+
+// answered describes a response other than 200. A redirect is not followed, as IndexNow does
+// not follow one either; it usually means the host is a domain that only redirects to the site.
+func answered(resp *http.Response) string {
+	if !redirect(resp) {
+		return "answered " + resp.Status
+	}
+	return fmt.Sprintf("answered %s to %s: submit the domain the site is served from (indexnow.host in deploy.yml)",
+		resp.Status, firstLine(resp.Header.Get("Location")))
 }
 
 func get(ctx context.Context, c *http.Client, u string) (*http.Response, error) {
@@ -257,7 +278,7 @@ func fetchSitemap(ctx context.Context, c *http.Client, u string) (sitemapFile, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return sitemapFile{}, fmt.Errorf("answered %s", resp.Status)
+		return sitemapFile{}, errors.New(answered(resp))
 	}
 	return parseSitemap(resp.Body)
 }
