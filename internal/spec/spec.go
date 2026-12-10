@@ -144,6 +144,39 @@ func ValidDomain(s string) bool { return domainRe.MatchString(s) }
 
 func ValidEnvName(s string) bool { return envRe.MatchString(s) }
 
+// ValidPath reports whether s is a URL path, starting with /, that reads the same to nginx and
+// in an HTTP request line.
+func ValidPath(s string) bool { return pathRe.MatchString(s) }
+
+// indexNowKeyRe is the key format of the IndexNow protocol. It is also what keeps a key safe to
+// write into nginx config and into a URL path: no quotes, spaces, ';' or braces.
+var indexNowKeyRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,128}$`)
+
+// ValidIndexNowKey reports whether s is an IndexNow key: 8 to 128 letters, digits or '-'.
+func ValidIndexNowKey(s string) bool { return indexNowKeyRe.MatchString(s) }
+
+// IndexNow is where clowctl tells IndexNow about a service's pages after a deploy: the URLs of
+// the sitemap at Sitemap on Host, submitted with Key, whose key file is https://<Host>/<Key>.txt.
+type IndexNow struct {
+	Host    string
+	Key     string
+	Sitemap string
+}
+
+// Validate checks the resolved settings.
+func (n *IndexNow) Validate() error {
+	if !ValidIndexNowKey(n.Key) {
+		return errors.New("indexnow: key must be 8 to 128 letters, digits or '-'")
+	}
+	if !ValidDomain(n.Host) || strings.HasPrefix(n.Host, "*.") {
+		return fmt.Errorf("indexnow: host %q must be a domain without a wildcard", n.Host)
+	}
+	if !ValidPath(n.Sitemap) {
+		return fmt.Errorf("indexnow: sitemap %q must be a URL path starting with /", n.Sitemap)
+	}
+	return nil
+}
+
 // Defaults fills zero values.
 func (s *Service) Defaults() {
 	if s.Replicas == 0 {

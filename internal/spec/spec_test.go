@@ -69,3 +69,40 @@ func TestMigrateValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexNowKey(t *testing.T) {
+	for k, ok := range map[string]bool{
+		"0123456789abcdef":       true,
+		"Key-With-Dashes":        true,
+		strings.Repeat("a", 8):   true,
+		strings.Repeat("a", 128): true,
+		strings.Repeat("a", 7):   false,
+		strings.Repeat("a", 129): false,
+		"abcdefg\"h":             false,
+		"abcdefg;h":              false,
+		"abcdefg{h":              false,
+		"abcdefg}h":              false,
+		"abcd efgh":              false,
+		"abcdefgh\n":             false,
+		"abcd_efgh":              false,
+		"abcd/efgh":              false,
+	} {
+		if ValidIndexNowKey(k) != ok {
+			t.Errorf("ValidIndexNowKey(%q) = %v", k, !ok)
+		}
+	}
+	good := IndexNow{Host: "example.com", Key: "abcdefgh", Sitemap: "/sitemap.xml"}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, n := range map[string]IndexNow{
+		"key":      {Host: "example.com", Key: "abc def!", Sitemap: "/sitemap.xml"},
+		"wildcard": {Host: "*.example.com", Key: "abcdefgh", Sitemap: "/sitemap.xml"},
+		"host":     {Host: "example.com/x", Key: "abcdefgh", Sitemap: "/sitemap.xml"},
+		"sitemap":  {Host: "example.com", Key: "abcdefgh", Sitemap: "sitemap.xml"},
+	} {
+		if err := n.Validate(); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}

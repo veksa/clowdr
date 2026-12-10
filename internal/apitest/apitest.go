@@ -31,6 +31,7 @@ type Server struct {
 	AdminToken string
 	API        *api.Server
 	Docker     *fake.Docker
+	Prober     fake.Prober
 	Store      *store.Store
 	Logs       *logs.Store
 	Events     *monitor.Events
@@ -66,9 +67,10 @@ func start(t testing.TB, tls bool) *Server {
 	t.Cleanup(func() { ls.Close() })
 
 	d := fake.NewDocker()
+	prober := fake.Prober{D: d, Sick: map[string]bool{}}
 	events := &monitor.Events{Logs: ls}
 	eng := deploy.New(d, st, func() *config.Platform { return plat }, &ingress.Controller{Dir: filepath.Join(dir, "nginx"), Nginx: &fake.Nginx{}}, log, deploy.Hooks{
-		Prober:     fake.Prober{D: d, Sick: map[string]bool{}},
+		Prober:     prober,
 		CertExists: func(string) bool { return false },
 		OnEvent: func(ctx context.Context, project, service, kind string, failed bool, msg string) {
 			sev := monitor.Info
@@ -103,7 +105,7 @@ func start(t testing.TB, tls bool) *Server {
 	if err := st.PutToken(tok); err != nil {
 		t.Fatal(err)
 	}
-	return &Server{URL: srv.URL, AdminToken: secret, API: s, Docker: d, Store: st, Logs: ls, Events: events, Analytics: am, Dir: dir, Cert: srv.Certificate()}
+	return &Server{URL: srv.URL, AdminToken: secret, API: s, Docker: d, Prober: prober, Store: st, Logs: ls, Events: events, Analytics: am, Dir: dir, Cert: srv.Certificate()}
 }
 
 // Project creates a project with its allowed domains and returns a token for it.

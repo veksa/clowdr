@@ -118,6 +118,7 @@ registry, stops the deploy. --allow-outdated deploys anyway and is recorded in t
 	cmd.Flags().BoolVar(&noGC, "no-gc", false, "keep older local images and the build cache as they are")
 	cmd.Flags().StringVar(&keepCache, "keep-cache", "20GB", "build cache to keep after deploying (empty: do not touch)")
 	cmd.Flags().BoolVar(&a.allowOutdated, "allow-outdated", false, "skip the check of locked packages from clowdr registries (clowctl npm check); recorded in the release")
+	cmd.Flags().BoolVar(&a.noIndexNow, "no-indexnow", false, "do not submit the sitemap to IndexNow after the deploy")
 	return cmd
 }
 
@@ -177,6 +178,7 @@ func (a *app) deployOne(ctx context.Context, d *config.Deploy, t *target, name s
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	fmt.Fprintf(a.err, "✓ %s r%d live in %s\n", name, ev.Release.ID, time.Since(start).Round(100*time.Millisecond))
+	a.notifyIndexNow(ctx, d, name)
 	return refs, nil
 }
 
@@ -218,7 +220,10 @@ func (a *app) rollbackCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rollback <service>",
 		Short: "Go back to the previous release (the image is still on the server)",
-		Args:  cobra.ExactArgs(1),
+		Long: `Switches the service back to the previous release, or to --to, without a build: the image
+is still on the server. When deploy.yml has an indexnow block for the service, its sitemap is
+submitted to IndexNow afterwards, as after a deploy; --no-indexnow skips it.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := a.target(true)
 			if err != nil {
@@ -237,10 +242,14 @@ func (a *app) rollbackCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(a.err, "✓ %s rolled back, now r%d (%s)\n", args[0], ev.Release.ID, ev.Release.Version)
+			if a.loadErr == nil {
+				a.notifyIndexNow(cmd.Context(), a.deploy, args[0])
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&to, "to", "", "release id (default: previous)")
+	cmd.Flags().BoolVar(&a.noIndexNow, "no-indexnow", false, "do not submit the sitemap to IndexNow after the rollback")
 	return cmd
 }
 

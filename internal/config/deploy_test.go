@@ -1,9 +1,12 @@
 package config
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/veksa/clowdr/internal/spec"
 )
 
 const planExample = `
@@ -204,5 +207,77 @@ services:
 	}
 	if m := d.MigrateSpec("web"); m != nil {
 		t.Errorf("web has no migrate block: %+v", m)
+	}
+}
+
+func TestParseIndexNow(t *testing.T) {
+	d, err := ParseDeploy([]byte(`
+project: shop
+envs:
+  dev:  { server: https://deploy.example.net }
+  prod: { server: https://deploy.example.com }
+services:
+  web:
+    port: 8080
+    domains: { prod: ['*.example.com', example.com, www.example.com], dev: [example.net] }
+    indexnow: { key: 0123456789abcdef }
+  docs:
+    port: 8080
+    domains: { prod: [docs.example.com, help.example.com], dev: [docs.example.net] }
+    indexnow: { key: docs-key-1, sitemap: /sitemap-index.xml, host: help.example.com, envs: [prod] }
+  api:
+    port: 3000
+    domains: { prod: [api.example.com] }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := d.IndexNowSpec("web", "prod"); n == nil || *n != (spec.IndexNow{Host: "example.com", Key: "0123456789abcdef", Sitemap: "/sitemap.xml"}) {
+		t.Errorf("web prod: %+v", n)
+	}
+	if n := d.IndexNowSpec("web", "dev"); n == nil || n.Host != "example.net" {
+		t.Errorf("web dev: %+v", n)
+	}
+	if n := d.IndexNowSpec("docs", "prod"); n == nil || *n != (spec.IndexNow{Host: "help.example.com", Key: "docs-key-1", Sitemap: "/sitemap-index.xml"}) {
+		t.Errorf("docs prod: %+v", n)
+	}
+	if n := d.IndexNowSpec("docs", "dev"); n != nil {
+		t.Errorf("docs is not submitted in dev: %+v", n)
+	}
+	if n := d.IndexNowSpec("api", "prod"); n != nil {
+		t.Errorf("api has no indexnow block: %+v", n)
+	}
+	if n := d.IndexNowSpec("missing", "prod"); n != nil {
+		t.Errorf("unknown service: %+v", n)
+	}
+}
+
+func TestParseIndexNowErrors(t *testing.T) {
+	base := "project: p\nenvs: {prod: {server: https://x}, dev: {server: https://y}}\nservices:\n  a:\n"
+	web := "    port: 1\n    domains: {prod: ['*.a.com', a.com], dev: [a.net]}\n"
+	cases := map[string]string{
+		"bad key":         web + "    indexnow: {key: 'abc\"; return 200'}",
+		"short key":       web + "    indexnow: {key: abc}",
+		"host off domain": web + "    indexnow: {key: abcdefgh, host: b.com, envs: [prod]}",
+		"host other env":  web + "    indexnow: {key: abcdefgh, host: a.com}",
+		"wildcard host":   web + "    indexnow: {key: abcdefgh, host: '*.a.com', envs: [prod]}",
+		"unknown env":     web + "    indexnow: {key: abcdefgh, envs: [stage]}",
+		"env no domains":  "    port: 1\n    domains: {prod: [a.com]}\n    indexnow: {key: abcdefgh, envs: [dev]}",
+		"only wildcards":  "    port: 1\n    domains: {prod: ['*.a.com']}\n    indexnow: {key: abcdefgh}",
+		"no domains":      "    port: 1\n    indexnow: {key: abcdefgh}",
+		"no port":         "    indexnow: {key: abcdefgh}",
+		"bad sitemap":     web + "    indexnow: {key: abcdefgh, sitemap: 'sitemap.xml'}",
+		"unknown field":   web + "    indexnow: {key: abcdefgh, url: x}",
+	}
+	for name, tail := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseDeploy([]byte(base + tail)); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+	_, err := ParseDeploy([]byte(base + web + "    indexnow: {sitemap: /sitemap.xml}"))
+	if err == nil || !regexp.MustCompile(`indexnow\.key is required, for example [0-9a-f]{32} `).MatchString(err.Error()) {
+		t.Fatalf("a missing key should suggest one: %v", err)
 	}
 }

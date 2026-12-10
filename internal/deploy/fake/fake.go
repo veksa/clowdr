@@ -311,6 +311,13 @@ type Prober struct {
 	Sick map[string]bool
 }
 
+// SetSick makes containers of image fail their health checks from now on.
+func (p Prober) SetSick(image string) {
+	p.D.mu.Lock()
+	defer p.D.mu.Unlock()
+	p.Sick[image] = true
+}
+
 func (p Prober) Probe(_ context.Context, u string) error {
 	pu, _ := url.Parse(u)
 	name := pu.Hostname()

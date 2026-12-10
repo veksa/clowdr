@@ -18,6 +18,7 @@ import (
 
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/config"
+	"github.com/veksa/clowdr/internal/indexnow"
 )
 
 type app struct {
@@ -35,6 +36,10 @@ type app struct {
 	cfg     *UserConfig
 	// allowOutdated is deploy --allow-outdated: recorded in each release.
 	allowOutdated bool
+	// indexNow submits a service's pages after a deploy or a rollback; tests point it elsewhere.
+	indexNow *indexnow.Notifier
+	// noIndexNow is deploy and rollback --no-indexnow.
+	noIndexNow bool
 }
 
 // target is where a command goes.
@@ -44,7 +49,7 @@ type target struct {
 }
 
 func NewRoot(version string) *cobra.Command {
-	return newRoot(&app{version: version, out: os.Stdout, err: os.Stderr})
+	return newRoot(&app{version: version, out: os.Stdout, err: os.Stderr, indexNow: &indexnow.Notifier{}})
 }
 
 func newRoot(a *app) *cobra.Command {
@@ -70,7 +75,7 @@ func newRoot(a *app) *cobra.Command {
 	f.StringVarP(&a.output, "output", "o", "table", "output format: table|json")
 
 	root.AddCommand(
-		a.deployCmd(), a.applyCmd(), a.diffCmd(), a.rollbackCmd(), a.migrateCmd(), a.releasesCmd(),
+		a.deployCmd(), a.applyCmd(), a.diffCmd(), a.rollbackCmd(), a.migrateCmd(), a.indexNowCmd(), a.releasesCmd(),
 		a.psCmd(), a.statusCmd(), a.routesCmd(), a.logsCmd(), a.accessCmd(), a.traceCmd(), a.metricsCmd(), a.analyticsCmd(), a.sdkCmd(), a.eventsCmd(), a.scaleCmd(), a.execCmd(), a.profileCmd(), a.topCmd(), a.volumeCmd(), a.addonCmd(), a.gcCmd(),
 		a.restartCmd(), a.stopCmd(), a.startCmd(), a.rmCmd(), a.envCmd(),
 		a.contextCmd(), a.projectCmd(), a.tokenCmd(), a.platformCmd(), a.versionCmd(), a.selfUpdateCmd(),

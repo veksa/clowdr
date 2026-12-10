@@ -3,6 +3,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -63,7 +65,20 @@ type Service struct {
 	Uses       []string            `yaml:"uses"`
 	ExposeTo   []string            `yaml:"expose_to"`
 	Migrate    *Migrate            `yaml:"migrate"`
+	IndexNow   *IndexNow           `yaml:"indexnow"`
 }
+
+// IndexNow has clowctl submit the service's sitemap to IndexNow after a deploy or a rollback
+// (docs/indexnow.md).
+type IndexNow struct {
+	Key     string   `yaml:"key"`     // public by design: anyone can read it at https://<host>/<key>.txt
+	Sitemap string   `yaml:"sitemap"` // default DefaultSitemap
+	Host    string   `yaml:"host"`    // default: the first non-wildcard domain of the env
+	Envs    []string `yaml:"envs"`    // default: every env where the service has domains
+}
+
+// DefaultSitemap is the sitemap path of an indexnow block that does not name one.
+const DefaultSitemap = "/sitemap.xml"
 
 // Migrate is a service's migration image: built next to the service image, run on the server
 // before the new release starts (README, Migrations).
@@ -234,6 +249,11 @@ func (d *Deploy) validate() error {
 				return fmt.Errorf("service %s: %w", name, err)
 			}
 		}
+		if s.IndexNow != nil {
+			if err := d.validateIndexNow(name, s); err != nil {
+				return fmt.Errorf("service %s: %w", name, err)
+			}
+		}
 	}
 	// Validate every env's resolved specs so mistakes show up before building anything.
 	envs := d.EnvNames()
@@ -362,6 +382,95 @@ func (d *Deploy) MigrateSpec(name string) *spec.Migrate {
 	}
 	m.Defaults()
 	return m
+}
+
+func (d *Deploy) validateIndexNow(name string, s Service) error {
+	if s.IndexNow.Key == "" {
+		return fmt.Errorf("indexnow.key is required, for example %s (it is public, any random string will do)", newIndexNowKey())
+	}
+	if !spec.ValidIndexNowKey(s.IndexNow.Key) {
+		return errors.New("indexnow: key must be 8 to 128 letters, digits or '-'")
+	}
+	if s.Port == 0 {
+		return errors.New("indexnow needs a web service: port is required")
+	}
+	envs := indexNowEnvs(s)
+	if len(envs) == 0 {
+		return errors.New("indexnow: the service has no domains to submit")
+	}
+	for _, env := range envs {
+		if _, ok := d.Envs[env]; !ok {
+			return fmt.Errorf("indexnow: unknown env %q", env)
+		}
+		if _, err := d.indexNow(name, env); err != nil {
+			return fmt.Errorf("env %s: %w", env, err)
+		}
+	}
+	return nil
+}
+
+// IndexNowSpec returns where to submit the service's pages in env, with the defaults filled; nil
+// when the service has no indexnow block or env is not one of its envs.
+func (d *Deploy) IndexNowSpec(name, env string) *spec.IndexNow {
+	n, err := d.indexNow(name, env)
+	if err != nil {
+		return nil // validate has refused such a file already
+	}
+	return n
+}
+
+func (d *Deploy) indexNow(name, env string) (*spec.IndexNow, error) {
+	s, ok := d.Services[name]
+	if !ok || s.IndexNow == nil || !contains(indexNowEnvs(s), env) {
+		return nil, nil
+	}
+	n := &spec.IndexNow{Host: s.IndexNow.Host, Key: s.IndexNow.Key, Sitemap: s.IndexNow.Sitemap}
+	if n.Sitemap == "" {
+		n.Sitemap = DefaultSitemap
+	}
+	domains := s.Domains[env]
+	if len(domains) == 0 {
+		return nil, errors.New("indexnow: the service has no domains in this env")
+	}
+	if n.Host == "" {
+		for _, dom := range domains {
+			if !strings.HasPrefix(dom, "*.") {
+				n.Host = dom
+				break
+			}
+		}
+		if n.Host == "" {
+			return nil, errors.New("indexnow: no domain without a wildcard to submit")
+		}
+	} else if !contains(domains, n.Host) {
+		return nil, fmt.Errorf("indexnow: host %s is not one of the service's domains", n.Host)
+	}
+	if err := n.Validate(); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+// indexNowEnvs are the envs of the indexnow block: the listed ones, else those with domains.
+func indexNowEnvs(s Service) []string {
+	if s.IndexNow.Envs != nil {
+		return s.IndexNow.Envs
+	}
+	var out []string
+	for env, domains := range s.Domains {
+		if len(domains) > 0 {
+			out = append(out, env)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// newIndexNowKey is a fresh key to suggest when deploy.yml has none.
+func newIndexNowKey() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // parseVolume parses "name:/target[:ro]". Host paths are not allowed: a project token must not

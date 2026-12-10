@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/apitest"
 	"github.com/veksa/clowdr/internal/deploy/fake"
+	"github.com/veksa/clowdr/internal/indexnow"
 	"github.com/veksa/clowdr/internal/logs"
 )
 
@@ -24,6 +26,8 @@ type harness struct {
 	t   *testing.T
 	srv *apitest.Server
 	dir string
+	// indexNow is the IndexNow notifier of every command; by default it reaches no network.
+	indexNow *indexnow.Notifier
 }
 
 const shopDeploy = `
@@ -94,7 +98,7 @@ func newHarness(t *testing.T) *harness {
 	wd, _ := os.Getwd()
 	t.Cleanup(func() { os.Chdir(wd) })
 	os.Chdir(dir)
-	h := &harness{t: t, srv: srv, dir: dir}
+	h := &harness{t: t, srv: srv, dir: dir, indexNow: &indexnow.Notifier{HTTP: &http.Client{Transport: noNetwork{}}}}
 	h.ok("context", "add", "test", srv.URL, "--token", srv.AdminToken)
 	return h
 }
@@ -102,7 +106,7 @@ func newHarness(t *testing.T) *harness {
 // run executes one clowctl command line and returns its stdout and stderr.
 func (h *harness) run(args ...string) (string, string, error) {
 	var out, errb bytes.Buffer
-	root := newRoot(&app{version: "test", out: &out, err: &errb})
+	root := newRoot(&app{version: "test", out: &out, err: &errb, indexNow: h.indexNow})
 	root.SetArgs(args)
 	root.SetOut(&out)
 	root.SetErr(&errb)
