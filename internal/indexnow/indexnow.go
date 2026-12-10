@@ -31,6 +31,7 @@ const (
 	maxBytes   = 50 << 20
 	batchSize  = 10_000
 	budget     = 30 * time.Second
+	readBudget = 20 * time.Second // of budget: the key file and the sitemaps, so a slow sitemap leaves time to submit
 	maxKeyFile = 1 << 10
 	maxReply   = 1 << 10
 )
@@ -42,6 +43,9 @@ type Notifier struct {
 	HTTP *http.Client
 	// Endpoint receives the submissions; "" is Endpoint.
 	Endpoint string
+
+	// budget and readBudget replace the package's in tests; zero is the package's.
+	budget, readBudget time.Duration
 }
 
 // Report is what a Notify did, in the order it happened.
@@ -85,14 +89,17 @@ func (r Report) OK() bool { return r.urls > 0 && r.accepted == r.urls }
 
 // Notify submits the given paths of s.Host, or, with none, every URL of the sitemap at s.Sitemap.
 // It first checks that https://<host>/<key>.txt holds the key, as IndexNow will, and skips the
-// submission when it does not. The whole run takes at most 30 seconds and is not retried.
+// submission when it does not. The whole run takes at most 30 seconds and is not retried; reading
+// the key file and the sitemaps stops after 20 of them, so that what was read is still submitted.
 func (n *Notifier) Notify(ctx context.Context, s spec.IndexNow, paths []string) Report {
-	ctx, cancel := context.WithTimeout(ctx, budget)
+	ctx, cancel := context.WithTimeout(ctx, or(n.budget, budget))
 	defer cancel()
+	readCtx, cancelRead := context.WithTimeout(ctx, or(n.readBudget, readBudget))
+	defer cancelRead()
 	var r Report
 	c := n.client()
 	keyURL := "https://" + s.Host + "/" + s.Key + ".txt"
-	if err := checkKeyFile(ctx, c, keyURL, s.Key); err != nil {
+	if err := checkKeyFile(readCtx, c, keyURL, s.Key); err != nil {
 		r.warn("skipped: %s: %v", keyURL, err)
 		return r
 	}
@@ -105,7 +112,7 @@ func (n *Notifier) Notify(ctx context.Context, s spec.IndexNow, paths []string) 
 	} else {
 		var off int
 		var err error
-		urls, off, err = collect(ctx, c, s.Host, s.Sitemap, &r)
+		urls, off, err = collect(readCtx, c, s.Host, s.Sitemap, &r)
 		if err != nil {
 			r.warn("skipped: sitemap %s: %v", s.Sitemap, err)
 			return r
@@ -135,6 +142,13 @@ func (n *Notifier) Notify(ctx context.Context, s spec.IndexNow, paths []string) 
 		r.lastStatus = code
 	}
 	return r
+}
+
+func or(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
 }
 
 func (n *Notifier) client() *http.Client {
@@ -206,8 +220,13 @@ func collect(ctx context.Context, c *http.Client, host, sitemap string, r *Repor
 		add(locs)
 		return urls, offHost, nil
 	}
-	for _, child := range locs {
+	for i, child := range locs {
 		if full {
+			break
+		}
+		if ctx.Err() != nil {
+			// Out of read time: one line for the rest, and what was read is still submitted.
+			r.warn("left out %d more sitemaps: %v", len(locs)-i, ctx.Err())
 			break
 		}
 		if !onHost(child, host) {

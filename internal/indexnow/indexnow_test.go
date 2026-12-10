@@ -272,6 +272,38 @@ func TestNotifyTimeout(t *testing.T) {
 	}
 }
 
+// A slow sitemap uses up the read time, not the whole run: what was read before it is still
+// submitted, and the sitemaps after it are left out in one line.
+func TestNotifySlowSitemap(t *testing.T) {
+	w := newWorld(t)
+	w.page("/sitemap.xml", `<sitemapindex><sitemap><loc>https://example.com/posts.xml</loc></sitemap>`+
+		`<sitemap><loc>https://example.com/slow.xml</loc></sitemap>`+
+		`<sitemap><loc>https://example.com/a.xml</loc></sitemap>`+
+		`<sitemap><loc>https://example.com/b.xml</loc></sitemap></sitemapindex>`)
+	w.page("/posts.xml", urlset("https://example.com/p/1", "https://example.com/p/2"))
+	w.page("/a.xml", urlset("https://example.com/a"))
+	w.page("/b.xml", urlset("https://example.com/b"))
+	release := make(chan struct{})
+	defer close(release)
+	w.pages["/slow.xml"] = func(rw http.ResponseWriter) {
+		rw.WriteHeader(http.StatusOK)
+		rw.(http.Flusher).Flush()
+		<-release
+	}
+	w.notifier.readBudget = 200 * time.Millisecond
+	w.notifier.budget = 10 * time.Second
+	r := w.notifier.Notify(context.Background(), site, nil)
+	out := output(r)
+	if !r.OK() || w.postCount() != 1 || strings.Join(w.posts[0].URLList, " ") != "https://example.com/p/1 https://example.com/p/2" {
+		t.Fatalf("%d posts, report:\n%s", w.postCount(), out)
+	}
+	for _, s := range []string{"left out sitemap https://example.com/slow.xml: ", "left out 2 more sitemaps: context deadline exceeded"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("missing %q in:\n%s", s, out)
+		}
+	}
+}
+
 func TestNotifyCancelled(t *testing.T) {
 	w := newWorld(t)
 	w.page("/sitemap.xml", urlset("https://example.com/"))
