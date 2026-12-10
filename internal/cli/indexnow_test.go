@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/veksa/clowdr/internal/indexnow"
@@ -209,4 +210,35 @@ func TestIndexNowKeyOnlyGoesToServersThatServeIt(t *testing.T) {
 	}
 	contains(t, h.ok("diff"), "web: unchanged")
 	h.ok("apply")
+}
+
+// A server whose version cannot be read is not taken for an older one: the key stays in the
+// spec, as dropping it would take the key file off a server that serves it.
+func TestIndexNowKeyStaysWhenTheVersionFails(t *testing.T) {
+	h, _ := indexNowHarness(t)
+	h.ok("deploy")
+	api := h.srv.API.Handler()
+	var down atomic.Bool // after context add, which checks the server
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/version" && down.Load() {
+			http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	t.Cleanup(flaky.Close)
+	token := os.Getenv("CLOWDR_TOKEN")
+	t.Setenv("CLOWDR_TOKEN", "")
+	h.ok("context", "add", "test", flaky.URL, "--token", h.srv.AdminToken)
+	t.Setenv("CLOWDR_TOKEN", token)
+	down.Store(true)
+
+	for _, cmd := range []string{"apply", "diff"} {
+		if out := h.fails(cmd); strings.Contains(out, "must serve") {
+			t.Fatalf("%s took a failed version request for an old server:\n%s", cmd, out)
+		}
+	}
+	if v, _ := h.srv.Store.Service("shop", "web"); v.Spec.IndexNowKey != indexNowKey {
+		t.Fatalf("the key was taken off the server: %+v", v.Spec)
+	}
 }

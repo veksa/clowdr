@@ -130,7 +130,9 @@ func (a *app) deployOne(ctx context.Context, d *config.Deploy, t *target, name s
 	if err != nil {
 		return nil, err
 	}
-	sp = a.withServerFeatures(ctx, t.client, sp)
+	if sp, err = a.withServerFeatures(ctx, t.client, sp); err != nil {
+		return nil, err
+	}
 	var refs []string
 	s := d.Services[name]
 	dir := filepath.Join(d.Dir, filepath.FromSlash(s.Path))
@@ -207,7 +209,10 @@ func (a *app) applyCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				req.Services = append(req.Services, a.withServerFeatures(cmd.Context(), t.client, sp))
+				if sp, err = a.withServerFeatures(cmd.Context(), t.client, sp); err != nil {
+					return err
+				}
+				req.Services = append(req.Services, sp)
 			}
 			if _, err = t.client.Stream(cmd.Context(), "POST", api.Path("projects", t.project, "apply"), req, a.progress); err != nil {
 				return err
@@ -1257,14 +1262,18 @@ func (a *app) confirmAllowOutdated(ctx context.Context, c *api.Client) bool {
 // withServerFeatures is the spec to send to the server: without the IndexNow key when the server
 // does not list the indexnow feature, as an older one refuses a spec with a field it does not
 // know and serves no key file. The server is asked once per run, and the warning that the site
-// has to serve /<key>.txt itself then is given once.
-func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Service) spec.Service {
+// has to serve /<key>.txt itself then is given once. A failed request is an error, not an old
+// server: taking the key out of the spec of a server that serves it would drop its key file.
+func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Service) (spec.Service, error) {
 	if sp.IndexNowKey == "" {
-		return sp
+		return sp, nil
 	}
 	if a.servesIndexNowKey == nil {
 		var v api.Version
-		ok := c.Do(ctx, "GET", "/v1/version", nil, &v) == nil && slices.Contains(v.Features, api.FeatureIndexNow)
+		if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
+			return sp, err
+		}
+		ok := slices.Contains(v.Features, api.FeatureIndexNow)
 		a.servesIndexNowKey = &ok
 		if !ok {
 			fmt.Fprintf(a.err, "! the server does not serve IndexNow key files (clowdrd 0.9.0 or newer does): the site must serve /%s.txt itself\n", sp.IndexNowKey)
@@ -1273,5 +1282,5 @@ func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Ser
 	if !*a.servesIndexNowKey {
 		sp.IndexNowKey = ""
 	}
-	return sp
+	return sp, nil
 }

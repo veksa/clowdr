@@ -59,7 +59,9 @@ func (a *app) diffCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				local = a.withServerFeatures(cmd.Context(), t.client, local)
+				if local, err = a.withServerFeatures(cmd.Context(), t.client, local); err != nil {
+					return err
+				}
 				local.Defaults()
 				cur, ok := onServer[n]
 				switch {
