@@ -8,8 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/spec"
+	"github.com/veksa/clowdr/internal/store"
 )
 
 // notifyIndexNow submits the service's sitemap to IndexNow after a deploy or a rollback, when
@@ -21,6 +23,19 @@ func (a *app) notifyIndexNow(ctx context.Context, d *config.Deploy, name string)
 	}
 	if n := d.IndexNowSpec(name, a.env); n != nil {
 		a.indexNow.Notify(ctx, *n, nil).Write(a.err, name)
+	}
+}
+
+// warnRolledBackKey says when a rollback went back to a release deployed without the service's
+// IndexNow key: the server serves the key file of the release's own spec, so the file is gone
+// until the next deploy, and IndexNow will refuse the submission unless the site serves it.
+func (a *app) warnRolledBackKey(ctx context.Context, c *api.Client, name string, rel *store.Release) {
+	n := a.deploy.IndexNowSpec(name, a.env)
+	if a.noIndexNow || n == nil || rel == nil || rel.Spec.IndexNowKey == n.Key {
+		return
+	}
+	if serves, err := a.servesIndexNowKeyFiles(ctx, c, n.Key); err == nil && serves {
+		fmt.Fprintf(a.err, "! %s: IndexNow key file gone: the release rolled back to was deployed without this key, so the server does not serve /%s.txt until the next deploy\n", name, n.Key)
 	}
 }
 

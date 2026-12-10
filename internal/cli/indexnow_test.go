@@ -242,3 +242,26 @@ func TestIndexNowKeyStaysWhenTheVersionFails(t *testing.T) {
 		t.Fatalf("the key was taken off the server: %+v", v.Spec)
 	}
 }
+
+// A rollback restores the release's own spec, and with it whether nginx serves the key file.
+func TestRollbackToAReleaseWithoutTheKey(t *testing.T) {
+	h, f := indexNowHarness(t)
+	os.WriteFile(filepath.Join(h.dir, "deploy.yml"), []byte(shopDeploy), 0o644)
+	h.ok("deploy")
+	os.WriteFile(filepath.Join(h.dir, "deploy.yml"), []byte(indexNowDeploy), 0o644)
+	if out := h.ok("deploy"); strings.Contains(out, "deployed without") {
+		t.Fatalf("warned after a deploy:\n%s", out)
+	}
+	out := h.ok("rollback", "web")
+	contains(t, out, "! web: IndexNow key file gone: the release rolled back to was deployed without this key, so the server does not serve /"+indexNowKey+".txt until the next deploy",
+		"✓ web: IndexNow accepted 3 URLs") // this site serves the key file itself
+	if v, _ := h.srv.Store.Service("shop", "web"); v.Spec.IndexNowKey != "" {
+		t.Fatalf("the rollback kept the key: %+v", v.Spec)
+	}
+	if out := h.ok("rollback", "web", "--to", "r2"); strings.Contains(out, "deployed without") {
+		t.Fatalf("warned for a release with the key:\n%s", out)
+	}
+	if n := len(f.submitted()); n != 3 {
+		t.Fatalf("%d posts", n)
+	}
+}

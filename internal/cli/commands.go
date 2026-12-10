@@ -250,6 +250,7 @@ submitted to IndexNow afterwards, as after a deploy; --no-indexnow skips it.`,
 			}
 			fmt.Fprintf(a.err, "✓ %s rolled back, now r%d (%s)\n", args[0], ev.Release.ID, ev.Release.Version)
 			if a.loadErr == nil {
+				a.warnRolledBackKey(cmd.Context(), t.client, args[0], ev.Release)
 				a.notifyIndexNow(cmd.Context(), a.deploy, args[0])
 			}
 			return nil
@@ -1260,27 +1261,36 @@ func (a *app) confirmAllowOutdated(ctx context.Context, c *api.Client) bool {
 }
 
 // withServerFeatures is the spec to send to the server: without the IndexNow key when the server
-// does not list the indexnow feature, as an older one refuses a spec with a field it does not
-// know and serves no key file. The server is asked once per run, and the warning that the site
-// has to serve /<key>.txt itself then is given once. A failed request is an error, not an old
-// server: taking the key out of the spec of a server that serves it would drop its key file.
+// does not serve key files, as an older one refuses a spec with a field it does not know.
 func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Service) (spec.Service, error) {
 	if sp.IndexNowKey == "" {
 		return sp, nil
 	}
+	serves, err := a.servesIndexNowKeyFiles(ctx, c, sp.IndexNowKey)
+	if err != nil {
+		return sp, err
+	}
+	if !serves {
+		sp.IndexNowKey = ""
+	}
+	return sp, nil
+}
+
+// servesIndexNowKeyFiles reports whether the server lists the indexnow feature. It is asked once
+// per run, and the warning that the site has to serve /<key>.txt itself then is given once. A
+// failed request is an error, not an old server: taking the key out of the spec of a server
+// that serves it would drop its key file.
+func (a *app) servesIndexNowKeyFiles(ctx context.Context, c *api.Client, key string) (bool, error) {
 	if a.servesIndexNowKey == nil {
 		var v api.Version
 		if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
-			return sp, err
+			return false, err
 		}
 		ok := slices.Contains(v.Features, api.FeatureIndexNow)
 		a.servesIndexNowKey = &ok
 		if !ok {
-			fmt.Fprintf(a.err, "! the server does not serve IndexNow key files (clowdrd 0.9.0 or newer does): the site must serve /%s.txt itself\n", sp.IndexNowKey)
+			fmt.Fprintf(a.err, "! the server does not serve IndexNow key files (clowdrd 0.9.0 or newer does): the site must serve /%s.txt itself\n", key)
 		}
 	}
-	if !*a.servesIndexNowKey {
-		sp.IndexNowKey = ""
-	}
-	return sp, nil
+	return *a.servesIndexNowKey, nil
 }
