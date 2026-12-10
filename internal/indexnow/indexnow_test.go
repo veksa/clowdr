@@ -345,14 +345,41 @@ func TestURLCap(t *testing.T) {
 	for i := range locs {
 		locs[i] = fmt.Sprintf("https://example.com/%d", i)
 	}
-	w.page("/sitemap.xml", urlset(locs...))
+	// Off-host entries among the first 50,000 do not hide the cut.
+	locs[0] = "https://other.example.com/0"
+	w.page("/sitemap.xml", urlset(append(locs, "https://example.com/"+strings.Repeat("x", maxLoc))...))
 	r := w.notifier.Notify(context.Background(), site, nil)
 	out := output(r)
-	if !r.OK() || !strings.Contains(out, "submits the first 50000 URLs only") || !strings.Contains(out, "accepted 50000 URLs") {
+	for _, s := range []string{"left out 5 entries of https://example.com/sitemap.xml past its first 50000",
+		"left out 1 URLs of https://example.com/sitemap.xml of 2048 characters or more", "accepted 49999 URLs"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("missing %q in:\n%s", s, out)
+		}
+	}
+	if !r.OK() {
 		t.Fatalf("report:\n%s", out)
 	}
 	if n := len(w.posts); n != 5 {
 		t.Fatalf("%d posts", n)
+	}
+}
+
+// An index can list more than 50,000 URLs in its sitemaps; a run submits the first 50,000.
+func TestURLCapAcrossAnIndex(t *testing.T) {
+	w := newWorld(t)
+	w.page("/sitemap.xml", `<sitemapindex><sitemap><loc>https://example.com/a.xml</loc></sitemap>`+
+		`<sitemap><loc>https://example.com/b.xml</loc></sitemap><sitemap><loc>https://example.com/c.xml</loc></sitemap></sitemapindex>`)
+	for _, name := range []string{"a", "b", "c"} {
+		locs := make([]string, 30_000)
+		for i := range locs {
+			locs[i] = fmt.Sprintf("https://example.com/%s/%d", name, i)
+		}
+		w.page("/"+name+".xml", urlset(locs...))
+	}
+	r := w.notifier.Notify(context.Background(), site, nil)
+	out := output(r)
+	if !r.OK() || strings.Count(out, "submits the first 50000 URLs only") != 1 || !strings.Contains(out, "accepted 50000 URLs") {
+		t.Fatalf("report:\n%s", out)
 	}
 }
 
@@ -367,12 +394,12 @@ func (spaces) Read(p []byte) (int, error) {
 }
 
 func TestSizeCap(t *testing.T) {
-	_, _, err := parseSitemap(io.MultiReader(strings.NewReader("<urlset>"), spaces{}))
+	_, err := parseSitemap(io.MultiReader(strings.NewReader("<urlset>"), spaces{}))
 	if err != errTooBig {
 		t.Fatalf("err = %v", err)
 	}
 	exact := "<urlset>" + strings.Repeat(" ", maxBytes-len("<urlset></urlset>")) + "</urlset>"
-	if _, _, err := parseSitemap(strings.NewReader(exact)); err != nil {
+	if _, err := parseSitemap(strings.NewReader(exact)); err != nil {
 		t.Fatalf("a sitemap of exactly the limit: %v", err)
 	}
 }
@@ -383,15 +410,15 @@ func FuzzParseSitemap(f *testing.F) {
 	f.Add(`<urlset><url><loc><![CDATA[https://example.com/x]]></loc></url><foo><url/></foo></urlset>`)
 	f.Add(`<?xml version="1.0"?><!DOCTYPE x><urlset/>`)
 	f.Fuzz(func(t *testing.T, s string) {
-		_, locs, err := parseSitemap(strings.NewReader(s))
+		sm, err := parseSitemap(strings.NewReader(s))
 		if err != nil {
 			return
 		}
-		if len(locs) > maxURLs+1 {
-			t.Fatalf("%d locs", len(locs))
+		if len(sm.locs) > maxURLs || sm.cut > 0 && len(sm.locs) != maxURLs || sm.cut < 0 || sm.long < 0 {
+			t.Fatalf("%d locs, %d cut, %d long", len(sm.locs), sm.cut, sm.long)
 		}
-		for _, l := range locs {
-			if l == "" || l != strings.TrimSpace(l) {
+		for _, l := range sm.locs {
+			if l == "" || l != strings.TrimSpace(l) || len(l) >= maxLoc {
 				t.Fatalf("loc %q", l)
 			}
 		}

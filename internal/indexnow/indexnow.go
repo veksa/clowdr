@@ -24,10 +24,11 @@ import (
 // that take part.
 const Endpoint = "https://api.indexnow.org/indexnow"
 
-// Limits of one run. A sitemap holds at most 50,000 URLs and 50 MB (sitemaps.org), and one POST
-// takes at most 10,000 URLs (indexnow.org).
+// Limits of one run. A sitemap holds at most 50,000 URLs and 50 MB (sitemaps.org), a run submits
+// at most 50,000 URLs in all, and one POST takes at most 10,000 URLs (indexnow.org).
 const (
 	maxURLs    = 50_000
+	maxLoc     = 2048 // a sitemap URL is shorter than 2,048 characters (sitemaps.org)
 	maxBytes   = 50 << 20
 	batchSize  = 10_000
 	budget     = 30 * time.Second
@@ -194,8 +195,8 @@ func get(ctx context.Context, c *http.Client, u string) (*http.Response, error) 
 func collect(ctx context.Context, c *http.Client, host, sitemap string, r *Report) (urls []string, offHost int, err error) {
 	seen := map[string]bool{}
 	full := false
-	add := func(locs []string) {
-		for _, loc := range locs {
+	add := func(sm sitemapFile) {
+		for _, loc := range sm.locs {
 			if !onHost(loc, host) {
 				offHost++
 				continue
@@ -212,69 +213,92 @@ func collect(ctx context.Context, c *http.Client, host, sitemap string, r *Repor
 			urls = append(urls, loc)
 		}
 	}
-	index, locs, err := fetchSitemap(ctx, c, "https://"+host+sitemap)
+	top := "https://" + host + sitemap
+	sm, err := fetchSitemap(ctx, c, top)
 	if err != nil {
 		return nil, 0, err
 	}
-	if !index {
-		add(locs)
+	sm.warnLimits(top, r)
+	if !sm.index {
+		add(sm)
 		return urls, offHost, nil
 	}
-	for i, child := range locs {
+	for i, child := range sm.locs {
 		if full {
 			break
 		}
 		if ctx.Err() != nil {
 			// Out of read time: one line for the rest, and what was read is still submitted.
-			r.warn("left out %d more sitemaps: %v", len(locs)-i, ctx.Err())
+			r.warn("left out %d more sitemaps: %v", len(sm.locs)-i, ctx.Err())
 			break
 		}
 		if !onHost(child, host) {
 			r.warn("left out sitemap %s: not on %s", child, host)
 			continue
 		}
-		nested, childLocs, err := fetchSitemap(ctx, c, child)
+		nested, err := fetchSitemap(ctx, c, child)
 		switch {
 		case err != nil:
 			r.warn("left out sitemap %s: %v", child, err)
-		case nested:
+		case nested.index:
 			r.warn("left out sitemap %s: an index inside an index", child)
 		default:
-			add(childLocs)
+			nested.warnLimits(child, r)
+			add(nested)
 		}
 	}
 	return urls, offHost, nil
 }
 
-func fetchSitemap(ctx context.Context, c *http.Client, u string) (index bool, locs []string, err error) {
+func fetchSitemap(ctx context.Context, c *http.Client, u string) (sitemapFile, error) {
 	resp, err := get(ctx, c, u)
 	if err != nil {
-		return false, nil, err
+		return sitemapFile{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false, nil, fmt.Errorf("answered %s", resp.Status)
+		return sitemapFile{}, fmt.Errorf("answered %s", resp.Status)
 	}
 	return parseSitemap(resp.Body)
 }
 
 var errTooBig = fmt.Errorf("larger than %d MB", maxBytes>>20)
 
-// parseSitemap reads a <urlset> or a <sitemapindex> and returns the <loc> of each entry, from at
-// most maxBytes of XML. It keeps one more than maxURLs, so that the caller sees the list was cut.
-func parseSitemap(rd io.Reader) (index bool, locs []string, err error) {
+// sitemapFile is one parsed sitemap: the <loc> of each entry, and what the limits of
+// sitemaps.org left out of them.
+type sitemapFile struct {
+	index bool     // a <sitemapindex>: locs are sitemaps
+	locs  []string // at most maxURLs
+	cut   int      // entries past the first maxURLs
+	long  int      // locs of maxLoc characters or more
+}
+
+// warnLimits reports what the limits left out of the sitemap at u, so that a cut list is never
+// silent.
+func (sm sitemapFile) warnLimits(u string, r *Report) {
+	if sm.cut > 0 {
+		r.warn("left out %d entries of %s past its first %d", sm.cut, u, maxURLs)
+	}
+	if sm.long > 0 {
+		r.warn("left out %d URLs of %s of %d characters or more", sm.long, u, maxLoc)
+	}
+}
+
+// parseSitemap reads a <urlset> or a <sitemapindex> from at most maxBytes of XML.
+func parseSitemap(rd io.Reader) (sitemapFile, error) {
 	dec := xml.NewDecoder(&capReader{r: rd, left: maxBytes})
+	var sm sitemapFile
 	root := ""
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			if root == "" {
-				return false, nil, errors.New("no urlset or sitemapindex")
+				return sitemapFile{}, errors.New("no urlset or sitemapindex")
 			}
-			return index, locs, nil
+			return sm, nil
 		}
 		if err != nil {
-			return false, nil, err
+			return sitemapFile{}, err
 		}
 		se, ok := tok.(xml.StartElement)
 		if !ok {
@@ -285,19 +309,19 @@ func parseSitemap(rd io.Reader) (index bool, locs []string, err error) {
 			switch root {
 			case "urlset":
 			case "sitemapindex":
-				index = true
+				sm.index = true
 			default:
-				return false, nil, fmt.Errorf("<%s> is not a urlset or a sitemapindex", root)
+				return sitemapFile{}, fmt.Errorf("<%s> is not a urlset or a sitemapindex", root)
 			}
 			continue
 		}
 		want := "url"
-		if index {
+		if sm.index {
 			want = "sitemap"
 		}
 		if se.Name.Local != want {
 			if err := dec.Skip(); err != nil {
-				return false, nil, err
+				return sitemapFile{}, err
 			}
 			continue
 		}
@@ -305,10 +329,16 @@ func parseSitemap(rd io.Reader) (index bool, locs []string, err error) {
 			Loc string `xml:"loc"`
 		}
 		if err := dec.DecodeElement(&entry, &se); err != nil {
-			return false, nil, err
+			return sitemapFile{}, err
 		}
-		if loc := strings.TrimSpace(entry.Loc); loc != "" && len(locs) <= maxURLs {
-			locs = append(locs, loc)
+		switch loc := strings.TrimSpace(entry.Loc); {
+		case loc == "":
+		case len(loc) >= maxLoc:
+			sm.long++
+		case len(sm.locs) == maxURLs:
+			sm.cut++
+		default:
+			sm.locs = append(sm.locs, loc)
 		}
 	}
 }
