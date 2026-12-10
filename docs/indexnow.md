@@ -20,7 +20,10 @@ services:
 - `key` is public by design: anyone can read it at `https://<host>/<key>.txt`, which is how
   IndexNow checks that the submission comes from the site. Any random string will do; without
   one, deploy.yml is refused with a freshly generated key to copy.
-- `host` has to be one of the service's domains in each of `envs`, and not a wildcard.
+- `host` has to be one of the service's domains in each of `envs`, and not a wildcard. It is the
+  domain the site is served from: when the first domain only redirects to the site (say
+  `example.com` to `www.example.com`), set `host`. A redirecting host is refused with a `!` line
+  that says where it points, as IndexNow does not follow redirects either.
 - The block needs a web service: `port` and at least one domain in each of its envs.
 
 ## The key file
@@ -28,7 +31,12 @@ services:
 clowdrd 0.9.0 and newer serve the key file on every domain of the service from nginx:
 `location = /<key>.txt` answers `200` with the key, so the site does not ship it. An older
 clowdrd does not know the field: clowctl leaves it out of the spec, warns once, and the site
-has to serve `/<key>.txt` itself (for example `public/<key>.txt`).
+has to serve `/<key>.txt` itself (for example `public/<key>.txt`). When clowctl cannot ask the
+server what it supports, the deploy stops rather than leave the key out.
+
+A rollback restores the spec of the release it goes back to, key file included: going back to a
+release deployed before the `indexnow` block takes the file away until the next deploy, and
+clowctl says so.
 
 ## What a submission does
 
@@ -36,11 +44,15 @@ has to serve `/<key>.txt` itself (for example `public/<key>.txt`).
    key (whitespace around it is fine), as IndexNow will check; otherwise nothing is submitted.
 2. `GET https://<host><sitemap>`. A `<urlset>` gives its URLs; a `<sitemapindex>` gives the URLs
    of the sitemaps it lists on the same host, one level deep. URLs on other hosts are left out
-   and counted. At most 50,000 URLs and 50 MB per sitemap.
+   and counted. A sitemap is read up to 50 MB and 50,000 entries, URLs of 2,048 characters or
+   more are left out, and a run submits at most 50,000 URLs; each cut is a `!` line.
 3. `POST https://api.indexnow.org/indexnow` with `{host, key, keyLocation, urlList}`, 10,000 URLs
    per request. `200` and `202` mean accepted.
 
-The whole run takes at most 30 seconds and is not retried. Its output:
+The whole run takes at most 30 seconds and is not retried. Reading the key file and the sitemaps
+stops after 20 of them, so that a slow sitemap still leaves time to submit what was read. With
+several services, each one's submission runs right after it is live, before the next service
+deploys. Its output:
 
 ```
 ✓ web r12 live in 41.2s
