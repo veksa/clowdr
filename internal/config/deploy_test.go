@@ -250,6 +250,12 @@ services:
 	if n := d.IndexNowSpec("missing", "prod"); n != nil {
 		t.Errorf("unknown service: %+v", n)
 	}
+	// nginx serves the key file where the block applies.
+	for _, c := range []struct{ svc, env, key string }{{"web", "prod", "0123456789abcdef"}, {"docs", "prod", "docs-key-1"}, {"docs", "dev", ""}, {"api", "prod", ""}} {
+		if s, err := d.Spec(c.svc, c.env); err != nil || s.IndexNowKey != c.key {
+			t.Errorf("%s %s: key %q, %v", c.svc, c.env, s.IndexNowKey, err)
+		}
+	}
 }
 
 func TestParseIndexNowErrors(t *testing.T) {

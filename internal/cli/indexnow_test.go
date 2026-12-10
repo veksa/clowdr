@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -160,4 +162,51 @@ func TestIndexNowCommand(t *testing.T) {
 	if n := len(f.submitted()); n != 2 {
 		t.Fatalf("%d posts", n)
 	}
+}
+
+// A server that lists the indexnow feature gets the key in the spec and serves the key file; an
+// older one would refuse the field, so it gets a spec without it and the user a warning.
+func TestIndexNowKeyOnlyGoesToServersThatServeIt(t *testing.T) {
+	h, _ := indexNowHarness(t)
+	out := h.ok("deploy")
+	if strings.Contains(out, "must serve") {
+		t.Fatalf("warned against a server that serves the key:\n%s", out)
+	}
+	if v, err := h.srv.Store.Service("shop", "web"); err != nil || v.Spec.IndexNowKey != indexNowKey {
+		t.Fatalf("key on the server: %+v %v", v, err)
+	}
+	contains(t, h.ok("diff"), "web: unchanged")
+
+	// An older clowdrd: no indexnow feature, and a spec with the field is refused.
+	api := h.srv.API.Handler()
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/version" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"version":"0.8.0","features":["allow-outdated","migrate"]}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte("indexnow_key")) {
+			http.Error(w, `{"error":"bad request: json: unknown field \"indexnow_key\""}`, http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		api.ServeHTTP(w, r)
+	}))
+	t.Cleanup(old.Close)
+	token := os.Getenv("CLOWDR_TOKEN")
+	t.Setenv("CLOWDR_TOKEN", "")
+	h.ok("context", "add", "test", old.URL, "--token", h.srv.AdminToken)
+	t.Setenv("CLOWDR_TOKEN", token)
+
+	out = h.ok("deploy")
+	contains(t, out, "✓ web r2 live", "the site must serve /"+indexNowKey+".txt itself")
+	if n := strings.Count(out, "must serve"); n != 1 {
+		t.Fatalf("warned %d times:\n%s", n, out)
+	}
+	if v, _ := h.srv.Store.Service("shop", "web"); v.Spec.IndexNowKey != "" {
+		t.Fatalf("the key reached an old server: %+v", v.Spec)
+	}
+	contains(t, h.ok("diff"), "web: unchanged")
+	h.ok("apply")
 }

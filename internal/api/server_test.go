@@ -229,6 +229,10 @@ func TestIngressOnly(t *testing.T) {
 	if !IngressOnly(a, b) {
 		t.Fatal("domains only")
 	}
+	b.IndexNowKey = "0123456789abcdef"
+	if !IngressOnly(a, b) {
+		t.Fatal("the indexnow key file is served by nginx")
+	}
 	b.Memory = 1
 	if IngressOnly(a, b) {
 		t.Fatal("memory is not ingress")

@@ -91,6 +91,13 @@ func TestIndexNowKey(t *testing.T) {
 			t.Errorf("ValidIndexNowKey(%q) = %v", k, !ok)
 		}
 	}
+	for k, ok := range map[string]bool{"": true, "0123456789abcdef": true, "abc\";return": false, "abcd efgh": false, "abcd{efgh": false, "abcd;efgh": false} {
+		s := Service{Name: "web", Port: 80, IndexNowKey: k}
+		s.Defaults()
+		if err := s.Validate(); (err == nil) != ok {
+			t.Errorf("service indexnow key %q: %v", k, err)
+		}
+	}
 	good := IndexNow{Host: "example.com", Key: "abcdefgh", Sitemap: "/sitemap.xml"}
 	if err := good.Validate(); err != nil {
 		t.Fatal(err)

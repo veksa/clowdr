@@ -247,7 +247,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	v := Version{Version: s.Version, Registry: s.RegistryKind, Principal: principal(r).Name()}
-	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate)
+	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate, FeatureIndexNow)
 	if s.NPM != nil {
 		v.Features = append(v.Features, FeatureNPM, FeaturePlugins)
 	}
@@ -786,6 +786,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 // IngressOnly reports whether a and b differ only in fields that live in nginx.
 func IngressOnly(a, b spec.Service) bool {
 	a.Domains, a.Routes, a.TLS, a.MaxBody, a.Timeout, a.NginxExtra = b.Domains, b.Routes, b.TLS, b.MaxBody, b.Timeout, b.NginxExtra
+	a.IndexNowKey = b.IndexNowKey
 	return reflect.DeepEqual(a, b)
 }
 

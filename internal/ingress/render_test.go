@@ -70,7 +70,7 @@ func TestRenderSpecialCases(t *testing.T) {
 		}), Targets: []string{"blog-api-r1-1:3000"}},
 		{Spec: svc(spec.Service{Name: "web", Port: 80})},
 		{Spec: svc(spec.Service{
-			Name: "stream", Port: 8000, TLS: spec.TLSDirect,
+			Name: "stream", Port: 8000, TLS: spec.TLSDirect, IndexNowKey: "0123456789abcdef",
 			Domains:    []string{"stream.example.org", "cdn.example.org"},
 			NginxExtra: "add_header X-Frame-Options DENY;\nlocation /hls/ { add_header Cache-Control no-cache; proxy_pass http://blog__stream; }",
 		}), Targets: []string{"blog-stream-r4-1:8000"}},

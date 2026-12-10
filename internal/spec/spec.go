@@ -35,6 +35,9 @@ type Service struct {
 	// expose_to). It is project-wide in deploy.yml and copied into every service.
 	AcceptFrom []string          `json:"accept_from,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
+	// IndexNowKey has nginx answer /<key>.txt with the key on the service's domains, the key file
+	// of IndexNow. It is written into nginx config: ValidIndexNowKey keeps that safe.
+	IndexNowKey string `json:"indexnow_key,omitempty"`
 }
 
 // Migrate is a service's migration step: a one-off container from its own image that runs
@@ -272,6 +275,9 @@ func (s *Service) Validate() error {
 		if !ValidEnvName(e) {
 			return errf("invalid env name %q", e)
 		}
+	}
+	if s.IndexNowKey != "" && !ValidIndexNowKey(s.IndexNowKey) {
+		return errf("indexnow key must be 8 to 128 letters, digits or '-'")
 	}
 	for _, u := range slices.Concat(s.Uses, s.ExposeTo, s.AcceptFrom) {
 		if !ValidName(u) {

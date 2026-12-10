@@ -193,6 +193,11 @@ func serverBody(b *strings.Builder, project string, s ServiceView, byName map[st
 	if s.Spec.NginxExtra != "" {
 		writeExtra(b, "    ", s.Spec.NginxExtra)
 	}
+	// The IndexNow key file, served by nginx so that the site does not have to ship it. An exact
+	// location wins over every prefix route. The key is [A-Za-z0-9-] (spec.ValidIndexNowKey).
+	if k := s.Spec.IndexNowKey; k != "" {
+		fmt.Fprintf(b, "    location = /%s.txt {\n        default_type text/plain;\n        return 200 \"%s\\n\";\n    }\n", k, k)
+	}
 	hasRoot := false
 	for _, r := range s.Spec.Routes {
 		if r.Path == "/" {

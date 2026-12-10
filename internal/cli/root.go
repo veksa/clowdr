@@ -40,6 +40,8 @@ type app struct {
 	indexNow *indexnow.Notifier
 	// noIndexNow is deploy and rollback --no-indexnow.
 	noIndexNow bool
+	// servesIndexNowKey caches whether the server serves IndexNow key files (withServerFeatures).
+	servesIndexNowKey *bool
 }
 
 // target is where a command goes.

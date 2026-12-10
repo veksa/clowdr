@@ -343,6 +343,9 @@ func (d *Deploy) Spec(name, env string) (spec.Service, error) {
 		v := int64(*s.MaxBody)
 		out.MaxBody = &v
 	}
+	if n := d.IndexNowSpec(name, env); n != nil {
+		out.IndexNowKey = n.Key
+	}
 	for _, r := range s.Routes {
 		sr := spec.Route{
 			Path:       r.Path,

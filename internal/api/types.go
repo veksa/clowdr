@@ -43,6 +43,9 @@ const (
 	FeaturePlugins = "plugins"
 	// FeatureMigrate is the migrate step of a deploy and clowctl migrate (clowdrd 0.7.0).
 	FeatureMigrate = "migrate"
+	// FeatureIndexNow is nginx serving a service's IndexNow key file, spec.Service.IndexNowKey
+	// (clowdrd 0.9.0).
+	FeatureIndexNow = "indexnow"
 )
 
 type RollbackRequest struct {
