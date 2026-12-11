@@ -341,8 +341,8 @@ if [ -z "$NEW" ]; then
 	if out="$(admin plugin install hello --push stand-hello-plugin --grant http:public,http:project --memory 16m 2>&1)"; then
 		fail "a plugin got a capability that was not granted"
 	fi
-	grep -q "events:projects, which were not granted" <<<"$out" || fail "refused for another reason: $out"
-	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects --memory 16m
+	grep -q "events:projects, notify:send, which were not granted" <<<"$out" || fail "refused for another reason: $out"
+	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects,notify:send --memory 16m
 	admin plugin ls | grep -q '^hello .*running' || fail "the plugin is not running: $(admin plugin ls)"
 	[ "$(docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.Config.User}}' clowdr-plugin-hello)" = "none true 65534:65534" ] ||
 		fail "the plugin's container is not locked down"
@@ -355,7 +355,7 @@ if [ -z "$NEW" ]; then
 	release v8 --allow-outdated
 	[ "$(site _hello/hello)" = "hello shop at https://$SITE/_hello" ] || fail "route on the site: $(site _hello/hello)"
 	served v8 || fail "the site lost its root to the plugin route"
-	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects --memory 24m
+	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects,notify:send --memory 24m
 	[ "$(curl -fsS -H "Authorization: Bearer $PROJECT_TOKEN" "$API/v1/projects/shop/x/hello/notes")" = kept ] || fail "the plugin's data did not survive its upgrade"
 	systemctl restart clowdrd
 	within 60 hello_up || fail "the plugin is not back after clowdrd restarts"
@@ -366,18 +366,20 @@ fi
 
 # The official telegram plugin, built from the working tree as the release builds it: installed
 # by clowdrd itself for platform.yml notify.telegram (the setting from before the plugin), then by
-# hand against a stand-in for the Bot API, where a deploy's alert has to arrive.
+# hand against a stand-in for the Bot API, where a deploy's alert has to arrive, and the
+# notification another plugin sends through the host API.
 if [ -z "$NEW" ]; then
-	step "the telegram plugin sends the alerts"
+	step "the telegram plugin delivers alerts and notifications"
 	(cd "$SRC" && sh plugins/build.sh telegram stand-dev) >/dev/null
 	cd "$W/shop"
 	sed -i '/^    routes:$/d; /_hello\//d' deploy.yml # its plugin is gone
-	printf 'notify:\n  telegram: { token: "123:stand", chat_id: "42" }\n' >>/etc/clowdr/platform.yml
+	printf 'notify:\n  telegram: { token: "123:stand", chat_id: "42" }\ninstall:\n  ghost: { image: clowdr.local/none/ghost:1, memory: 8m }\n' >>/etc/clowdr/platform.yml
 	systemctl restart clowdrd
 	telegram_running() { admin plugin ls | grep -q '^telegram .*running'; }
 	within 90 telegram_running || fail "notify.telegram did not install the telegram plugin: $(admin plugin ls)"
-	admin platform status | grep -q "alerts: sent by telegram" || fail "status: $(admin platform status | tail -3)"
-	sed -i '/^notify:$/,/^  telegram:/d' /etc/clowdr/platform.yml
+	admin platform status | grep -q "delivered by telegram" || fail "status: $(admin platform status | tail -3)"
+	admin platform status | grep -q "plugin ghost is in platform.yml but not installed" || fail "no warning about a plugin that did not install: $(admin platform status | tail -3)"
+	sed -i '/^notify:$/,$d' /etc/clowdr/platform.yml
 	systemctl restart clowdrd # platform.yml is read at start
 	within 60 is_version stand-dev || fail "clowdrd is not back"
 	gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
@@ -392,12 +394,18 @@ if [ -z "$NEW" ]; then
 		}).listen(11599, "0.0.0.0");' "$W/telegram.log" &
 	TG_PID=$!
 	admin plugin install telegram --env TELEGRAM_TOKEN=123:stand --env TELEGRAM_CHAT_ID=42 --env "TELEGRAM_API=http://$gw:11599"
+	admin plugin ls | grep -q '^telegram .*notify:deliver,net:egress' || fail "the official plugin did not get what its manifest asks for: $(admin plugin ls)"
 	release v9 --allow-outdated
-	tg_got() { grep -q '^/bot123:stand/sendMessage 42 ✅ shop/web' "$W/telegram.log"; }
-	within 30 tg_got || fail "no deploy alert reached Telegram: $(cat "$W/telegram.log" 2>/dev/null)"
+	tg_got() { grep -q "^/bot123:stand/sendMessage 42 $1" "$W/telegram.log"; }
+	within 30 tg_got '✅ shop/web' || fail "no deploy alert reached Telegram: $(cat "$W/telegram.log" 2>/dev/null)"
+	# another plugin's note goes through the host API to telegram
+	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects,notify:send --memory 16m
+	curl -fsS -X POST --data "sent" -H "Authorization: Bearer $PROJECT_TOKEN" "$API/v1/projects/shop/x/hello/notes" || fail "project route"
+	within 30 tg_got '📣 shop: a new note' || fail "the plugin's notification did not reach Telegram: $(cat "$W/telegram.log" 2>/dev/null)"
 	kill "$TG_PID"
+	admin plugin rm hello --purge <<<y
 	admin plugin rm telegram --purge <<<y
-	admin platform status | grep -q "alerts: none are sent" || fail "status after the removal: $(admin platform status | tail -3)"
+	admin platform status | grep -q "none are delivered" || fail "status after the removal: $(admin platform status | tail -3)"
 fi
 
 step "stand scenario passed"
