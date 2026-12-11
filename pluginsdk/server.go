@@ -51,6 +51,9 @@ type Plugin struct {
 	// Mounts are folders at the root of the deploy host that Public serves with the path as
 	// is ("/npm/" gets "/npm/a").
 	Mounts []string
+	// ReadsLogs asks to read and follow the projects' streams with Host.ReadLog and
+	// Host.FollowLog; WritesLogs to append to their analytics streams with Host.AppendLog.
+	ReadsLogs, WritesLogs bool
 	// Egress asks for a network with a way out.
 	Egress bool
 }
@@ -61,7 +64,7 @@ func (p *Plugin) Manifest() Manifest {
 	for _, c := range []struct {
 		on  bool
 		cap string
-	}{{p.Public != nil, CapPublic}, {len(p.Mounts) > 0, CapMounts}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Prepare != nil || p.Live != nil, CapDeploy}, {p.CLI != nil, CapCLI}, {p.ReadsSites, CapSites}, {p.Egress, CapEgress}} {
+	}{{p.Public != nil, CapPublic}, {len(p.Mounts) > 0, CapMounts}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Prepare != nil || p.Live != nil, CapDeploy}, {p.CLI != nil, CapCLI}, {p.ReadsSites, CapSites}, {p.ReadsLogs, CapLogsRead}, {p.WritesLogs, CapLogsWrite}, {p.Egress, CapEgress}} {
 		if c.on {
 			m.Capabilities = append(m.Capabilities, c.cap)
 		}

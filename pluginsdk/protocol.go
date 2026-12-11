@@ -33,7 +33,7 @@ const (
 )
 
 // Capabilities lists every capability, in the order they are shown.
-var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapMounts, CapProjects, CapNotifyDeliver, CapNotifySend, CapDeploy, CapCLI, CapSites, CapEgress}
+var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapMounts, CapProjects, CapNotifyDeliver, CapNotifySend, CapDeploy, CapCLI, CapSites, CapLogsRead, CapLogsWrite, CapEgress}
 
 // Manifest is what a plugin answers at GET /_clowdr/manifest, and what its binary prints when
 // run with the single argument "manifest" (how a build puts it into the image's label).

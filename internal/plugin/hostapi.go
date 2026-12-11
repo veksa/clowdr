@@ -69,6 +69,7 @@ func (h *Host) listenHost(name, path string) error {
 			h.serveFetch(w, r)
 		}
 	})
+	h.serveLogs(mux, name)
 	api.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go api.srv.Serve(l)
 	h.mu.Lock()

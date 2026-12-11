@@ -379,6 +379,7 @@ func (s *Store) segments(k Key) []segment {
 type Query struct {
 	Since, Until time.Time
 	Match        func(Line) bool
+	Contains     string // only lines with it
 	Tail         int
 }
 
@@ -396,7 +397,7 @@ func (s *Store) Read(k Key, q Query, fn func(Line)) error {
 		if !q.Until.IsZero() && t.After(q.Until) {
 			return false
 		}
-		return q.Match == nil || q.Match(l)
+		return (q.Contains == "" || strings.Contains(l.L, q.Contains)) && (q.Match == nil || q.Match(l))
 	}
 	var sources []func(func(Line)) error
 	for _, seg := range s.segments(k) {
@@ -605,6 +606,25 @@ func moveSegment(from, to string) error {
 		return err
 	}
 	return os.Remove(from)
+}
+
+// Projects lists the projects with streams, on disk or buffered; logs.Platform among them.
+func (s *Store) Projects() []string {
+	seen := map[string]bool{}
+	for _, dir := range []string{s.DataDir, s.BufDir} {
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if e.IsDir() {
+				seen[e.Name()] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Streams lists the stream names of one kind of a project: on disk and buffered.

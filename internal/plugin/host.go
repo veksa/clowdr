@@ -8,10 +8,12 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -109,8 +111,12 @@ type Host struct {
 	// SitesHTTP and SitesHTTPS are where nginx listens, for the host API's fetch; "" is
 	// 127.0.0.1:80 and :443.
 	SitesHTTP, SitesHTTPS string
+	// Streams are the projects' log streams, for logs:read and logs:write; nil answers 501.
+	Streams Streams
 	// hosts are the host APIs of the plugins, by name.
 	hosts map[string]*hostAPI
+	// followers are the open follow calls of the host API (logs.go).
+	followers []*follower
 }
 
 // instance is a plugin that answered its manifest.
@@ -527,6 +533,15 @@ func (h *Host) Logs(ctx context.Context, name string, follow bool, tail string) 
 		return nil, err
 	}
 	return h.Docker.ContainerLogs(ctx, ContainerName(name), follow, tail, time.Time{})
+}
+
+// Running lists the plugins that run now, developer plugins among them.
+func (h *Host) Running() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := slices.Collect(maps.Keys(h.running))
+	slices.Sort(out)
+	return out
 }
 
 func (h *Host) instance(name string) *instance {

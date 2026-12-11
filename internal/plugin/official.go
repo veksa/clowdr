@@ -97,7 +97,8 @@ func (h *Host) Ensure(ctx context.Context, p store.Plugin) error {
 		p = h.Official(p)
 	}
 	old, err := h.Store.Plugin(p.Name)
-	same := err == nil && old.Official == p.Official && (p.Official || old.Image == p.Image) && maps.Equal(old.Env, p.Env)
+	same := err == nil && old.Official == p.Official && (p.Official || old.Image == p.Image) && maps.Equal(old.Env, p.Env) &&
+		(p.Memory == 0 || p.Memory == old.Memory)
 	if same {
 		return nil
 	}
