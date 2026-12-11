@@ -5,7 +5,7 @@
 #   tree and check that releases, tokens, images and the site survive; npm login, publish and
 #   install with yarn 4 and npm; a full clowctl deploy with the package check; token rotation;
 #   a Claude Code plugin: publish, clowctl plugins setup, its headers helper, the zip and its
-#   digest; roll back to the release and upgrade again.
+#   digest; roll back to the release and upgrade again; a server plugin.
 set -euo pipefail
 
 SRC=/src
@@ -325,5 +325,43 @@ if $NEW_HAS_PLUGINS; then
 	plugin_served "$P/marketplace-again.json"
 fi
 release v7 --allow-outdated
+
+# A server plugin, built from examples/plugin-hello: a private image pushed to the server's
+# registry, run read-only as nobody with no network; its public route on the deploy host, its
+# project route with the project's token, a route on the site's own domain, and its data
+# surviving an upgrade of the plugin.
+if [ -z "$NEW" ]; then
+	step "a server plugin"
+	hello_up() { [ "$(curl -fsS "$API/x/hello/hello" 2>/dev/null)" = "hello  at $API/x/hello" ]; }
+	mkdir -p "$W/hello/data"
+	touch "$W/hello/data/.keep"
+	(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -o "$W/hello/hello" ./examples/plugin-hello)
+	printf 'FROM scratch\nCOPY hello /hello\nCOPY --chown=65534:65534 data /data\nUSER 65534:65534\nENTRYPOINT ["/hello"]\n' >"$W/hello/Dockerfile"
+	docker build -q -t stand-hello-plugin "$W/hello" >/dev/null
+	if out="$(admin plugin install hello --push stand-hello-plugin --grant http:public,http:project --memory 16m 2>&1)"; then
+		fail "a plugin got a capability that was not granted"
+	fi
+	grep -q "events:projects, which were not granted" <<<"$out" || fail "refused for another reason: $out"
+	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects --memory 16m
+	admin plugin ls | grep -q '^hello .*running' || fail "the plugin is not running: $(admin plugin ls)"
+	[ "$(docker inspect -f '{{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}} {{.Config.User}}' clowdr-plugin-hello)" = "none true 65534:65534" ] ||
+		fail "the plugin's container is not locked down"
+	hello_up || fail "public route: $(curl -sS "$API/x/hello/hello")"
+	curl -fsS -X POST --data "kept" -H "Authorization: Bearer $PROJECT_TOKEN" "$API/v1/projects/shop/x/hello/notes" || fail "project route"
+	[ "$(code "" "$API/v1/projects/shop/x/hello/notes")" = 401 ] || fail "the project route takes no token"
+	[ "$(code "$ADMIN" "$API/_plugin/shop/hello/hello")" = 404 ] || fail "/_plugin/ answers on the deploy host"
+	cd "$W/shop"
+	sed -i "s|^    memory: 32m|    memory: 32m\n    routes:\n      - { path: /_hello/, plugin: hello }|" deploy.yml
+	release v8 --allow-outdated
+	[ "$(site _hello/hello)" = "hello shop at https://$SITE/_hello" ] || fail "route on the site: $(site _hello/hello)"
+	served v8 || fail "the site lost its root to the plugin route"
+	admin plugin install hello --push stand-hello-plugin --grant http:public,http:project,events:projects --memory 24m
+	[ "$(curl -fsS -H "Authorization: Bearer $PROJECT_TOKEN" "$API/v1/projects/shop/x/hello/notes")" = kept ] || fail "the plugin's data did not survive its upgrade"
+	systemctl restart clowdrd
+	within 60 hello_up || fail "the plugin is not back after clowdrd restarts"
+	admin plugin rm hello --purge <<<y
+	[ "$(code "" "$API/x/hello/hello")" = 404 ] || fail "a removed plugin still answers"
+	docker volume inspect clowdr-plugin-hello >/dev/null 2>&1 && fail "--purge kept the data volume"
+fi
 
 step "stand scenario passed"
