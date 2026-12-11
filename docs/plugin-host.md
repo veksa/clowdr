@@ -166,6 +166,24 @@ handler sees only its own path (`/x/hello/hello` arrives as `/hello`); `Project`
 `Admin`, `BaseURL` and `ClientIP` read what clowdrd set; `DataDir` is the volume. A plugin in
 another language implements the [protocol](#protocol-api-1) itself.
 
+## Commands on the developer's machine
+
+A plugin's client side is a program named `clowctl-<name>` on `PATH` (an npm package's `bin`
+counts under `yarn`/`npx`). `clowctl ota publish --channel prod` runs `clowctl-ota publish
+--channel prod` when clowctl has no command `ota`, the way git runs `git-<name>`. clowctl
+resolves the target as for its own commands (the global flags before the name, `deploy.yml`, the
+contexts) and passes it in the environment:
+
+| Variable | |
+|---|---|
+| `CLOWDR_SERVER` | `https://deploy.example.com` |
+| `CLOWDR_TOKEN` | the token clowctl would send (absent when it has none) |
+| `CLOWDR_FINGERPRINT` | the pinned certificate of a server without a domain |
+| `CLOWDR_PROJECT`, `CLOWDR_ENV` | the project and env |
+
+The command calls the plugin's project routes, `$CLOWDR_SERVER/v1/projects/$CLOWDR_PROJECT/x/ota/…`,
+with `Authorization: Bearer $CLOWDR_TOKEN`; its exit code is clowctl's.
+
 ## Develop a plugin
 
 Run the plugin on your machine and point a local clowdrd (`test/stand/stand.sh`) at its socket:

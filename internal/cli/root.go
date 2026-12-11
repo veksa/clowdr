@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -50,10 +51,6 @@ type target struct {
 	project string
 }
 
-func NewRoot(version string) *cobra.Command {
-	return newRoot(&app{version: version, out: os.Stdout, err: os.Stderr, indexNow: &indexnow.Notifier{}})
-}
-
 func newRoot(a *app) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "clowctl",
@@ -90,7 +87,13 @@ func newRoot(a *app) *cobra.Command {
 func Execute(version string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := NewRoot(version).ExecuteContext(ctx); err != nil {
+	a := &app{version: version, out: os.Stdout, err: os.Stderr, indexNow: &indexnow.Notifier{}}
+	root := newRoot(a)
+	run := func() error { return root.ExecuteContext(ctx) }
+	if bin, globals, rest, ok := external(root, os.Args[1:], exec.LookPath); ok {
+		run = func() error { return a.runExternal(ctx, root, bin, globals, rest) }
+	}
+	if err := run(); err != nil {
 		var code exitError
 		if errors.As(err, &code) {
 			return int(code)
