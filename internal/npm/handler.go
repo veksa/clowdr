@@ -307,11 +307,19 @@ func (h *Handler) authenticate(r *http.Request) (store.NPMToken, error) {
 	return auth.CheckNPM(h.Store, tokenFromRequest(r), h.now())
 }
 
-// trustedPeer reports whether the request's X-Forwarded-* headers are believed: only when
+// BehindHost is set when the registry runs in the npm plugin: every request comes from clowdrd,
+// which sets the X-Forwarded-* headers itself.
+var BehindHost bool
+
+// trustedPeer reports whether the request's X-Forwarded-* headers are believed: behind the
+// plugin host, or when
 // nginx's deploy-host location passed it (it sets them itself), or it came from the host
 // itself over loopback. Anything else through the socket, or a direct TLS connection on
 // :7443, cannot choose its own URLs or address.
 func trustedPeer(r *http.Request) bool {
+	if BehindHost {
+		return true
+	}
 	if ingress.FromAPISocket(r) {
 		return ingress.FromDeployHost(r)
 	}

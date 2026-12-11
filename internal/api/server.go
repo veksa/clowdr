@@ -22,7 +22,6 @@ import (
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/monitor"
-	"github.com/veksa/clowdr/internal/npm"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/runtime"
@@ -45,10 +44,10 @@ type Server struct {
 	Events *monitor.Events
 	// StateDir is used for the host disk figures in `clowctl top`.
 	StateDir string
-	// NPM serves the private npm registry at /npm/; nil leaves it out.
-	NPM *npm.Handler
 	// Analytics is product analytics (docs/analytics.md); nil answers its routes with 501.
 	Analytics *analytics.Manager
+	// Warnings are what went wrong when clowdrd started (PlatformStatus.Warnings).
+	Warnings func() []string
 	// Plugins is the server plugin host (docs/plugin-host.md); nil leaves its routes out.
 	Plugins *plugin.Host
 }
@@ -78,11 +77,6 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /v1/platform/status", s.platformStatus)
 	admin("POST /v1/platform/reconcile", s.reconcile)
 	admin("POST /v1/gc", s.gc)
-	admin("GET /v1/npm/tokens", s.listNPMTokens)
-	admin("POST /v1/npm/tokens", s.createNPMToken)
-	admin("DELETE /v1/npm/tokens/{name}", s.revokeNPMToken)
-	admin("POST /v1/npm/tokens/{name}/rotate", s.rotateNPMToken)
-	admin("GET /v1/npm/audit", s.npmAudit)
 
 	a("GET /v1/projects/{project}", s.getProject)
 	a("GET /v1/projects/{project}/services", s.listServices)
@@ -113,12 +107,6 @@ func (s *Server) Handler() http.Handler {
 
 	if s.Registry != nil {
 		mux.Handle("/v2/", s.Registry)
-	}
-	if s.NPM != nil {
-		// Its own tokens and its own body limits: none of the API's middleware applies. The
-		// plugin marketplace is built from the registry and takes the same npm tokens.
-		mux.Handle("/npm/", s.NPM)
-		mux.Handle("/plugins/", s.NPM)
 	}
 	// Client packages (docs/tracing.md): open source, no token.
 	mux.Handle("GET /sdk/node/", sdk.Handler(writeJSON))
@@ -161,8 +149,8 @@ func (s *Server) logRequests(h http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		h.ServeHTTP(sw, r)
-		if (strings.HasPrefix(r.URL.Path, "/v2/") || strings.HasPrefix(r.URL.Path, "/npm/") || strings.HasPrefix(r.URL.Path, "/plugins/") || strings.HasPrefix(r.URL.Path, "/x/") || strings.HasPrefix(r.URL.Path, ingress.PluginRoutePrefix)) && sw.status < 400 {
-			return // registries are chatty; /npm/ and /plugins/ keep their own audit log, server plugins theirs
+		if (strings.HasPrefix(r.URL.Path, "/v2/") || !strings.HasPrefix(r.URL.Path, "/v1/")) && sw.status < 400 {
+			return // registries are chatty; server plugins and their mounts keep their own logs
 		}
 		s.Log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur", time.Since(start).Round(time.Millisecond))
 	})
@@ -258,9 +246,6 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	v := Version{Version: s.Version, Registry: s.RegistryKind, Principal: principal(r).Name()}
 	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate, FeatureIndexNow)
-	if s.NPM != nil {
-		v.Features = append(v.Features, FeatureNPM, FeaturePlugins)
-	}
 	if s.Analytics != nil {
 		v.Features = append(v.Features, FeatureAnalytics)
 	}

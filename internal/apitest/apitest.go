@@ -94,15 +94,22 @@ func start(t testing.TB, tls bool) *Server {
 			d.AddImage(registry.ImagePrefix + repo + ":" + tag)
 		},
 	}
-	s.NPM = &npm.Handler{Store: st, Dir: filepath.Join(dir, "npm"), Log: log,
-		Config: func() config.NPMConf { return plat.NPM }}
 	// Plugins never answer in-memory docker: installs fail fast.
 	run, err := os.MkdirTemp("", "cp") // unix socket paths are short
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(run) })
-	s.Plugins = &plugin.Host{Docker: d, Store: st, Log: log, RunDir: run, Wait: 100 * time.Millisecond}
+	// The npm plugin runs in-process, as a developer plugin on a socket, with the server's store.
+	NPM := &npm.Handler{Store: st, Dir: filepath.Join(dir, "npm"), Log: log,
+		Config: func() config.NPMConf { return plat.NPM }}
+	npmSock := filepath.Join(run, "npm-dev.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- npm.Plugin(NPM, "test").Serve(ctx, npmSock) }()
+	t.Cleanup(func() { cancel(); <-served })
+	s.Plugins = &plugin.Host{Docker: d, Store: st, Log: log, RunDir: run, Wait: 2 * time.Second, Dev: map[string]string{"npm": npmSock}}
+	s.Plugins.Start(ctx)
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.Config.ErrorLog = stdlog.New(io.Discard, "", 0) // rejected TLS handshakes are expected in tests
 	if tls {

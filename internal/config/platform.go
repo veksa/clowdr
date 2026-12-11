@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,11 +62,11 @@ type PlatformAnalyticsConf struct {
 type PluginsConf struct {
 	// Name is the marketplace's name, typed after "@" when a plugin is installed. Default:
 	// MarketplaceName. Changing it later makes every user set the marketplace up again.
-	Name string `yaml:"name"`
+	Name string `yaml:"name" json:"name,omitempty"`
 	// Owner is the marketplace's owner shown by Claude Code. Default: the domain.
-	Owner string `yaml:"owner"`
+	Owner string `yaml:"owner" json:"owner,omitempty"`
 	// MaxZip caps a plugin's zip: a publish whose zip would be larger is refused.
-	MaxZip Bytes `yaml:"max_zip"`
+	MaxZip Bytes `yaml:"max_zip" json:"max_zip,omitempty"`
 }
 
 // DefaultPluginMaxZip is plugins.max_zip unless set; PluginMaxZipCap is the most it may be,
@@ -124,14 +125,14 @@ func ValidMarketplaceName(n string) error {
 type NPMConf struct {
 	// Publish allows publishing on this server. Only one server should have it; the others
 	// serve what they have read-only.
-	Publish bool `yaml:"publish"`
+	Publish bool `yaml:"publish" json:"publish,omitempty"`
 	// Keep is how many versions of a package retention keeps (by semver), besides every version
 	// a dist-tag points at.
-	Keep int `yaml:"keep"`
+	Keep int `yaml:"keep" json:"keep,omitempty"`
 	// Grace is how long an old version stays deprecated before the sweep deletes it.
-	Grace Duration `yaml:"grace"`
+	Grace Duration `yaml:"grace" json:"grace,omitempty"`
 	// MaxPublish caps one publish request body (the tarball travels base64-encoded in it).
-	MaxPublish Bytes `yaml:"max_publish"`
+	MaxPublish Bytes `yaml:"max_publish" json:"max_publish,omitempty"`
 }
 
 // DefaultNginxImage is the ingress image when platform.yml names none. It carries a version:
@@ -188,14 +189,37 @@ type InstallConf struct {
 	Grants []string          `yaml:"grants"`
 	Memory Bytes             `yaml:"memory"`
 	Env    map[string]string `yaml:"env"`
+	// Config is the plugin's own settings; it gets them as JSON in $CLOWDR_CONFIG.
+	Config map[string]any `yaml:"config"`
 }
 
-// DeclaredPlugins are the plugins platform.yml declares: install, and notify.telegram, which
-// declares the official telegram plugin with its token and chat.
+// NPMPluginConfig is the config of the official npm plugin, which npm and plugins of
+// platform.yml (from before it) give too.
+type NPMPluginConfig struct {
+	NPM         NPMConf     `json:"npm"`
+	Marketplace PluginsConf `json:"marketplace"`
+}
+
+// LegacyNPM is the npm plugin's config from npm and plugins of platform.yml.
+func (p *Platform) LegacyNPM() map[string]any {
+	b, _ := json.Marshal(NPMPluginConfig{NPM: p.NPM, Marketplace: p.Plugins})
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	return m
+}
+
+// DeclaredPlugins are the plugins platform.yml declares: install; npm and plugins, which
+// declare the official npm plugin with them; notify.telegram, which declares the official
+// telegram plugin with its token and chat.
 func (p *Platform) DeclaredPlugins() map[string]InstallConf {
 	out := map[string]InstallConf{}
 	for name, c := range p.Install {
 		out[name] = c
+	}
+	if (p.NPM != NPMConf{} || p.Plugins != PluginsConf{}) {
+		if _, ok := out["npm"]; !ok {
+			out["npm"] = InstallConf{Config: p.LegacyNPM()}
+		}
 	}
 	if tg := p.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {
 		if _, ok := out["telegram"]; !ok {

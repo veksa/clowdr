@@ -31,13 +31,14 @@ import (
 	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/npm"
+	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/store"
 )
 
 // npmMinServer is the first clowdrd with the npm registry.
 const npmMinServer = "v0.4.0"
 
-var errNPMTooOld = fmt.Errorf("server too old for npm (needs clowdrd %s or newer: clowdr self-update on the server)", npmMinServer)
+var errNPMTooOld = fmt.Errorf("the server has no npm registry: clowctl plugin install npm (a clowdrd before %s has none: clowdr self-update on the server)", npmMinServer)
 
 // NPMConfig is the npm section of ~/.clowdr/config: the tokens `clowctl npm login` wrote into
 // ~/.yarnrc.yml and ~/.npmrc, kept here for expiry warnings, rotation and checks.
@@ -264,16 +265,30 @@ func (a *app) storeNewToken(l *NPMLogin, adminContext string) ([]string, error) 
 	return files, nil
 }
 
-// needNPMServer fails with errNPMTooOld when the server does not list the npm feature.
-func needNPMServer(ctx context.Context, c *api.Client) error {
+// npmAdmin is where the server's registry takes admin calls: the npm plugin's admin routes, or
+// on a clowdrd before 0.10.0, whose core served the registry, /v1/npm. It fails with
+// errNPMTooOld when the server has no registry of either kind.
+func npmAdmin(ctx context.Context, c *api.Client) (string, error) {
 	var v api.Version
 	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
-		return err
+		return "", err
 	}
-	if !slices.Contains(v.Features, api.FeatureNPM) {
-		return errNPMTooOld
+	switch {
+	case slices.Contains(v.Features, api.FeatureNPM):
+		return "/v1/npm", nil
+	case slices.Contains(v.Features, api.FeaturePluginHost):
+		var ps []plugin.Status
+		if err := c.Do(ctx, "GET", "/v1/plugins", nil, &ps); err != nil {
+			return "", err
+		}
+		for _, p := range ps {
+			if p.Name == "npm" && (p.State == "running" || p.State == "dev") {
+				return "/v1/x/npm", nil
+			}
+		}
+		return "", errors.New("the server runs no npm plugin: clowctl plugin install npm")
 	}
-	return nil
+	return "", errNPMTooOld
 }
 
 // npmTokenClient talks to a registry with an npm token. An old server has no /npm/ at all,
@@ -489,7 +504,8 @@ The token and its files are checked writable before the server is asked, so a br
 			if err := checkRegistryTransport(reg); err != nil {
 				return err
 			}
-			if err := needNPMServer(ctx, t.client); err != nil {
+			base, err := npmAdmin(ctx, t.client)
+			if err != nil {
 				return err
 			}
 			if name == "" {
@@ -534,7 +550,7 @@ The token and its files are checked writable before the server is asked, so a br
 				return err
 			}
 			var tr npm.TokenResponse
-			err = t.client.Do(ctx, "POST", "/v1/npm/tokens", api.NPMTokenRequest{Name: name, Scopes: ts, ExpiresIn: fmt.Sprintf("%dh", int(ttl.Hours()))}, &tr)
+			err = t.client.Do(ctx, "POST", base+"/tokens", npm.TokenRequest{Name: name, Scopes: ts, ExpiresIn: fmt.Sprintf("%dh", int(ttl.Hours()))}, &tr)
 			var se *api.StatusError
 			if errors.As(err, &se) && se.Status == 409 {
 				return fmt.Errorf("a token named %s exists on the server: pick another --name, or revoke it first (clowctl npm token revoke %s)", name, name)
@@ -1212,7 +1228,8 @@ func (a *app) npmAuditCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := needNPMServer(cmd.Context(), t.client); err != nil {
+			base, err := npmAdmin(cmd.Context(), t.client)
+			if err != nil {
 				return err
 			}
 			q := url.Values{}
@@ -1225,7 +1242,7 @@ func (a *app) npmAuditCmd() *cobra.Command {
 				q.Set("limit", strconv.Itoa(limit))
 			}
 			var es []store.NPMAudit
-			if err := t.client.Do(cmd.Context(), "GET", "/v1/npm/audit?"+q.Encode(), nil, &es); err != nil {
+			if err := t.client.Do(cmd.Context(), "GET", base+"/audit?"+q.Encode(), nil, &es); err != nil {
 				return err
 			}
 			if a.json() {
@@ -1261,11 +1278,12 @@ func (a *app) npmTokenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := needNPMServer(cmd.Context(), t.client); err != nil {
+			base, err := npmAdmin(cmd.Context(), t.client)
+			if err != nil {
 				return err
 			}
 			var ts []store.NPMToken
-			if err := t.client.Do(cmd.Context(), "GET", "/v1/npm/tokens", nil, &ts); err != nil {
+			if err := t.client.Do(cmd.Context(), "GET", base+"/tokens", nil, &ts); err != nil {
 				return err
 			}
 			if a.json() {
@@ -1295,10 +1313,11 @@ func (a *app) npmTokenCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := needNPMServer(cmd.Context(), t.client); err != nil {
+			base, err := npmAdmin(cmd.Context(), t.client)
+			if err != nil {
 				return err
 			}
-			if err := t.client.Do(cmd.Context(), "DELETE", "/v1/npm/tokens/"+url.PathEscape(args[0]), nil, nil); err != nil {
+			if err := t.client.Do(cmd.Context(), "DELETE", base+"/tokens/"+url.PathEscape(args[0]), nil, nil); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.err, "✓ npm token %s revoked\n", args[0])
@@ -1340,7 +1359,8 @@ files are rewritten too, otherwise the new token is printed once for its owner.`
 				if err != nil {
 					return err
 				}
-				if err := needNPMServer(ctx, t.client); err != nil {
+				base, err := npmAdmin(ctx, t.client)
+				if err != nil {
 					return err
 				}
 				reg = registryURL(t.client.Server)
@@ -1349,7 +1369,7 @@ files are rewritten too, otherwise the new token is printed once for its owner.`
 						return err
 					}
 				}
-				if err := t.client.Do(ctx, "POST", "/v1/npm/tokens/"+url.PathEscape(args[0])+"/rotate", npm.RotateRequest{Now: now}, &tr); err != nil {
+				if err := t.client.Do(ctx, "POST", base+"/tokens/"+url.PathEscape(args[0])+"/rotate", npm.RotateRequest{Now: now}, &tr); err != nil {
 					return err
 				}
 				adminCtx = a.contextName

@@ -23,6 +23,7 @@ import (
 	"github.com/veksa/clowdr/internal/deploy/fake"
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/npm"
+	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
@@ -38,7 +39,7 @@ type env struct {
 	logs  *lockedBuf // everything clowdrd logged
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...func(*Server)) *env {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
@@ -61,7 +62,9 @@ func newEnv(t *testing.T) *env {
 			d.AddImage(registry.ImagePrefix + repo + ":" + tag)
 		},
 	}
-	s.NPM = &npm.Handler{Store: st, Dir: filepath.Join(dir, "npm"), Log: log, Config: func() config.NPMConf { return plat.NPM }}
+	for _, o := range opts {
+		o(s)
+	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	secret, tok := auth.New("", "", "bootstrap", true)
@@ -69,6 +72,27 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	return &env{srv: srv, api: s, admin: NewClient(srv.URL, secret, ""), st: st, d: d, dir: dir, logs: logs}
+}
+
+// withNPM runs the npm plugin in-process, as a developer plugin of the server's plugin host,
+// with the server's store and a platform.yml that allows publishing.
+func withNPM(t *testing.T) func(*Server) {
+	return func(s *Server) {
+		run, err := os.MkdirTemp("", "np") // unix socket paths are short
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(run) })
+		h := &npm.Handler{Store: s.Store, Dir: filepath.Join(run, "data"), Log: s.Log,
+			Config: func() config.NPMConf { return config.NPMConf{Publish: true} }}
+		sock := filepath.Join(run, "npm.sock")
+		ctx, cancel := context.WithCancel(context.Background())
+		served := make(chan error, 1)
+		go func() { served <- npm.Plugin(h, "test").Serve(ctx, sock) }()
+		t.Cleanup(func() { cancel(); <-served })
+		s.Plugins = &plugin.Host{Docker: s.Engine.Docker.(*fake.Docker), Store: s.Store, Log: s.Log, RunDir: run, Wait: 2 * time.Second, Dev: map[string]string{"npm": sock}}
+		s.Plugins.Start(ctx)
+	}
 }
 
 func (e *env) projectClient(t *testing.T, project string, domains ...string) *Client {

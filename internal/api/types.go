@@ -40,10 +40,10 @@ type MigrateRequest struct {
 
 // Features a server may list in Version.Features.
 const (
+	// FeatureNPM is the npm registry served by clowdrd's core (0.4.0 to 0.9.x): since 0.10.0
+	// the npm plugin serves it, at the same URLs.
 	FeatureNPM           = "npm"
 	FeatureAllowOutdated = "allow-outdated"
-	// FeaturePlugins is the Claude Code plugin marketplace at /plugins/ (clowdrd 0.5.0).
-	FeaturePlugins = "plugins"
 	// FeatureMigrate is the migrate step of a deploy and clowctl migrate (clowdrd 0.7.0).
 	FeatureMigrate = "migrate"
 	// FeatureIndexNow is nginx serving a service's IndexNow key file, spec.Service.IndexNowKey
@@ -101,14 +101,6 @@ type TokenRequest struct {
 type TokenResponse struct {
 	Token string      `json:"token"` // shown once
 	Info  store.Token `json:"info"`
-}
-
-// NPMTokenRequest creates an npm token.
-type NPMTokenRequest struct {
-	Name   string   `json:"name"`
-	Scopes []string `json:"scopes"`
-	// ExpiresIn is a duration such as "90d" or "720h"; empty means one year.
-	ExpiresIn string `json:"expires_in,omitempty"`
 }
 
 type EnvRequest struct {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/deploy"
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/plugin"
@@ -85,6 +86,15 @@ func (s *Server) pluginCLI(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// tokenName names the token of a request for a plugin's audit log: admin:<id> or
+// <project>/<env>:<id>.
+func tokenName(p auth.Principal) string {
+	if p.Admin {
+		return "admin:" + p.TokenID
+	}
+	return p.Project + "/" + p.Env + ":" + p.TokenID
+}
+
 // PluginCLIRequest is a run of clowctl <plugin> <args…>.
 type PluginCLIRequest struct {
 	Args []string `json:"args"`
@@ -102,17 +112,27 @@ func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.
 	// The routes of plugins themselves: any method, the rest of the path is the plugin's.
 	admin("/v1/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("plugin")
-		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/" + name, Admin: true})
+		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/" + name, Admin: true, Principal: tokenName(principal(r))})
 	})
 	a("POST /v1/projects/{project}/plugins/{plugin}/cli", s.pluginCLI)
 	a("/v1/projects/{project}/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		p, project, name := principal(r), r.PathValue("project"), r.PathValue("plugin")
 		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteProject, Prefix: "/v1/projects/" + project + "/x/" + name,
-			Project: project, Env: p.Env, Admin: p.Admin})
+			Project: project, Env: p.Env, Admin: p.Admin, Principal: tokenName(p)})
 	})
 	mux.HandleFunc("/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("plugin")
 		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RoutePublic, Prefix: "/x/" + name})
+	})
+	// The mounts of plugins at the root of the deploy host (/npm/): whatever no route of
+	// clowdrd's own takes.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		name, ok := s.Plugins.Mount(r.URL.Path)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RoutePublic})
 	})
 	// A project's plugin route on its own domains (spec.Route.Plugin): nginx passes it here and
 	// nobody else can, so the project in the path is the one whose domain the client asked.

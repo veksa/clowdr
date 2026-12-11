@@ -31,11 +31,6 @@ var routes = []struct {
 	{"GET /v1/platform/status", true},
 	{"POST /v1/platform/reconcile", true},
 	{"POST /v1/gc", true},
-	{"GET /v1/npm/tokens", true},
-	{"POST /v1/npm/tokens", true},
-	{"DELETE /v1/npm/tokens/{name}", true},
-	{"POST /v1/npm/tokens/{name}/rotate", true},
-	{"GET /v1/npm/audit", true},
 	{"GET /v1/projects/{project}", false},
 	{"GET /v1/projects/{project}/services", false},
 	{"POST /v1/projects/{project}/apply", false},
@@ -100,7 +95,7 @@ func TestRoutesCovered(t *testing.T) {
 // authorization decision matters here: 401 without a valid token, 403 for another project or a
 // project token on an admin route, and anything else when access is allowed.
 func TestAuthorization(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, withNPM(t))
 	shop := e.projectClient(t, "shop", "example.com")
 	blog := e.projectClient(t, "blog", "example.org")
 	revoked := e.projectClient(t, "shop", "example.com")
@@ -109,7 +104,7 @@ func TestAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	var npmTok npm.TokenResponse
-	if err := e.admin.Do(context.Background(), "POST", "/v1/npm/tokens", NPMTokenRequest{Name: "laptop", Scopes: []string{"npm:publish:@shop/*", "plugins:read"}}, &npmTok); err != nil {
+	if err := e.admin.Do(context.Background(), "POST", "/v1/x/npm/tokens", npm.TokenRequest{Name: "laptop", Scopes: []string{"npm:publish:@shop/*", "plugins:read"}}, &npmTok); err != nil {
 		t.Fatal(err)
 	}
 

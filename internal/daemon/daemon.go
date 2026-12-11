@@ -4,15 +4,19 @@ package daemon
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/veksa/clowdr/internal/acme"
@@ -24,7 +28,6 @@ import (
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/monitor"
-	"github.com/veksa/clowdr/internal/npm"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/runtime"
@@ -132,7 +135,8 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	// Server plugins (docs/plugin-host.md): containers of their own, started below once nginx
 	// runs; nothing else waits for them.
 	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version,
-		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} }}
+		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} },
+		Domain: func() string { return current.Domain }}
 	// Alerts go out as notifications, to the plugins that deliver them.
 	events := &monitor.Events{Logs: logStore, Alert: func(ev monitor.Event, detail string) {
 		plugins.Notify(pluginsdk.Notification{Time: ev.Time, Project: ev.Project, Service: ev.Service, Source: pluginsdk.SourceServer,
@@ -186,10 +190,15 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		default:
 		}
 	}
+	warnings := &startWarnings{}
 	go mon.Run(ctx)
 	go am.Run(ctx)
 	go func() {
 		plugins.Start(ctx)
+		if err := moveNPM(ctx, st, o.StateDir, plugins, plat, log); err != nil {
+			log.Error("the npm registry of an older clowdrd is not in the npm plugin: it is not served", "err", err)
+			warnings.add("the npm registry of an older clowdrd did not move into the npm plugin, so it is not served: " + err.Error() + " (it moves again at the next start of clowdrd; journalctl -u clowdrd)")
+		}
 		installDeclared(ctx, plugins, plat, log)
 		plugins.Run(ctx)
 	}()
@@ -212,7 +221,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		return err
 	}
 
-	srv := &api.Server{Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Analytics: am, Plugins: plugins}
+	srv := &api.Server{Warnings: warnings.all, Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Analytics: am, Plugins: plugins}
 	reg := &registry.Handler{Store: regStore, Owners: st, Authorize: srv.RegistryAuthorize, Log: log,
 		OnTag: func(_ context.Context, repo, tag string, _ registry.Descriptor) {
 			eng.Pushed(registry.ImagePrefix + repo + ":" + tag)
@@ -220,10 +229,6 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		MaxBlob: func() int64 { return int64(current.Limits.MaxBlob) },
 		LowDisk: func() error { return lowDisk(o.StateDir) }}
 	srv.Registry = reg
-	srv.NPM = &npm.Handler{Store: st, Dir: filepath.Join(o.StateDir, "npm"), Log: log,
-		Config:  func() config.NPMConf { return current.NPM },
-		Plugins: func() config.PluginsConf { return current.Plugins },
-		Domain:  func() string { return current.Domain }}
 	handler := srv.Handler()
 
 	errc := make(chan error, 3)
@@ -332,7 +337,6 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 				return
 			case <-t.C:
 				reg.ExpireUploads(ctx, time.Hour)
-				srv.NPM.Sweep(ctx)
 				if _, err := eng.GC(ctx); err != nil {
 					log.Warn("gc", "err", err)
 				}
@@ -445,11 +449,50 @@ func lowDisk(stateDir string) error {
 	return nil
 }
 
+// startWarnings are what went wrong at start, for platform status.
+type startWarnings struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (w *startWarnings) add(s string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.list = append(w.list, s)
+}
+
+func (w *startWarnings) all() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.list)
+}
+
+// declared is the install of plugin name as platform.yml declares it: its config goes in the
+// environment, as JSON.
+func declared(name string, c config.InstallConf) (store.Plugin, error) {
+	p := store.Plugin{Name: name, Image: c.Image, Grants: c.Grants, Memory: int64(c.Memory), Env: maps.Clone(c.Env)}
+	if c.Config != nil {
+		b, err := json.Marshal(c.Config)
+		if err != nil {
+			return p, fmt.Errorf("config: %w", err)
+		}
+		if p.Env == nil {
+			p.Env = map[string]string{}
+		}
+		p.Env[pluginsdk.EnvConfig] = string(b)
+	}
+	return p, nil
+}
+
 // installDeclared installs the plugins platform.yml declares (install, notify.telegram) that are
 // not installed as declared. One that fails is logged; platform status lists it as missing.
 func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) {
 	for name, c := range plat.DeclaredPlugins() {
-		p := store.Plugin{Name: name, Image: c.Image, Grants: c.Grants, Memory: int64(c.Memory), Env: c.Env}
+		p, err := declared(name, c)
+		if err != nil {
+			log.Error("plugin declared in platform.yml", "plugin", name, "err", err)
+			continue
+		}
 		if err := plugins.Ensure(ctx, p); err != nil {
 			log.Error("plugin declared in platform.yml did not install", "plugin", name, "err", err)
 		}

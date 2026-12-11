@@ -267,10 +267,10 @@ func TestNPMOldServer(t *testing.T) {
 		{"npm", "login", "--scope", "@acme"}, {"npm", "token", "ls"}, {"npm", "token", "revoke", "m"}, {"npm", "audit"},
 		{"npm", "token", "rotate"}, {"npm", "token", "rotate", "m"},
 	} {
-		contains(t, h.fails(args...), "server too old for npm (needs clowdrd "+npmMinServer)
+		contains(t, h.fails(args...), "the server has no npm registry: clowctl plugin install npm")
 	}
 	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"@acme/tool","version":"1.0.0","publishConfig":{"registry":"`+registryURL(old.URL)+`"}}`), 0o644)
-	contains(t, h.fails("npm", "publish"), "server too old for npm")
+	contains(t, h.fails("npm", "publish"), "the server has no npm registry")
 }
 
 // The dependency-confusion guard needs no registry: an unmapped private scope fails before any

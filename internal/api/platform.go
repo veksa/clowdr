@@ -32,7 +32,10 @@ type PlatformStatus struct {
 	Deliverers []string `json:"deliverers"`
 	// Missing are the plugins platform.yml declares that are not installed: their install
 	// failed (the clowdrd log says why).
-	Missing []string `json:"undeclared,omitempty"`
+	Missing []string `json:"missing,omitempty"`
+	// Warnings are what went wrong when clowdrd started, such as moving data of an older
+	// clowdrd into a plugin.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type NginxStatus struct {
@@ -98,6 +101,9 @@ func (s *Server) platformStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		slices.Sort(st.Missing)
+	}
+	if s.Warnings != nil {
+		st.Warnings = s.Warnings()
 	}
 
 	st.Nginx.State = "missing"

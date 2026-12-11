@@ -81,33 +81,33 @@ func npmPublishBody(name, version string) []byte {
 // The npm registry through the whole API: admin token management, the token kinds kept apart,
 // the feature flag for the CLI, and no token in any answer or log line.
 func TestNPMThroughAPI(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, withNPM(t))
 	ctx := context.Background()
 	shop := e.projectClient(t, "shop", "example.com")
 
 	var v Version
-	if err := e.admin.Do(ctx, "GET", "/v1/version", nil, &v); err != nil || !slices.Contains(v.Features, "npm") || !slices.Contains(v.Features, "allow-outdated") || !slices.Contains(v.Features, "plugins") {
+	if err := e.admin.Do(ctx, "GET", "/v1/version", nil, &v); err != nil || slices.Contains(v.Features, "npm") || !slices.Contains(v.Features, "plugin-host") {
 		t.Fatalf("features: %+v %v", v, err)
 	}
 
 	var ci npm.TokenResponse
-	if err := e.admin.Do(ctx, "POST", "/v1/npm/tokens", NPMTokenRequest{Name: "ci", Scopes: []string{"npm:publish:@shop/*"}, ExpiresIn: "90d"}, &ci); err != nil {
+	if err := e.admin.Do(ctx, "POST", "/v1/x/npm/tokens", npm.TokenRequest{Name: "ci", Scopes: []string{"npm:publish:@shop/*"}, ExpiresIn: "90d"}, &ci); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(ci.Token, "clwn_") || ci.Info.Hash != "" || ci.Info.Expires.Sub(ci.Info.Created).Hours() != 90*24 {
 		t.Fatalf("%+v", ci)
 	}
 	for _, c := range []struct {
-		req    NPMTokenRequest
+		req    npm.TokenRequest
 		status int
 	}{
-		{NPMTokenRequest{Name: "ci", Scopes: []string{"plugins:read"}}, 409},
-		{NPMTokenRequest{Name: "x", Scopes: []string{"npm:read:lodash"}}, 400},
-		{NPMTokenRequest{Name: "x"}, 400},
-		{NPMTokenRequest{Name: "x", Scopes: []string{"plugins:read"}, ExpiresIn: "soon"}, 400},
+		{npm.TokenRequest{Name: "ci", Scopes: []string{"plugins:read"}}, 409},
+		{npm.TokenRequest{Name: "x", Scopes: []string{"npm:read:lodash"}}, 400},
+		{npm.TokenRequest{Name: "x"}, 400},
+		{npm.TokenRequest{Name: "x", Scopes: []string{"plugins:read"}, ExpiresIn: "soon"}, 400},
 	} {
 		var se *StatusError
-		if err := e.admin.Do(ctx, "POST", "/v1/npm/tokens", c.req, nil); !errors.As(err, &se) || se.Status != c.status {
+		if err := e.admin.Do(ctx, "POST", "/v1/x/npm/tokens", c.req, nil); !errors.As(err, &se) || se.Status != c.status {
 			t.Errorf("%+v: %v, want %d", c.req, err, c.status)
 		}
 	}
@@ -131,7 +131,7 @@ func TestNPMThroughAPI(t *testing.T) {
 	if st != 201 {
 		t.Fatalf("publish: %d %s", st, body)
 	}
-	if st, _, body := e.raw(t, "GET", "/npm/@shop%2ftool", ci.Token, nil); st != 200 || !strings.Contains(string(body), e.srv.URL+"/npm/@shop/tool/-/tool-1.0.0.tgz") {
+	if st, _, body := e.raw(t, "GET", "/npm/@shop%2ftool", ci.Token, nil); st != 200 || !strings.Contains(string(body), strings.Replace(e.srv.URL, "http:", "https:", 1)+"/npm/@shop/tool/-/tool-1.0.0.tgz") {
 		t.Fatalf("document: %d %s", st, body)
 	}
 	if st, _, _ := e.raw(t, "GET", "/npm/@shop/tool/-/tool-1.0.0.tgz", ci.Token, nil); st != 200 {
@@ -143,28 +143,28 @@ func TestNPMThroughAPI(t *testing.T) {
 	}
 
 	var ts []store.NPMToken
-	if err := e.admin.Do(ctx, "GET", "/v1/npm/tokens", nil, &ts); err != nil || len(ts) != 1 || ts[0].Hash != "" || ts[0].LastUsed.IsZero() {
+	if err := e.admin.Do(ctx, "GET", "/v1/x/npm/tokens", nil, &ts); err != nil || len(ts) != 1 || ts[0].Hash != "" || ts[0].LastUsed.IsZero() {
 		t.Fatalf("list: %+v %v", ts, err)
 	}
 	var rot npm.TokenResponse
-	if err := e.admin.Do(ctx, "POST", "/v1/npm/tokens/ci/rotate", nil, &rot); err != nil || rot.Info.RotatedFrom != ci.Info.ID {
+	if err := e.admin.Do(ctx, "POST", "/v1/x/npm/tokens/ci/rotate", nil, &rot); err != nil || rot.Info.RotatedFrom != ci.Info.ID {
 		t.Fatalf("rotate: %+v %v", rot, err)
 	}
 	if st, _, _ := e.raw(t, "GET", "/npm/-/whoami", ci.Token, nil); st != 200 {
 		t.Fatalf("old token in grace: %d", st)
 	}
 	var now npm.TokenResponse
-	if err := e.admin.Do(ctx, "POST", "/v1/npm/tokens/ci/rotate", npm.RotateRequest{Now: true}, &now); err != nil {
+	if err := e.admin.Do(ctx, "POST", "/v1/x/npm/tokens/ci/rotate", npm.RotateRequest{Now: true}, &now); err != nil {
 		t.Fatal(err)
 	}
 	if st, _, _ := e.raw(t, "GET", "/npm/-/whoami", rot.Token, nil); st != 401 {
 		t.Fatalf("token rotated with now still works: %d", st)
 	}
-	if err := e.admin.Do(ctx, "DELETE", "/v1/npm/tokens/ci", nil, nil); err != nil {
+	if err := e.admin.Do(ctx, "DELETE", "/v1/x/npm/tokens/ci", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var se *StatusError
-	if err := e.admin.Do(ctx, "DELETE", "/v1/npm/tokens/ci", nil, nil); !errors.As(err, &se) || se.Status != 404 {
+	if err := e.admin.Do(ctx, "DELETE", "/v1/x/npm/tokens/ci", nil, nil); !errors.As(err, &se) || se.Status != 404 {
 		t.Fatalf("revoke twice: %v", err)
 	}
 	for _, tok := range []string{ci.Token, rot.Token, now.Token} {
@@ -174,13 +174,13 @@ func TestNPMThroughAPI(t *testing.T) {
 	}
 
 	var audit []store.NPMAudit
-	if err := e.admin.Do(ctx, "GET", "/v1/npm/audit?package=@shop/tool", nil, &audit); err != nil || len(audit) != 3 {
+	if err := e.admin.Do(ctx, "GET", "/v1/x/npm/audit?package=@shop/tool", nil, &audit); err != nil || len(audit) != 3 {
 		t.Fatalf("audit: %+v %v", audit, err)
 	}
 	if audit[2].Action != "publish" || audit[2].Token != "ci" || audit[2].Addr != "127.0.0.1" {
 		t.Fatalf("audit entry: %+v", audit[2])
 	}
-	if err := e.admin.Do(ctx, "GET", "/v1/npm/audit?action=token&limit=2", nil, &audit); err != nil || len(audit) != 2 || audit[0].Action != "token.revoke" {
+	if err := e.admin.Do(ctx, "GET", "/v1/x/npm/audit?action=token&limit=2", nil, &audit); err != nil || len(audit) != 2 || audit[0].Action != "token.revoke" {
 		t.Fatalf("token audit: %+v %v", audit, err)
 	}
 
@@ -197,7 +197,7 @@ func TestNPMThroughAPI(t *testing.T) {
 // A request through nginx that did not come from the deploy host's location reaches the ACME
 // challenges only: a traversal that lands in an ACME location of any site must not open the API.
 func TestSocketReachesOnlyACME(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, withNPM(t))
 	dir := t.TempDir()
 	old := ACMEDir
 	ACMEDir = dir
@@ -235,14 +235,14 @@ func TestSocketReachesOnlyACME(t *testing.T) {
 // The plugin marketplace is mounted next to the registry and takes only npm tokens with
 // plugins:read; it stays out of the request log on success, like /npm/.
 func TestPluginsThroughAPI(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, withNPM(t))
 	ctx := context.Background()
 	shop := e.projectClient(t, "shop", "example.com")
 	var reader, plain npm.TokenResponse
-	if err := e.admin.Do(ctx, "POST", "/v1/npm/tokens", NPMTokenRequest{Name: "reader", Scopes: []string{"npm:read:@shop/*", "plugins:read"}}, &reader); err != nil {
+	if err := e.admin.Do(ctx, "POST", "/v1/x/npm/tokens", npm.TokenRequest{Name: "reader", Scopes: []string{"npm:read:@shop/*", "plugins:read"}}, &reader); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.admin.Do(ctx, "POST", "/v1/npm/tokens", NPMTokenRequest{Name: "plain", Scopes: []string{"npm:read:@shop/*"}}, &plain); err != nil {
+	if err := e.admin.Do(ctx, "POST", "/v1/x/npm/tokens", npm.TokenRequest{Name: "plain", Scopes: []string{"npm:read:@shop/*"}}, &plain); err != nil {
 		t.Fatal(err)
 	}
 	st, _, body := e.raw(t, "GET", "/plugins/marketplace.json", reader.Token, nil)
