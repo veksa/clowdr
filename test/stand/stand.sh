@@ -6,6 +6,9 @@
 #   test/stand/stand.sh up      from scratch, without the scenario
 #   test/stand/stand.sh scenario   run the scenario again in the running stand
 #   test/stand/stand.sh shell   a shell on the stand host
+#   test/stand/stand.sh extra DIR [SCRIPT]   after the scenario: copy DIR (another repository's
+#               stand check, e.g. a private plugin) to /extra/<name> on the stand and run its
+#               SCRIPT (stand.sh) there, with the stand described in its environment (see extra)
 #   test/stand/stand.sh down    remove the stand's container, volumes and image
 #
 # It touches only its own resources, all named here: the container clowdr-stand-host, the
@@ -112,14 +115,34 @@ scenario() {
 	say "test/stand/stand.sh shell for a shell on it, test/stand/stand.sh down to remove it"
 }
 
+# extra DIR [SCRIPT]: the check of something that lives elsewhere, run on the stand the scenario
+# left: STAND_API (the deploy host), STAND_SITE (the shop's domain), STAND_SHOP (its deploy folder
+# with deploy.yml), CLOWDR_CONFIG with the admin context "stand", NODE_EXTRA_CA_CERTS for Pebble's
+# certificates, /src the working tree of clowdr. It runs as root and may use the stand's Docker.
+extra() {
+	local dir=${1:?usage: $0 extra DIR [SCRIPT]} script=${2:-stand.sh} name
+	dir="$(cd "$dir" && pwd)"
+	name="$(basename "$dir")"
+	docker exec "$NAME" rm -rf "/extra/$name"
+	docker exec "$NAME" mkdir -p /extra
+	docker cp "$dir" "$NAME:/extra/$name"
+	docker exec -w "/extra/$name" \
+		-e STAND_API="https://deploy.$BASE" -e STAND_SITE="shop.$BASE" -e STAND_SHOP=/root/stand/shop \
+		-e CLOWDR_CONFIG=/root/stand/clowctl-config -e CLOWDR_TOKEN= -e HOME=/root \
+		-e NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/clowdr-test-pebble-root.crt \
+		"$NAME" bash "/extra/$name/$script"
+	say "$name passed on the stand"
+}
+
 case "${1:-run}" in
 run) lock && up && scenario ;;
 up) lock && up ;;
 scenario) lock && scenario ;;
 shell) docker exec -it "$NAME" bash ;;
+extra) shift && lock && extra "$@" ;;
 down) lock && down ;;
 *)
-	echo "usage: $0 [run|up|scenario|shell|down]" >&2
+	echo "usage: $0 [run|up|scenario|shell|extra DIR [SCRIPT]|down]" >&2
 	exit 2
 	;;
 esac
