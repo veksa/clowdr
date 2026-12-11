@@ -20,17 +20,20 @@ whenever clowdrd is upgraded:
 |---|---|
 | [`telegram`](plugins/telegram.md) | delivers notifications (the server's alerts among them) to a Telegram chat |
 | [`indexnow`](plugins/indexnow.md) | submits a site's pages to IndexNow after each deploy, and serves its key file |
+| [`npm`](npm.md) | the private npm registry at `/npm/` and the [Claude Code plugin marketplace](plugins.md) at `/plugins/`; the `npm:` section of `platform.yml` installs it |
 
 ```sh
 clowctl plugin install telegram --env TELEGRAM_TOKEN=<bot token> --env TELEGRAM_CHAT_ID=<chat>
 ```
 
 Plugins can also be declared in `platform.yml`; clowdrd installs them at start, and again when
-their image or env changes there. `clowctl platform status` warns about one that did not install:
+their image, env or config changes there. `config` reaches the plugin as JSON in
+`$CLOWDR_CONFIG`. `clowctl platform status` warns about one that did not install:
 
 ```yaml
 install:
   telegram: { env: { TELEGRAM_TOKEN: "…", TELEGRAM_CHAT_ID: "…" } }
+  npm: { config: { npm: { publish: true } } }
   ota: { image: ghcr.io/acme/ota@sha256:…, grants: [http:public, http:project], memory: 32m }
 ```
 
@@ -69,6 +72,7 @@ Every command is for the admin token.
 | `http:public` | `https://deploy.<domain>/x/<plugin>/…`, any method, no token |
 | `http:project` | `/v1/projects/<project>/x/<plugin>/…` with a token of that project or an admin token |
 | `http:admin` | `/v1/x/<plugin>/…` with an admin token |
+| `http:mounts` | with `http:public`: the top-level paths of the deploy host its manifest names (`"mounts": ["/npm/"]`), passed with their path as is, no token checked; two plugins cannot mount one path, and clowdrd's own paths (`/v1/`, `/v2/`, `/x/`, `/sdk/`, `/.well-known/`, …) cannot be mounted |
 | `events:projects` | the list of projects, and their renames and removals |
 | `notify:deliver` | the notifications to deliver: the server's alerts (crash, OOM, restart loop, failing health check, 5xx, disk, memory, nginx, deploys, recoveries; the same one at most every ten minutes) and what plugins send |
 | `notify:send` | sending notifications through the host API, to whatever plugins deliver them |
@@ -88,7 +92,7 @@ Every command is for the admin token.
 | limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no `NET_RAW`, `no-new-privileges` |
 | network | none, or Docker's bridge with `net:egress` |
 | host API | `/run/clowdr/host.sock` (`$CLOWDR_HOST`), served by clowdrd |
-| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, and every `--env` |
+| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, `CLOWDR_DOMAIN` (the server's `domain`), `CLOWDR_CONFIG` (the `config` of `platform.yml`'s `install:`, JSON), and every `--env` |
 | restart | `unless-stopped`; clowdrd starts installed plugins when it starts, after nginx |
 
 The memory limit counts against the server like a service's: a deploy that would not fit beside
@@ -203,6 +207,7 @@ handler of another kind:
 | `/x/ota/manifest?x=1` | `/public/manifest?x=1` |
 | `/v1/projects/shop/x/ota/updates` | `/projects/shop/updates` |
 | `/v1/x/ota/stats` | `/admin/stats` |
+| `/npm/@acme/tool` (a mount of `http:mounts`) | `/npm/@acme/tool`, a public request |
 
 and these headers, which clowdrd sets after dropping any `X-Clowdr-*` the client sent:
 
@@ -212,6 +217,7 @@ and these headers, which clowdrd sets after dropping any `X-Clowdr-*` the client
 | `X-Clowdr-Project` | the project of a project route, or of the domain a public request came to (below) |
 | `X-Clowdr-Env` | the env of the project token; empty for an admin token |
 | `X-Clowdr-Admin` | `1` when an admin token made the request |
+| `X-Clowdr-Principal` | who made a project or admin request: `admin:<token id>` or `<project>/<env>:<token id>`, for the plugin's own audit log |
 | `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` | the client, the host it asked for, `https` |
 | `X-Forwarded-Prefix` | the path in front of the plugin's own: `/x/ota`; with `X-Forwarded-Host` it builds the absolute URLs the plugin hands out |
 

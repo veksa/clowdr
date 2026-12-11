@@ -18,9 +18,13 @@ nothing more:
 
 ## Server
 
-The registry needs `domain` in `platform.yml` (it lives on the deploy host, behind its TLS
-certificate) and clowdrd 0.4.0 or newer. Reading works with no configuration; the `npm:` section
-turns on publishing and tunes retention:
+The registry is the official [server plugin](plugin-host.md) `npm` since clowdrd 0.10.0 (before,
+0.4.0 to 0.9.x served it themselves): a server that wants no registry pays nothing for it. It needs
+`domain` in `platform.yml` (it lives on the deploy host, behind its TLS certificate). The `npm:`
+section of `platform.yml` installs the plugin and configures it; without the section,
+`clowctl plugin install npm` installs it with reading only. The plugin idles at about 10 MB and is
+limited to 192 MB, room for two publishes of `max_publish` at once. The section turns on publishing and
+tunes retention:
 
 ```yaml
 npm:
@@ -76,12 +80,13 @@ For CI or another machine without `clowctl`, create a token with an admin token 
 CI's secrets:
 
 ```sh
-curl -s -X POST https://deploy.example.com/v1/npm/tokens -H "Authorization: Bearer $CLOWDR_ADMIN" \
+curl -s -X POST https://deploy.example.com/v1/x/npm/tokens -H "Authorization: Bearer $CLOWDR_ADMIN" \
   -d '{"name":"ci-publish","scopes":["npm:publish:@acme/*"],"expires_in":"90d"}'
 ```
 
-The admin API: `GET`/`POST /v1/npm/tokens`, `DELETE /v1/npm/tokens/{name}`,
-`POST /v1/npm/tokens/{name}/rotate` (`{"now": true}` optional), `GET /v1/npm/audit`. The token
+The admin API (the plugin's admin routes; `/v1/npm/…` on 0.4.0 to 0.9.x): `GET`/`POST /v1/x/npm/tokens`,
+`DELETE /v1/x/npm/tokens/{name}`, `POST /v1/x/npm/tokens/{name}/rotate` (`{"now": true}` optional),
+`GET /v1/x/npm/audit`. The token
 itself can `GET /npm/-/clowdr/token` (its own record) and `POST /npm/-/clowdr/token/rotate`.
 
 ## Machines
@@ -213,16 +218,34 @@ clowdr's own nginx. Tokens are never logged, and error bodies never repeat them.
 
 ## Storage
 
-Under the state directory (`/var/lib/clowdr`):
+In the plugin's volume `clowdr-plugin-npm` (`/data` inside its container; before 0.10.0, under
+clowdrd's state directory `/var/lib/clowdr`):
 
 - `state.db`: tokens, packages, versions, dist-tags and the audit log, in buckets of their own.
-  A 0.3.x binary opens the same database and ignores them.
 - `npm/tarballs/<sha512 hex>`: one file per distinct tarball, written atomically.
 - `npm/zips/<sha512 hex>.zip`: the zip of each [plugin](plugins.md) tarball, a cache built again
   when missing.
 
 Back up both together; a tarball without its record is never served, a record without its
 tarball answers 404 on download.
+
+## Upgrading to 0.10.0
+
+clowdrd 0.10.0 moves the registry of an older clowdrd into the `npm` plugin by itself, on its first
+start: tokens, packages, versions, dist-tags, plugin claims and the audit log are copied into the
+plugin's `state.db`, the tarballs and zips are hard-linked into its volume (copied where links do
+not reach, which costs their size on disk once), and the plugin is installed with the `npm:` and
+`plugins:` sections of `platform.yml`. Tokens, `.yarnrc.yml` files and URLs stay as they are.
+
+- The move runs once. clowdrd leaves its own copy untouched, so **a rollback to 0.9.x serves the
+  registry as it was before the upgrade**; what was published or created after the upgrade is in
+  the plugin only, and what 0.9.x stores after a rollback is not moved again.
+- The plugin's image comes from `ghcr.io/veksa/clowdr-npm`, so the server needs to reach ghcr.io
+  on that start. If the move fails, the registry is not served, `clowctl platform status` says
+  why, and the next start of clowdrd tries again.
+- `clowctl npm` of 0.10.0 talks to either; `clowctl npm` of 0.9.x needs a 0.9.x server.
+- After the upgrade, `/var/lib/clowdr/npm` and the `npm_*` buckets of clowdrd's `state.db` are
+  only what a rollback needs; nothing deletes them.
 
 ## Upgrading to 0.4.0
 

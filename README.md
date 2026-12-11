@@ -194,8 +194,9 @@ analytics rollups included, so a new project of the same name starts with no his
 
 ## npm packages
 
-The deploy host also serves a private npm registry at `https://deploy.example.com/npm/`, for
-scoped packages only. Every request needs an npm token; reads, publishes and token changes go to an
+The `npm` [server plugin](docs/plugin-host.md) serves a private npm registry on the deploy host at
+`https://deploy.example.com/npm/`, for scoped packages only; the `npm:` section of `platform.yml`
+installs it, and upgrading from 0.9.x moves the registry into it by itself. Every request needs an npm token; reads, publishes and token changes go to an
 audit log. Publishing is off until `npm: {publish: true}` in `platform.yml`; `keep` (3) and
 `grace` (14d) set how many versions retention keeps and how long a dropped one stays deprecated
 before it is deleted.
@@ -217,7 +218,7 @@ those the project maps to a clowdr registry: on a machine with neither it guards
 `--allow-outdated` deploys anyway and marks the release in `clowctl releases`. Every command warns
 when the local npm token expires within 30 days.
 
-Tokens and scopes, CI tokens, retention, the audit log, storage and upgrading from 0.3.x:
+Tokens and scopes, CI tokens, retention, the audit log, storage and upgrading:
 [docs/npm.md](docs/npm.md).
 
 ## Claude Code plugins

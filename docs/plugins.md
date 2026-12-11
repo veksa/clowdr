@@ -12,7 +12,8 @@ it like any other package, and every machine with the right token installs it in
 - `clowctl plugins setup` adds the marketplace to Claude Code once per machine; Claude Code then
   asks `clowctl plugins headers` for the token on every fetch.
 
-It needs clowdrd 0.5.0 or newer and `domain` in `platform.yml`: Claude Code fetches over https
+It is part of the `npm` [server plugin](plugin-host.md) (clowdrd 0.10.0 or newer; 0.5.0 to 0.9.x
+served it themselves), and needs `domain` in `platform.yml`: Claude Code fetches over https
 with a verified certificate, so a server on `https://<ip>:7443` with a self-signed certificate
 cannot serve plugins.
 
@@ -340,8 +341,9 @@ package and version. `--action plugin` matches all three.
 - `npm/zips/<sha512 hex>.zip`: one zip per plugin tarball, keyed like the tarball it was built
   from, written atomically. A build in progress keeps its files under `npm/zips/.upload-*`; the
   sweep removes any older than an hour (left by a crash).
-- The plugin's name, description, zip sha256 and size sit in the version's record in `state.db`.
-- The claims sit in their own bucket of `state.db`, `npm_plugin_claims`: package, plugin name and
+- The plugin's name, description, zip sha256 and size sit in the version's record in the npm
+  plugin's `state.db`.
+- The claims sit in their own bucket of that `state.db`, `npm_plugin_claims`: package, plugin name and
   since when; the marker of their one-time backfill in `meta`. Older clowdrd versions do not read
   either and leave them as they are, so a rollback keeps them, and versions 0.4 stores meanwhile
   are checked as described above.
