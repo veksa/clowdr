@@ -311,6 +311,11 @@ func TestManifestCheck(t *testing.T) {
 		{pluginsdk.Manifest{Name: "ota", Version: "1", API: 2}, "protocol 2"},
 		{pluginsdk.Manifest{Name: "ota", API: pluginsdk.API}, "no version"},
 		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{"disk:all"}}, "unknown capability"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic}, Mounts: []string{"/ota/"}}, "http:mounts"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapMounts}, Mounts: []string{"/ota/"}}, "http:public"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic, pluginsdk.CapMounts}, Mounts: []string{"/v1/"}}, "/v1/"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic, pluginsdk.CapMounts}, Mounts: []string{"/a/b/"}}, "/a/b/"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic, pluginsdk.CapMounts}, Mounts: []string{"/ota"}}, "/ota"},
 	} {
 		if err := checkManifest(c.m, "ota", pluginsdk.Capabilities); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: %v", c.m, err)

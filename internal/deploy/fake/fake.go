@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -65,6 +67,8 @@ type Docker struct {
 	Ran  []runtime.ContainerConfig
 	// Users is the USER of these images (ImageInspect); others run as root.
 	Users map[string]string
+	// VolumeRoot holds the folders VolumeInspect gives volumes; "" gives none.
+	VolumeRoot string
 	// ImageLabels are the labels of local images, by reference.
 	ImageLabels map[string]map[string]string
 }
@@ -401,6 +405,24 @@ func (f *Docker) Volumes(_ context.Context, labels ...string) ([]runtime.Volume,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// VolumeInspect gives a volume a folder under VolumeRoot, made on first use.
+func (f *Docker) VolumeInspect(_ context.Context, name string) (runtime.Volume, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	vl, ok := f.Vols[name]
+	if !ok {
+		return runtime.Volume{}, &runtime.APIError{Status: 404, Message: "no such volume"}
+	}
+	v := runtime.Volume{Name: name, Labels: vl}
+	if f.VolumeRoot != "" {
+		v.Mountpoint = filepath.Join(f.VolumeRoot, name)
+		if err := os.MkdirAll(v.Mountpoint, 0o755); err != nil {
+			return v, err
+		}
+	}
+	return v, nil
 }
 
 func (f *Docker) VolumeRemove(_ context.Context, name string) error {

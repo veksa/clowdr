@@ -15,6 +15,61 @@ import (
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
+// TestMounts runs a plugin that mounts a top-level path of the deploy host: requests reach it
+// with their path as is, a project or admin request tells it who made it, and a second plugin
+// that asks for the same path does not start.
+func TestMounts(t *testing.T) {
+	dir, err := os.MkdirTemp("", "cp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	serve := func(name, file string) string {
+		sock := filepath.Join(dir, file)
+		echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, r.URL.EscapedPath()+" "+pluginsdk.Principal(r))
+		})
+		p := &pluginsdk.Plugin{Name: name, Version: "1.0.0", Public: echo, Admin: echo, Mounts: []string{"/reg/"}}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- p.Serve(ctx, sock) }()
+		t.Cleanup(func() { cancel(); <-done })
+		return sock
+	}
+	h, _, _ := newHost(t)
+	h.Dev = map[string]string{"reg": serve("reg", "a.sock")}
+	h.Start(context.Background())
+	if n, ok := h.Mount("/reg/@a%2fb"); !ok || n != "reg" {
+		t.Fatalf("mount: %q %v", n, ok)
+	}
+	if _, ok := h.Mount("/regx"); ok {
+		t.Fatal("/regx matched the mount /reg/")
+	}
+	call := func(r *http.Request, c Call) string {
+		w := httptest.NewRecorder()
+		h.Serve(w, r, c)
+		return w.Body.String()
+	}
+	r := httptest.NewRequest("GET", "/reg/@a%2fb", nil)
+	r.Header.Set(pluginsdk.HeaderPrincipal, "admin:forged")
+	if got := call(r, Call{Plugin: "reg", Kind: pluginsdk.RoutePublic}); got != "/reg/@a%2fb " {
+		t.Fatalf("mounted: %q", got)
+	}
+	r = httptest.NewRequest("GET", "/v1/x/reg/tokens", nil)
+	if got := call(r, Call{Plugin: "reg", Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/reg", Admin: true, Principal: "admin:t1"}); got != "/tokens admin:t1" {
+		t.Fatalf("admin: %q", got)
+	}
+
+	h.Dev["other"] = serve("other", "b.sock")
+	h.Start(context.Background())
+	if n, _ := h.Mount("/reg/x"); n != "reg" {
+		t.Fatalf("/reg/ went to %q", n)
+	}
+	if ls, _ := h.List(context.Background()); len(ls) != 2 || ls[0].Name != "other" || ls[0].State != "down" || ls[1].State != "dev" {
+		t.Fatalf("two plugins on one mount: %+v", ls)
+	}
+}
+
 // TestSDKPluginBehindTheHost runs a plugin written with pluginsdk behind the host, the way
 // clowdrd --plugin-dev does.
 func TestSDKPluginBehindTheHost(t *testing.T) {
@@ -80,6 +135,11 @@ func TestSDKPluginBehindTheHost(t *testing.T) {
 	h.Serve(w, httptest.NewRequest("GET", "/v1/x/ota/a", nil), Call{Plugin: "ota", Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/ota", Admin: true})
 	if w.Code != 404 {
 		t.Fatalf("admin route of a plugin without one: %d", w.Code)
+	}
+
+	// a mount: the path as it is, public; another plugin cannot take it while this one runs
+	if n, ok := h.Mount("/ota/a"); ok {
+		t.Fatalf("a plugin without mounts serves /ota/: %s", n)
 	}
 	h.ProjectRemoved("shop")
 	waitFor(t, func() bool {

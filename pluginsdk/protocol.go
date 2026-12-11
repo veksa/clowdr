@@ -17,6 +17,9 @@ const (
 	CapProject = "http:project"
 	// CapAdmin: requests to /v1/x/<plugin>/… with an admin token.
 	CapAdmin = "http:admin"
+	// CapMounts: the folders of Manifest.Mounts at the root of the deploy host
+	// (https://deploy.<domain>/npm/…), to the public routes, with the path as is.
+	CapMounts = "http:mounts"
 	// CapProjects: the list of projects, and their renames and removals.
 	CapProjects = "events:projects"
 	// CapNotifyDeliver: the plugin delivers notifications somewhere (a chat, email): it gets the
@@ -30,7 +33,7 @@ const (
 )
 
 // Capabilities lists every capability, in the order they are shown.
-var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapProjects, CapNotifyDeliver, CapNotifySend, CapDeploy, CapCLI, CapSites, CapEgress}
+var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapMounts, CapProjects, CapNotifyDeliver, CapNotifySend, CapDeploy, CapCLI, CapSites, CapEgress}
 
 // Manifest is what a plugin answers at GET /_clowdr/manifest, and what its binary prints when
 // run with the single argument "manifest" (how a build puts it into the image's label).
@@ -42,6 +45,10 @@ type Manifest struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// Memory is the memory limit the plugin needs, in bytes, unless the admin gives another.
 	Memory int64 `json:"memory,omitempty"`
+	// Mounts are folders at the root of the deploy host the plugin serves (CapMounts), such as
+	// "/npm/": a request to /npm/a reaches its public routes as /npm/a. No two plugins share one,
+	// and clowdrd's own paths (/v1/, /v2/, /x/, …) are not to be had.
+	Mounts []string `json:"mounts,omitempty"`
 }
 
 // LabelManifest is the image label that carries the manifest, so clowdrd and clowctl know what a
@@ -115,8 +122,11 @@ const (
 	HeaderEnv     = "X-Clowdr-Env"
 	HeaderAdmin   = "X-Clowdr-Admin"
 	// HeaderPrefix is the path in front of the plugin's own as the client sees it ("/x/ota",
-	// "/_ota").
+	// "/_ota"; empty on a mount).
 	HeaderPrefix = "X-Forwarded-Prefix"
+	// HeaderPrincipal names the clowdr token of a project or admin request ("admin:<id>",
+	// "shop/prod:<id>"), for the plugin's own audit log.
+	HeaderPrincipal = "X-Clowdr-Principal"
 )
 
 // Environment of a plugin's container.
@@ -124,6 +134,10 @@ const (
 	EnvPlugin = "CLOWDR_PLUGIN"
 	EnvSocket = "CLOWDR_SOCKET"
 	EnvData   = "CLOWDR_DATA"
+	// EnvConfig is the plugin's install.<name>.config of platform.yml, as JSON ("" without).
+	EnvConfig = "CLOWDR_CONFIG"
+	// EnvDomain is the server's domain (platform.yml domain): deploy.<domain> is its deploy host.
+	EnvDomain = "CLOWDR_DOMAIN"
 	// EnvHost is the socket of clowdrd's API for this plugin (Host), next to its own.
 	EnvHost = "CLOWDR_HOST"
 )

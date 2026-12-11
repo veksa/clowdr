@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,6 +35,7 @@ type Docker interface {
 	ContainerLogs(ctx context.Context, id string, follow bool, tail string, since time.Time) (io.ReadCloser, error)
 	VolumeEnsure(ctx context.Context, name string, labels map[string]string) error
 	VolumeRemove(ctx context.Context, name string) error
+	VolumeInspect(ctx context.Context, name string) (runtime.Volume, error)
 }
 
 // Store is what the host keeps: the installed plugins, and the projects it tells them about.
@@ -102,6 +104,8 @@ type Host struct {
 	installing sync.Mutex
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
+	// Domain is the server's domain, for pluginsdk.EnvDomain.
+	Domain func() string
 	// SitesHTTP and SitesHTTPS are where nginx listens, for the host API's fetch; "" is
 	// 127.0.0.1:80 and :443.
 	SitesHTTP, SitesHTTPS string
@@ -231,6 +235,9 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		pluginsdk.EnvHost + "=" + socketInside + "/" + hostSocketName,
 		pluginsdk.EnvData + "=" + dataInside,
 	}
+	if h.Domain != nil {
+		env = append(env, pluginsdk.EnvDomain+"="+h.Domain())
+	}
 	keys := make([]string, 0, len(p.Env))
 	for k := range p.Env {
 		keys = append(keys, k)
@@ -288,6 +295,9 @@ func (h *Host) connect(ctx context.Context, name string, grants []string) (plugi
 		m, err := in.fetchManifest(ctx)
 		if err == nil {
 			if err := checkManifest(m, name, grants); err != nil {
+				return pluginsdk.Manifest{}, err
+			}
+			if err := h.checkMountsFree(name, m.Mounts); err != nil {
 				return pluginsdk.Manifest{}, err
 			}
 			in.manifest = m
@@ -539,4 +549,40 @@ func hasGrant(grants []string, c string) bool {
 		}
 	}
 	return false
+}
+
+// Seed fills the data volume of plugin name from outside it (a migration of data clowdrd kept
+// before the plugin existed): fn gets the volume's folder on the host, and what it leaves there
+// is given to uid:gid, the user the plugin's image runs as. A running plugin is stopped first;
+// the caller installs or restarts it after.
+func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir string) error) error {
+	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: name}
+	if err := h.Docker.VolumeEnsure(ctx, VolumeName(name), labels); err != nil {
+		return err
+	}
+	v, err := h.Docker.VolumeInspect(ctx, VolumeName(name))
+	if err != nil {
+		return err
+	}
+	if v.Mountpoint == "" {
+		return fmt.Errorf("volume %s has no folder on this host", VolumeName(name))
+	}
+	h.mu.Lock()
+	delete(h.running, name)
+	h.mu.Unlock()
+	if _, err := h.Docker.ContainerInspect(ctx, ContainerName(name)); err == nil {
+		h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace)
+	}
+	if err := fn(v.Mountpoint); err != nil {
+		return err
+	}
+	if os.Geteuid() != 0 {
+		return nil // only root gives files away; clowdrd runs as root, its tests do not
+	}
+	return filepath.WalkDir(v.Mountpoint, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(path, uid, gid)
+	})
 }

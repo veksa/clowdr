@@ -1,10 +1,12 @@
 package plugin
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/veksa/clowdr/internal/ingress"
@@ -27,6 +29,42 @@ type Call struct {
 	Project string
 	Env     string
 	Admin   bool
+	// Principal names the clowdr token of a project or admin request.
+	Principal string
+}
+
+// Mount finds the running plugin that serves the folder path is in (pluginsdk.CapMounts).
+func (h *Host) Mount(path string) (name string, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for n, in := range h.running {
+		if !has(in.manifest, pluginsdk.CapMounts) {
+			continue
+		}
+		for _, m := range in.manifest.Mounts {
+			if strings.HasPrefix(path, m) {
+				return n, true
+			}
+		}
+	}
+	return "", false
+}
+
+// checkMountsFree refuses mounts another running plugin serves.
+func (h *Host) checkMountsFree(name string, mounts []string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for n, in := range h.running {
+		if n == name {
+			continue
+		}
+		for _, m := range mounts {
+			if slices.Contains(in.manifest.Mounts, m) {
+				return fmt.Errorf("plugin %s mounts %s, which plugin %s serves", name, m, n)
+			}
+		}
+	}
+	return nil
 }
 
 // Serve passes r to the plugin. The plugin sees the path after c.Prefix under "/public",
@@ -49,7 +87,7 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.EscapedPath(), c.Prefix)
-	if rest == r.URL.EscapedPath() {
+	if rest == r.URL.EscapedPath() && c.Prefix != "" { // a mount passes the path as is
 		http.Error(w, "bad plugin path", http.StatusBadRequest)
 		return
 	}
@@ -96,6 +134,9 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 			}
 			if c.Admin {
 				out.Header.Set(pluginsdk.HeaderAdmin, "1")
+			}
+			if c.Principal != "" && c.Kind != pluginsdk.RoutePublic {
+				out.Header.Set(pluginsdk.HeaderPrincipal, c.Principal)
 			}
 			out.Header.Set("X-Forwarded-For", forwardedFor)
 			out.Header.Set("X-Forwarded-Host", forwardedHost)

@@ -48,17 +48,20 @@ type Plugin struct {
 	ReadsSites bool
 	// Memory is the memory limit it asks for (bytes); 0 leaves it to the admin.
 	Memory int64
+	// Mounts are folders at the root of the deploy host that Public serves with the path as
+	// is ("/npm/" gets "/npm/a").
+	Mounts []string
 	// Egress asks for a network with a way out.
 	Egress bool
 }
 
 // Manifest is what the plugin tells clowdrd: the capabilities follow from its handlers.
 func (p *Plugin) Manifest() Manifest {
-	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory}
+	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory, Mounts: p.Mounts}
 	for _, c := range []struct {
 		on  bool
 		cap string
-	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Prepare != nil || p.Live != nil, CapDeploy}, {p.CLI != nil, CapCLI}, {p.ReadsSites, CapSites}, {p.Egress, CapEgress}} {
+	}{{p.Public != nil, CapPublic}, {len(p.Mounts) > 0, CapMounts}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Prepare != nil || p.Live != nil, CapDeploy}, {p.CLI != nil, CapCLI}, {p.ReadsSites, CapSites}, {p.Egress, CapEgress}} {
 		if c.on {
 			m.Capabilities = append(m.Capabilities, c.cap)
 		}
@@ -177,6 +180,19 @@ func (p *Plugin) Serve(ctx context.Context, path string) error {
 		return srv.Shutdown(shut)
 	}
 }
+
+// Config decodes the plugin's install.<name>.config of platform.yml into v; without one, v is
+// left as it is.
+func Config(v any) error {
+	c := os.Getenv(EnvConfig)
+	if c == "" {
+		return nil
+	}
+	return json.Unmarshal([]byte(c), v)
+}
+
+// Principal names the clowdr token of a project or admin request.
+func Principal(r *http.Request) string { return r.Header.Get(HeaderPrincipal) }
 
 // DataDir is where the plugin keeps what must survive a restart or an upgrade.
 func DataDir() string {

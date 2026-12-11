@@ -657,9 +657,10 @@ func (d *Docker) NetworkRemove(ctx context.Context, name string) error {
 // Volumes
 
 type Volume struct {
-	Name      string
-	Labels    map[string]string
-	CreatedAt string
+	Name       string
+	Labels     map[string]string
+	CreatedAt  string
+	Mountpoint string // its folder on the host
 }
 
 // VolumeEnsure creates a volume or reuses one created with the same labels. Docker returns an
@@ -687,6 +688,12 @@ func (d *Docker) Volumes(ctx context.Context, labels ...string) ([]Volume, error
 	f, _ := json.Marshal(map[string][]string{"label": labels})
 	var out struct{ Volumes []Volume }
 	return out.Volumes, d.call(ctx, "GET", "/volumes", url.Values{"filters": {string(f)}}, nil, &out)
+}
+
+// VolumeInspect reads one volume, with its folder on the host.
+func (d *Docker) VolumeInspect(ctx context.Context, name string) (Volume, error) {
+	var v Volume
+	return v, d.call(ctx, "GET", "/volumes/"+name, nil, nil, &v)
 }
 
 func (d *Docker) VolumeRemove(ctx context.Context, name string) error {
