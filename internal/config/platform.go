@@ -208,6 +208,45 @@ func (p *Platform) LegacyNPM() map[string]any {
 	return m
 }
 
+// AnalyticsPluginConfig is the analytics plugin's config ($CLOWDR_CONFIG), from platform.yml:
+// the hot window of raw records (logs.analytics) and the analytics section.
+type AnalyticsPluginConfig struct {
+	Retention    Duration `json:"retention"`
+	RollupCache  Bytes    `json:"rollup_cache,omitempty"`
+	AllowPrivate []string `json:"allow_private,omitempty"`
+}
+
+// LegacyAnalytics is the analytics plugin's config from platform.yml.
+func (p *Platform) LegacyAnalytics() map[string]any {
+	c := AnalyticsPluginConfig{RollupCache: p.Analytics.RollupCache, AllowPrivate: p.Analytics.Archive.AllowPrivate}
+	if p.Logs.Analytics != nil {
+		c.Retention = p.Logs.Analytics.Retention
+	}
+	b, _ := json.Marshal(c)
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	return m
+}
+
+// OfficialConfig is the config platform.yml gives an official plugin it configures without an
+// install: entry (npm, analytics), and whether it does.
+func (p *Platform) OfficialConfig(name string) (InstallConf, bool) {
+	switch name {
+	case "npm":
+		return InstallConf{Config: p.LegacyNPM()}, true
+	case "analytics":
+		c := InstallConf{Config: p.LegacyAnalytics()}
+		if p.Analytics.RollupCache > 0 {
+			c.Memory = p.Analytics.RollupCache + AnalyticsHeadroom
+		}
+		return c, true
+	}
+	return InstallConf{}, false
+}
+
+// AnalyticsHeadroom is the analytics plugin's memory besides its rollup cache.
+const AnalyticsHeadroom = 96 << 20
+
 // DeclaredPlugins are the plugins platform.yml declares: install; npm and plugins, which
 // declare the official npm plugin with them; notify.telegram, which declares the official
 // telegram plugin with its token and chat.
@@ -218,7 +257,12 @@ func (p *Platform) DeclaredPlugins() map[string]InstallConf {
 	}
 	if (p.NPM != NPMConf{} || p.Plugins != PluginsConf{}) {
 		if _, ok := out["npm"]; !ok {
-			out["npm"] = InstallConf{Config: p.LegacyNPM()}
+			out["npm"], _ = p.OfficialConfig("npm")
+		}
+	}
+	if p.Analytics.RollupCache != 0 || len(p.Analytics.Archive.AllowPrivate) > 0 {
+		if _, ok := out["analytics"]; !ok {
+			out["analytics"], _ = p.OfficialConfig("analytics")
 		}
 	}
 	if tg := p.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {

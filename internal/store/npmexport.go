@@ -17,10 +17,6 @@ import (
 // npmBuckets are the registry's buckets, the meta marker of their backfill with them.
 var npmBuckets = [][]byte{bNPMTokens, bNPMPackages, bNPMVersions, bNPMAudit, bNPMClaims}
 
-// metaNPMMoved holds the digest of the registry's buckets when they were copied into the npm
-// plugin.
-var metaNPMMoved = []byte("npm_moved_to_plugin")
-
 // NPMDigest is a digest of the registry's buckets; empty when they hold nothing.
 func (s *Store) NPMDigest() (string, error) {
 	h := sha256.New()
@@ -48,19 +44,21 @@ func (s *Store) NPMDigest() (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// NPMMoved is the digest recorded by MarkNPMMoved, "" before.
-func (s *Store) NPMMoved() (string, error) {
+// Moved is what MarkMoved recorded for plugin name, "" before: the data of an older clowdrd
+// moved into that plugin (0.10.0) once.
+func (s *Store) Moved(name string) (string, error) {
 	var d string
 	err := s.db.View(func(tx *bolt.Tx) error {
-		d = string(tx.Bucket(bMeta).Get(metaNPMMoved))
+		d = string(tx.Bucket(bMeta).Get([]byte("moved_to_plugin_" + name)))
 		return nil
 	})
 	return d, err
 }
 
-// MarkNPMMoved records that the registry's buckets of digest are in the npm plugin.
-func (s *Store) MarkNPMMoved(digest string) error {
-	return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bMeta).Put(metaNPMMoved, []byte(digest)) })
+// MarkMoved records that clowdrd's data of plugin name is in that plugin; v is what moved (a
+// digest, a time).
+func (s *Store) MarkMoved(name, v string) error {
+	return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bMeta).Put([]byte("moved_to_plugin_"+name), []byte(v)) })
 }
 
 // ExportNPM writes a state database at path that holds the registry's buckets and nothing

@@ -30,6 +30,16 @@ const (
 // SecretNames lists the secrets a project can set.
 var SecretNames = []string{SecretS3Key, SecretS3Secret, SecretS3Prefix, SecretTelegramToken, SecretTelegramChat}
 
+// Logs are the streams analytics reads: a logs.Store in clowdrd, the host API in a plugin.
+type Logs interface {
+	Projects() []string
+	Streams(project, kind string) []string
+	Oldest(k logs.Key) time.Time
+	DiskUsage(k logs.Key) int64
+	Read(k logs.Key, q logs.Query, fn func(logs.Line)) error
+	Append(k logs.Key, lines ...logs.Line) error
+}
+
 // Sender delivers a Telegram message (HTML) and reports failure.
 type Sender interface {
 	Deliver(ctx context.Context, text string) error
@@ -41,7 +51,7 @@ type Manager struct {
 	// Dir holds one directory per project: state.db and days/.
 	Dir string
 	// Logs is where the raw records are (the analytics streams), with the access log and metrics.
-	Logs *logs.Store
+	Logs Logs
 	// Retention is the hot window of raw records (platform.yml logs.analytics).
 	Retention func() time.Duration
 	// RollupCache is the byte budget of decoded rollups kept for queries (platform.yml
@@ -203,6 +213,20 @@ func (m *Manager) OnLine(k logs.Key, l logs.Line) {
 		}
 		p.mu.Unlock()
 	}
+}
+
+// Missed says the records of project since t did not reach OnLine: the indexer reads them back
+// from the stream.
+func (m *Manager) Missed(project string, t time.Time) {
+	p, err := m.Project(project)
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	if p.idx.catchUp.IsZero() || t.Before(p.idx.catchUp) {
+		p.idx.catchUp = t
+	}
+	p.mu.Unlock()
 }
 
 // RenameProject moves a project's analytics to its new name (clowctl project rename).
@@ -540,10 +564,9 @@ func (m *Manager) Projects() []string {
 		}
 	}
 	if m.Logs != nil {
-		ps, _ := os.ReadDir(m.Logs.DataDir)
-		for _, e := range ps {
-			if e.IsDir() && e.Name() != logs.Platform && len(m.Logs.Streams(e.Name(), logs.KindAnalytics)) > 0 {
-				seen[e.Name()] = true
+		for _, p := range m.Logs.Projects() {
+			if p != logs.Platform && len(m.Logs.Streams(p, logs.KindAnalytics)) > 0 {
+				seen[p] = true
 			}
 		}
 	}

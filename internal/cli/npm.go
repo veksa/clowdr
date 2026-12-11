@@ -31,7 +31,6 @@ import (
 	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/npm"
-	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/store"
 )
 
@@ -269,26 +268,16 @@ func (a *app) storeNewToken(l *NPMLogin, adminContext string) ([]string, error) 
 // on a clowdrd before 0.10.0, whose core served the registry, /v1/npm. It fails with
 // errNPMTooOld when the server has no registry of either kind.
 func npmAdmin(ctx context.Context, c *api.Client) (string, error) {
-	var v api.Version
-	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
-		return "", err
-	}
+	legacy, err := movedServed(ctx, c, api.FeatureNPM, "npm")
 	switch {
-	case slices.Contains(v.Features, api.FeatureNPM):
+	case errors.Is(err, errNoPluginHost):
+		return "", errNPMTooOld
+	case err != nil:
+		return "", err
+	case legacy:
 		return "/v1/npm", nil
-	case slices.Contains(v.Features, api.FeaturePluginHost):
-		var ps []plugin.Status
-		if err := c.Do(ctx, "GET", "/v1/plugins", nil, &ps); err != nil {
-			return "", err
-		}
-		for _, p := range ps {
-			if p.Name == "npm" && (p.State == "running" || p.State == "dev") {
-				return "/v1/x/npm", nil
-			}
-		}
-		return "", errors.New("the server runs no npm plugin: clowctl plugin install npm")
 	}
-	return "", errNPMTooOld
+	return "/v1/x/npm", nil
 }
 
 // npmTokenClient talks to a registry with an npm token. An old server has no /npm/ at all,

@@ -84,9 +84,7 @@ func start(t testing.TB, tls bool) *Server {
 		},
 	})
 
-	am := &analytics.Manager{Dir: filepath.Join(dir, "analytics"), Logs: ls, Log: log}
-	t.Cleanup(am.Close)
-	s := &api.Server{Store: st, Engine: eng, Log: log, Version: "test", RegistryKind: "fs", Logs: ls, Events: events, StateDir: dir, Analytics: am}
+	s := &api.Server{Store: st, Engine: eng, Log: log, Version: "test", RegistryKind: "fs", Logs: ls, Events: events, StateDir: dir}
 	s.Registry = &registry.Handler{
 		Store: &registry.FSStore{Dir: filepath.Join(dir, "registry")}, Owners: st,
 		Authorize: s.RegistryAuthorize, Log: log,
@@ -108,7 +106,16 @@ func start(t testing.TB, tls bool) *Server {
 	served := make(chan error, 1)
 	go func() { served <- npm.Plugin(NPM, "test").Serve(ctx, npmSock) }()
 	t.Cleanup(func() { cancel(); <-served })
-	s.Plugins = &plugin.Host{Docker: d, Store: st, Log: log, RunDir: run, Wait: 2 * time.Second, Dev: map[string]string{"npm": npmSock}}
+	// So does the analytics plugin, reading the server's log store itself; tests hand it
+	// records with Analytics.OnLine.
+	am := &analytics.Manager{Dir: filepath.Join(dir, "analytics"), Logs: ls, Log: log}
+	t.Cleanup(am.Close)
+	anSock := filepath.Join(run, "an-dev.sock")
+	anServed := make(chan error, 1)
+	go func() { anServed <- analytics.Plugin(am, "test").Serve(ctx, anSock) }()
+	t.Cleanup(func() { cancel(); <-anServed })
+	s.Plugins = &plugin.Host{Docker: d, Store: st, Log: log, RunDir: run, Wait: 2 * time.Second, Streams: ls,
+		Dev: map[string]string{"npm": npmSock, "analytics": anSock}}
 	s.Plugins.Start(ctx)
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.Config.ErrorLog = stdlog.New(io.Discard, "", 0) // rejected TLS handshakes are expected in tests

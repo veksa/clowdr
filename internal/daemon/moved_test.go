@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/veksa/clowdr/internal/analytics"
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/deploy/fake"
 	"github.com/veksa/clowdr/internal/plugin"
@@ -105,17 +106,55 @@ func TestSeedNPM(t *testing.T) {
 		t.Fatalf("%d states kept aside: %v", aside, entries)
 	}
 
-	if err := st.MarkNPMMoved(digest); err != nil {
+	if err := st.MarkMoved("npm", digest); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := st.NPMMoved(); m != digest {
+	if m, _ := st.Moved("npm"); m != digest {
 		t.Fatal("marker")
 	}
 }
 
-// TestMoveNPM moves the registry into the npm plugin's volume at start: a plugin that does not
+// TestSeedAnalytics copies every project's state.db (clowdrd and the plugin write their own
+// after the move) and links the rollups, which are only ever replaced.
+func TestSeedAnalytics(t *testing.T) {
+	root := t.TempDir()
+	from, to := filepath.Join(root, "analytics"), filepath.Join(root, "volume", "analytics")
+	days := filepath.Join(from, "shop", "days")
+	os.MkdirAll(days, 0o755)
+	os.WriteFile(filepath.Join(from, "shop", "state.db"), []byte("state"), 0o600)
+	os.WriteFile(filepath.Join(days, "2026-12-01.roll.zst"), []byte("rollup"), 0o640)
+	os.MkdirAll(to, 0o755)
+	os.WriteFile(filepath.Join(to, "left-over"), []byte("x"), 0o640)
+	started := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	if err := seedAnalytics(from, to, started); err != nil {
+		t.Fatal(err)
+	}
+	same := func(rel string) bool {
+		a, _ := os.Stat(filepath.Join(from, rel))
+		b, err := os.Stat(filepath.Join(to, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return os.SameFile(a, b)
+	}
+	if same("shop/state.db") {
+		t.Error("state.db was linked: both sides would write one file")
+	}
+	if !same("shop/days/2026-12-01.roll.zst") {
+		t.Error("a rollup was copied, not linked")
+	}
+	if _, err := os.Stat(filepath.Join(to, "left-over")); err == nil {
+		t.Error("what a failed move left stayed")
+	}
+	b, _ := os.ReadFile(filepath.Join(to, analytics.FollowedFile))
+	if strings.TrimSpace(string(b)) != "2026-12-11T09:59:00Z" {
+		t.Errorf("followed: %q", b)
+	}
+}
+
+// TestMoveToPlugins moves the data into the plugins' volumes at start: a plugin that does not
 // come up leaves the move to the next start, and a move done once is not done again.
-func TestMoveNPM(t *testing.T) {
+func TestMoveToPlugins(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(filepath.Join(root, "state.db"))
 	if err != nil {
@@ -134,28 +173,35 @@ func TestMoveNPM(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
-	if err := moveNPM(ctx, st, root, plugins, plat, log); err != nil || len(d.Vols) != 0 {
-		t.Fatalf("a server with no registry: %v, volumes %v", err, d.Vols)
+	started := time.Now()
+	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 || len(d.Vols) != 0 {
+		t.Fatalf("a server with nothing to move: %v, volumes %v", ws, d.Vols)
 	}
+	os.MkdirAll(filepath.Join(root, "analytics", "shop"), 0o755)
 	if err := st.AddNPMAudit(store.NPMAudit{Action: "publish", Package: "@shop/tool"}); err != nil {
 		t.Fatal(err)
 	}
 	// the image never answers here: the data is in place, the move is not marked done
-	if err := moveNPM(ctx, st, root, plugins, plat, log); err == nil || !strings.Contains(err.Error(), "npm plugin") {
-		t.Fatalf("a plugin that did not come up: %v", err)
+	ws := moveToPlugins(ctx, st, root, started, plugins, plat, log)
+	if len(ws) != 2 || !strings.Contains(ws[0], "npm plugin") || !strings.Contains(ws[1], "analytics plugin") {
+		t.Fatalf("plugins that did not come up: %v", ws)
+	}
+	if _, err := os.Stat(filepath.Join(d.VolumeRoot, plugin.VolumeName("analytics"), "analytics", "shop")); err != nil {
+		t.Fatal(err)
 	}
 	db := filepath.Join(d.VolumeRoot, plugin.VolumeName("npm"), "state.db")
 	if _, err := os.Stat(db); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := st.NPMMoved(); m != "" {
+	if m, _ := st.Moved("npm"); m != "" {
 		t.Fatal("a failed move is marked done")
 	}
 	digest, _ := st.NPMDigest()
-	st.MarkNPMMoved(digest)
+	st.MarkMoved("npm", digest)
+	st.MarkMoved("analytics", "x")
 	os.Remove(db)
-	if err := moveNPM(ctx, st, root, plugins, plat, log); err != nil {
-		t.Fatal(err)
+	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
+		t.Fatal(ws)
 	}
 	if _, err := os.Stat(db); err == nil {
 		t.Fatal("moved again")

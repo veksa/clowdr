@@ -126,7 +126,11 @@ func (a *app) anQuery(ctx context.Context, s analytics.Spec) error {
 		return err
 	}
 	var res analytics.Result
-	if err := t.client.Do(ctx, "POST", api.Path("projects", t.project, "analytics", "query"), s, &res); err != nil {
+	anURL, err := analyticsPath(ctx, t.client, t.project, "query")
+	if err != nil {
+		return err
+	}
+	if err := t.client.Do(ctx, "POST", anURL, s, &res); err != nil {
 		return err
 	}
 	if a.json() {
@@ -312,7 +316,11 @@ func (a *app) anStatusCmd() *cobra.Command {
 				return err
 			}
 			var s analytics.Status
-			if err := t.client.Do(cmd.Context(), "GET", api.Path("projects", t.project, "analytics", "status"), nil, &s); err != nil {
+			anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "status")
+			if err != nil {
+				return err
+			}
+			if err := t.client.Do(cmd.Context(), "GET", anURL, nil, &s); err != nil {
 				return err
 			}
 			if a.json() {
@@ -396,8 +404,12 @@ func (a *app) anArchiveCmd() *cobra.Command {
 			if until != "" {
 				v.Set("until", until)
 			}
-			var res api.AnalyticsArchive
-			if err := t.client.Do(cmd.Context(), "GET", api.Path("projects", t.project, "analytics", "archive")+"?"+v.Encode(), nil, &res); err != nil {
+			var res analytics.ArchiveLinks
+			anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "archive")
+			if err != nil {
+				return err
+			}
+			if err := t.client.Do(cmd.Context(), "GET", anURL+"?"+v.Encode(), nil, &res); err != nil {
 				return err
 			}
 			if a.json() {
@@ -434,8 +446,12 @@ func (a *app) anDigestCmd() *cobra.Command {
 			if dry {
 				v.Set("dry_run", "1")
 			}
-			var res api.AnalyticsDigest
-			if err := t.client.Do(cmd.Context(), "POST", api.Path("projects", t.project, "analytics", "digest")+"?"+v.Encode(), nil, &res); err != nil {
+			var res analytics.DigestResult
+			anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "digest")
+			if err != nil {
+				return err
+			}
+			if err := t.client.Do(cmd.Context(), "POST", anURL+"?"+v.Encode(), nil, &res); err != nil {
 				return err
 			}
 			if a.json() {
@@ -529,8 +545,12 @@ func (a *app) anSecretCmd() *cobra.Command {
 				return err
 			}
 			var res map[string][]string
-			if err := t.client.Do(cmd.Context(), "PUT", api.Path("projects", t.project, "analytics", "secrets", args[0]),
-				api.AnalyticsSecretRequest{Value: strings.TrimSpace(string(b))}, &res); err != nil {
+			anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "secrets", args[0])
+			if err != nil {
+				return err
+			}
+			if err := t.client.Do(cmd.Context(), "PUT", anURL,
+				analytics.SecretRequest{Value: strings.TrimSpace(string(b))}, &res); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.err, "✓ %s; set: %s\n", args[0], strings.Join(res["secrets"], ", "))
@@ -555,7 +575,11 @@ func (a *app) anRebuildCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ev, err := t.client.Stream(cmd.Context(), "POST", api.Path("projects", t.project, "analytics", "rebuild")+"?since="+url.QueryEscape(since), nil, a.progress)
+			anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "rebuild")
+			if err != nil {
+				return err
+			}
+			ev, err := t.client.Stream(cmd.Context(), "POST", anURL+"?since="+url.QueryEscape(since), nil, a.progress)
 			if err != nil {
 				return err
 			}
@@ -613,7 +637,11 @@ secrets). Records of history should say src "import".`,
 					return err
 				}
 				fmt.Fprintf(a.err, "→ %s (%d KB)\n", path, len(body)>>10)
-				path := api.Path("projects", t.project, "analytics", "import")
+				anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "import")
+				if err != nil {
+					return err
+				}
+				path := anURL
 				if liveDays {
 					path += "?live_days=1"
 				}
@@ -896,20 +924,35 @@ func cell(v any) string {
 
 // ─── apply and diff ──────────────────────────────────────────────────────────
 
+// analyticsPath is the path of an analytics route of project: the analytics plugin's, or on a
+// clowdrd before 0.10.0, whose core served analytics, the core's.
+func analyticsPath(ctx context.Context, c *api.Client, project string, parts ...string) (string, error) {
+	legacy, err := movedServed(ctx, c, api.FeatureAnalytics, "analytics")
+	if err != nil {
+		return "", err
+	}
+	if legacy {
+		return api.Path(append([]string{"projects", project, "analytics"}, parts...)...), nil
+	}
+	return api.Path(append([]string{"projects", project, "x", "analytics"}, parts...)...), nil
+}
+
 // analyticsSync compares the `analytics:` block of deploy.yml with the server's. supported is
-// false when the server does not know analytics.
-func analyticsSync(ctx context.Context, c *api.Client, project string, local *config.AnalyticsConf) (remote *config.AnalyticsConf, same, supported bool, err error) {
-	var v api.Version
-	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
-		return nil, false, false, err
+// false when the server has no analytics (too old, or no analytics plugin), and unsupported
+// says why.
+func analyticsSync(ctx context.Context, c *api.Client, project string, local *config.AnalyticsConf) (remote *config.AnalyticsConf, same bool, unsupported, err error) {
+	path, err := analyticsPath(ctx, c, project, "config")
+	var ns *notServed
+	switch {
+	case errors.As(err, &ns):
+		return nil, local == nil, err, nil
+	case err != nil:
+		return nil, false, nil, err
 	}
-	if !slices.Contains(v.Features, api.FeatureAnalytics) {
-		return nil, local == nil, false, nil
+	if err := c.Do(ctx, "GET", path, nil, &remote); err != nil {
+		return nil, false, nil, err
 	}
-	if err := c.Do(ctx, "GET", api.Path("projects", project, "analytics", "config"), nil, &remote); err != nil {
-		return nil, false, true, err
-	}
-	return remote, confJSON(local) == confJSON(remote), true, nil
+	return remote, confJSON(local) == confJSON(remote), nil, nil
 }
 
 func confJSON(c *config.AnalyticsConf) string {
@@ -922,16 +965,19 @@ func confJSON(c *config.AnalyticsConf) string {
 
 // applyAnalytics sends the `analytics:` block of deploy.yml to the server.
 func (a *app) applyAnalytics(ctx context.Context, t *target, d *config.Deploy) error {
-	_, same, supported, err := analyticsSync(ctx, t.client, t.project, d.Analytics)
+	_, same, unsupported, err := analyticsSync(ctx, t.client, t.project, d.Analytics)
 	switch {
 	case err != nil:
 		return err
-	case !supported && d.Analytics != nil:
-		return errors.New("deploy.yml has analytics, but the server does not support it: update clowdrd")
-	case !supported || same:
+	case unsupported != nil && d.Analytics != nil:
+		return fmt.Errorf("deploy.yml has analytics, but %w", unsupported)
+	case unsupported != nil || same:
 		return nil
 	}
-	path := api.Path("projects", t.project, "analytics", "config")
+	path, err := analyticsPath(ctx, t.client, t.project, "config")
+	if err != nil {
+		return err
+	}
 	if d.Analytics == nil {
 		err = t.client.Do(ctx, "DELETE", path, nil, nil)
 	} else {

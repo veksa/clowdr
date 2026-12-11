@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/veksa/clowdr/internal/acme"
-	"github.com/veksa/clowdr/internal/analytics"
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/config"
@@ -50,6 +49,7 @@ type Options struct {
 }
 
 func Run(ctx context.Context, o Options, log *slog.Logger) error {
+	started := time.Now() // before any line is collected (moveToPlugins)
 	if o.MinDockerMajor == 0 {
 		o.MinDockerMajor = 29
 	}
@@ -114,29 +114,22 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	// to disk in compressed batches.
 	mon := &monitor.Monitor{Docker: docker, Store: st, Prober: prober, Platform: func() *config.Platform { return current }, StateDir: o.StateDir, Log: log}
 	mon.Init()
-	// Product analytics (docs/analytics.md): records from the same log pipeline, indexed and
-	// rolled up per project. Closed after the logs stop, so the last lines reach the index.
-	am := &analytics.Manager{Dir: filepath.Join(o.StateDir, "analytics"), Log: log}
-	defer am.Close()
+	// Server plugins (docs/plugin-host.md): containers of their own, started below once nginx
+	// runs; nothing else waits for them. Those that follow a kind of lines (the analytics
+	// plugin) get them as they are stored.
+	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version,
+		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} },
+		Domain: func() string { return current.Domain }}
 	onLine := func(k logs.Key, l logs.Line) {
 		mon.OnLine(k, l)
-		am.OnLine(k, l)
+		plugins.Line(k, l)
 	}
 	logStore, stopLogs, err := startLogs(ctx, o, st, func() *config.Platform { return current }, onLine, log)
 	if err != nil {
 		return err
 	}
 	defer stopLogs()
-	am.Logs = logStore
-	am.Exists = func(project string) bool { _, err := st.Project(project); return err == nil }
-	am.Retention = func() time.Duration { return current.Logs.Analytics.Retention.D() }
-	am.RollupCache = func() int64 { return int64(current.Analytics.RollupCache) }
-	am.AllowPrivate = func() []string { return current.Analytics.Archive.AllowPrivate }
-	// Server plugins (docs/plugin-host.md): containers of their own, started below once nginx
-	// runs; nothing else waits for them.
-	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version,
-		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} },
-		Domain: func() string { return current.Domain }}
+	plugins.Streams = logStore
 	// Alerts go out as notifications, to the plugins that deliver them.
 	events := &monitor.Events{Logs: logStore, Alert: func(ev monitor.Event, detail string) {
 		plugins.Notify(pluginsdk.Notification{Time: ev.Time, Project: ev.Project, Service: ev.Service, Source: pluginsdk.SourceServer,
@@ -149,7 +142,6 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		Syslog:  true,
 		LogTail: logStore.Tail,
 		MoveLogs: func(old, name string) {
-			am.RenameProject(old, name)
 			logStore.RenameProject(old, name)
 			plugins.ProjectRenamed(old, name)
 		},
@@ -159,7 +151,6 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 				return
 			}
 			logStore.RemoveProject(project)
-			am.RemoveProject(project)
 			plugins.ProjectRemoved(project)
 		},
 		KeepImages: plugins.Images,
@@ -192,12 +183,10 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	}
 	warnings := &startWarnings{}
 	go mon.Run(ctx)
-	go am.Run(ctx)
 	go func() {
 		plugins.Start(ctx)
-		if err := moveNPM(ctx, st, o.StateDir, plugins, plat, log); err != nil {
-			log.Error("the npm registry of an older clowdrd is not in the npm plugin: it is not served", "err", err)
-			warnings.add("the npm registry of an older clowdrd did not move into the npm plugin, so it is not served: " + err.Error() + " (it moves again at the next start of clowdrd; journalctl -u clowdrd)")
+		for _, w := range moveToPlugins(ctx, st, o.StateDir, started, plugins, plat, log) {
+			warnings.add(w)
 		}
 		installDeclared(ctx, plugins, plat, log)
 		plugins.Run(ctx)
@@ -221,7 +210,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		return err
 	}
 
-	srv := &api.Server{Warnings: warnings.all, Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Analytics: am, Plugins: plugins}
+	srv := &api.Server{Warnings: warnings.all, Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Plugins: plugins}
 	reg := &registry.Handler{Store: regStore, Owners: st, Authorize: srv.RegistryAuthorize, Log: log,
 		OnTag: func(_ context.Context, repo, tag string, _ registry.Descriptor) {
 			eng.Pushed(registry.ImagePrefix + repo + ":" + tag)
@@ -487,7 +476,23 @@ func declared(name string, c config.InstallConf) (store.Plugin, error) {
 // installDeclared installs the plugins platform.yml declares (install, notify.telegram) that are
 // not installed as declared. One that fails is logged; platform status lists it as missing.
 func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) {
-	for name, c := range plat.DeclaredPlugins() {
+	decl := plat.DeclaredPlugins()
+	// An official plugin platform.yml configures (npm, analytics) that is installed without an
+	// install: entry gets platform.yml's config too, so a change there reaches it.
+	if ps, err := plugins.Store.Plugins(); err == nil {
+		for _, p := range ps {
+			c, ok := plat.OfficialConfig(p.Name)
+			if _, isDecl := decl[p.Name]; ok && p.Official && !isDecl {
+				c.Env = maps.Clone(p.Env)
+				delete(c.Env, pluginsdk.EnvConfig)
+				if c.Memory == 0 {
+					c.Memory = config.Bytes(p.Memory)
+				}
+				decl[p.Name] = c
+			}
+		}
+	}
+	for name, c := range decl {
 		p, err := declared(name, c)
 		if err != nil {
 			log.Error("plugin declared in platform.yml", "plugin", name, "err", err)

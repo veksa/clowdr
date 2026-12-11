@@ -807,7 +807,9 @@ func TestManagerProjectsAndRename(t *testing.T) {
 	if fmt.Sprint(e.m.Projects()) != "[shop]" {
 		t.Fatal(e.m.Projects())
 	}
+	// clowdrd renames (and removes) the project's streams with it
 	e.m.RenameProject("shop", "store")
+	e.ls.RenameProject("shop", "store")
 	if _, err := os.Stat(filepath.Join(e.m.Dir, "store", "state.db")); err != nil {
 		t.Fatal("not moved")
 	}
@@ -830,6 +832,7 @@ func TestManagerProjectsAndRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.m.RemoveProject("store")
+	e.ls.RemoveProject("store")
 	if _, err := os.Stat(filepath.Join(e.m.Dir, "store")); !os.IsNotExist(err) {
 		t.Fatalf("the removed project's directory is still there: %v", err)
 	}

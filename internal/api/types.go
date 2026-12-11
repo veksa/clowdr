@@ -49,6 +49,10 @@ const (
 	// FeatureIndexNow is nginx serving a service's IndexNow key file, spec.Service.IndexNowKey
 	// (clowdrd 0.9.0).
 	FeatureIndexNow = "indexnow"
+	// FeatureAnalytics is product analytics served by clowdrd's core (to 0.9.x), at
+	// /v1/projects/{project}/analytics: since 0.10.0 the analytics plugin serves it at
+	// /v1/projects/{project}/x/analytics.
+	FeatureAnalytics = "analytics"
 )
 
 type RollbackRequest struct {
@@ -145,6 +149,9 @@ type Version struct {
 	// Features lists what this server supports beyond the base API ("npm", "plugins"), so a newer CLI can
 	// tell an old server apart from a failure.
 	Features []string `json:"features,omitempty"`
+	// Plugins are the server plugins that run (plugin-host), for a CLI whose commands talk to
+	// one: any token may know which run.
+	Plugins []string `json:"plugins,omitempty"`
 }
 
 type Error struct {

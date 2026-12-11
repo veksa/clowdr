@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/veksa/clowdr/internal/analytics"
 	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/deploy"
 	"github.com/veksa/clowdr/internal/ingress"
@@ -28,6 +26,7 @@ import (
 	"github.com/veksa/clowdr/internal/sdk"
 	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 type Server struct {
@@ -44,8 +43,6 @@ type Server struct {
 	Events *monitor.Events
 	// StateDir is used for the host disk figures in `clowctl top`.
 	StateDir string
-	// Analytics is product analytics (docs/analytics.md); nil answers its routes with 501.
-	Analytics *analytics.Manager
 	// Warnings are what went wrong when clowdrd started (PlatformStatus.Warnings).
 	Warnings func() []string
 	// Plugins is the server plugin host (docs/plugin-host.md); nil leaves its routes out.
@@ -102,7 +99,6 @@ func (s *Server) Handler() http.Handler {
 	a("GET /v1/projects/{project}/metrics/{name}", s.metricQuery)
 	a("GET /v1/projects/{project}/events", s.events)
 	s.registerOps(a)
-	s.registerAnalytics(a, admin)
 	s.registerPlugins(mux, a, admin)
 
 	if s.Registry != nil {
@@ -233,24 +229,14 @@ func errStatus(err error) int {
 	return http.StatusBadRequest
 }
 
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad request: "+err.Error())
-		return false
-	}
-	return true
-}
+func decode(w http.ResponseWriter, r *http.Request, v any) bool { return pluginsdk.ReadJSON(w, r, v) }
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	v := Version{Version: s.Version, Registry: s.RegistryKind, Principal: principal(r).Name()}
 	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate, FeatureIndexNow)
-	if s.Analytics != nil {
-		v.Features = append(v.Features, FeatureAnalytics)
-	}
 	if s.Plugins != nil {
 		v.Features = append(v.Features, FeaturePluginHost)
+		v.Plugins = s.Plugins.Running()
 	}
 	if info, err := s.Engine.Docker.Info(r.Context()); err == nil {
 		v.Docker = info.ServerVersion
