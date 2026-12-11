@@ -30,6 +30,8 @@ type Plugin struct {
 	Admin   http.Handler
 	// Events takes the project events (and asks for them); an error makes clowdrd try again.
 	Events func(ctx context.Context, e Event) error
+	// Alerts takes the alerts of the server (and asks for them).
+	Alerts func(ctx context.Context, a Alert) error
 	// Egress asks for a network with a way out.
 	Egress bool
 }
@@ -40,7 +42,7 @@ func (p *Plugin) Manifest() Manifest {
 	for _, c := range []struct {
 		on  bool
 		cap string
-	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Egress, CapEgress}} {
+	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Alerts != nil, CapAlerts}, {p.Egress, CapEgress}} {
 		if c.on {
 			m.Capabilities = append(m.Capabilities, c.cap)
 		}
@@ -71,16 +73,19 @@ func (p *Plugin) Handler() http.Handler {
 }
 
 func (p *Plugin) serveEvent(w http.ResponseWriter, r *http.Request) {
-	if p.Events == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
 	var e Event
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&e); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := p.Events(r.Context(), e); err != nil {
+	var err error
+	switch {
+	case e.Kind == EventAlert && e.Alert != nil && p.Alerts != nil:
+		err = p.Alerts(r.Context(), *e.Alert)
+	case e.Kind != EventAlert && p.Events != nil:
+		err = p.Events(r.Context(), e)
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

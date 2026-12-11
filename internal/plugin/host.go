@@ -92,11 +92,15 @@ type Host struct {
 	Dev map[string]string
 	// Wait is how long a started plugin has to answer; startWait when zero (tests shorten it).
 	Wait time.Duration
+	// Version is clowdrd's, which the official plugins follow.
+	Version string
 
 	mu      sync.Mutex
 	running map[string]*instance
 	// installing serialises installs and removals: one at a time on a small server.
 	installing sync.Mutex
+	// inFlight holds a place for each alert on its way.
+	inFlight chan struct{}
 }
 
 // instance is a plugin that answered its manifest.
@@ -391,6 +395,8 @@ func (h *Host) Start(ctx context.Context) {
 	if err != nil {
 		h.log().Error("plugins", "err", err)
 	}
+	h.followVersion(ctx, ps)
+	ps, _ = h.Store.Plugins()
 	for _, p := range ps {
 		if _, dev := h.Dev[p.Name]; dev {
 			continue

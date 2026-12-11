@@ -24,12 +24,12 @@ import (
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/monitor"
-	"github.com/veksa/clowdr/internal/notify"
 	"github.com/veksa/clowdr/internal/npm"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 type Options struct {
@@ -129,14 +129,15 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	am.Retention = func() time.Duration { return current.Logs.Analytics.Retention.D() }
 	am.RollupCache = func() int64 { return int64(current.Analytics.RollupCache) }
 	am.AllowPrivate = func() []string { return current.Analytics.Archive.AllowPrivate }
-	events := &monitor.Events{Logs: logStore}
-	if tg := plat.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {
-		events.Alert = (&notify.Telegram{Token: tg.Token, ChatID: tg.ChatID, Log: log}).Send
-	}
 	// Server plugins (docs/plugin-host.md): containers of their own, started below once nginx
 	// runs; nothing else waits for them.
-	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev,
+	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version,
 		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} }}
+	// Alerts go to the plugins that send them (the official telegram plugin).
+	events := &monitor.Events{Logs: logStore, Alert: func(ev monitor.Event, detail string) {
+		plugins.Alert(pluginsdk.Alert{Time: ev.Time, Project: ev.Project, Service: ev.Service, Kind: ev.Kind,
+			Severity: string(ev.Severity), Message: ev.Message, Detail: detail})
+	}}
 	// Route changes wake the certificate loop below.
 	kick := make(chan struct{}, 1)
 	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log, deploy.Hooks{
@@ -189,6 +190,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	go am.Run(ctx)
 	go func() {
 		plugins.Start(ctx)
+		adoptTelegram(ctx, plugins, plat, log)
 		plugins.Run(ctx)
 	}()
 
@@ -441,4 +443,16 @@ func lowDisk(stateDir string) error {
 		return fmt.Errorf("server disk is almost full (%s free): pushes are paused", config.FormatBytes(free))
 	}
 	return nil
+}
+
+// adoptTelegram installs the official telegram plugin for platform.yml notify.telegram, which
+// clowdrd itself used to send alerts with: a server upgraded from then keeps its alerts.
+func adoptTelegram(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) {
+	tg := plat.Notify.Telegram
+	if tg.Token == "" || tg.ChatID == "" {
+		return
+	}
+	if err := plugins.Adopt(ctx, "telegram", map[string]string{"TELEGRAM_TOKEN": tg.Token, "TELEGRAM_CHAT_ID": tg.ChatID}); err != nil {
+		log.Error("platform.yml notify.telegram: the telegram plugin did not install, so no alerts are sent", "err", err)
+	}
 }

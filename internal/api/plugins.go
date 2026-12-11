@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/veksa/clowdr/internal/ingress"
@@ -18,7 +19,7 @@ import (
 type PluginRequest struct {
 	Name string `json:"name"`
 	// Image is any reference docker can pull, or clowdr.local/plugin/<name>:<tag> for an image
-	// pushed to this server's registry.
+	// pushed to this server's registry; empty for an official plugin, which the server picks.
 	Image  string            `json:"image"`
 	Grants []string          `json:"grants,omitempty"`
 	Memory int64             `json:"memory"`
@@ -78,12 +79,20 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	m, err := s.Plugins.Install(r.Context(), store.Plugin{Name: req.Name, Image: req.Image, Grants: req.Grants, Memory: req.Memory, Env: req.Env})
+	p := store.Plugin{Name: req.Name, Image: req.Image, Grants: req.Grants, Memory: req.Memory, Env: req.Env}
+	if req.Image == "" {
+		if !plugin.IsOfficial(req.Name) {
+			writeErr(w, 400, fmt.Sprintf("%s is not an official plugin (%s): give --image or --push", req.Name, strings.Join(plugin.OfficialNames(), ", ")))
+			return
+		}
+		p = s.Plugins.Official(p)
+	}
+	m, err := s.Plugins.Install(r.Context(), p)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.Log.Info("plugin installed", "plugin", req.Name, "version", m.Version, "image", req.Image, "by", principal(r).Name())
+	s.Log.Info("plugin installed", "plugin", req.Name, "version", m.Version, "image", p.Image, "by", principal(r).Name())
 	writeJSON(w, 200, m)
 }
 

@@ -23,6 +23,8 @@ type Plugin struct {
 	Grants []string          `json:"grants,omitempty"`
 	Memory int64             `json:"memory"`
 	Env    map[string]string `json:"env,omitempty"`
+	// Official marks one of clowdr's own plugins, whose image follows the version of clowdrd.
+	Official bool `json:"official,omitempty"`
 	// Version is the plugin's own version, from its manifest at install.
 	Version   string    `json:"version,omitempty"`
 	Installed time.Time `json:"installed"`

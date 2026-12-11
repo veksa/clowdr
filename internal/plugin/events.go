@@ -43,6 +43,36 @@ func (h *Host) ProjectRemoved(project string) {
 	h.broadcast(pluginsdk.Event{Kind: pluginsdk.EventProjectRemoved, Project: project})
 }
 
+// alertsInFlight bounds the alerts on their way: a burst of them (a crash loop of many
+// services) drops the excess rather than piling up goroutines.
+const alertsInFlight = 32
+
+// Alert passes an alert of the server to the plugins that take them. It never blocks.
+func (h *Host) Alert(a pluginsdk.Alert) {
+	h.mu.Lock()
+	if h.inFlight == nil {
+		h.inFlight = make(chan struct{}, alertsInFlight)
+	}
+	var names []string
+	for name, in := range h.running {
+		if has(in.manifest, pluginsdk.CapAlerts) {
+			names = append(names, name)
+		}
+	}
+	h.mu.Unlock()
+	for _, name := range names {
+		select {
+		case h.inFlight <- struct{}{}:
+			go func() {
+				defer func() { <-h.inFlight }()
+				h.post(context.Background(), name, pluginsdk.Event{Kind: pluginsdk.EventAlert, Alert: &a})
+			}()
+		default:
+			h.log().Warn("alert dropped: too many on their way", "plugin", name, "kind", a.Kind)
+		}
+	}
+}
+
 func (h *Host) broadcast(e pluginsdk.Event) {
 	h.mu.Lock()
 	names := make([]string, 0, len(h.running))
@@ -77,10 +107,15 @@ func (h *Host) Run(ctx context.Context) {
 	}
 }
 
-// post delivers e to plugin name, if it runs and asked for project events, trying a few times.
+// post delivers e to plugin name, if it runs and asked for that kind of event, trying a few
+// times.
 func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) {
+	want := pluginsdk.CapProjects
+	if e.Kind == pluginsdk.EventAlert {
+		want = pluginsdk.CapAlerts
+	}
 	in := h.instance(name)
-	if in == nil || !has(in.manifest, pluginsdk.CapProjects) {
+	if in == nil || !has(in.manifest, want) {
 		return
 	}
 	body, _ := json.Marshal(e)

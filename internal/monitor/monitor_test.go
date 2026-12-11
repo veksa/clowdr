@@ -140,9 +140,9 @@ func newFixture(t *testing.T) *fixture {
 			<-ctx.Done()
 			return nil
 		},
-		Events: &Events{Logs: ls, Alert: func(_ context.Context, text string) {
+		Events: &Events{Logs: ls, Alert: func(e Event, detail string) {
 			f.mu.Lock()
-			f.alerts = append(f.alerts, text)
+			f.alerts = append(f.alerts, e.Project+"/"+e.Service+": "+e.Message+"\n"+detail)
 			f.mu.Unlock()
 		}},
 	}
@@ -451,7 +451,7 @@ func TestErrorLine(t *testing.T) {
 
 func TestDedup(t *testing.T) {
 	var n int
-	e := &Events{Alert: func(context.Context, string) { n++ }}
+	e := &Events{Alert: func(Event, string) { n++ }}
 	for i := 0; i < 3; i++ {
 		e.Emit(context.Background(), Event{Project: "p", Kind: "crash", Severity: Error, Message: "same"}, "")
 	}

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/veksa/clowdr/internal/plugin"
@@ -121,6 +122,13 @@ func TestPluginRoutes(t *testing.T) {
 	}
 	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "ota", Image: "x", Memory: 1}, nil); !errors.As(err, &se) || se.Status != 400 {
 		t.Fatalf("install over a developer plugin: %v", err)
+	}
+	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "mine"}, nil); !errors.As(err, &se) || se.Status != 400 || !strings.Contains(se.Error(), "not an official plugin (telegram)") {
+		t.Fatalf("install of an unknown name without an image: %v", err)
+	}
+	var ps PlatformStatus
+	if err := admin.Do(ctx, "GET", "/v1/platform/status", nil, &ps); err != nil || ps.Alerts == nil || len(ps.Alerts.Senders) != 0 || ps.Alerts.Telegram {
+		t.Fatalf("alerts %+v %v", ps.Alerts, err)
 	}
 	rc, err := admin.Raw(ctx, "GET", "/v1/plugins/none/logs")
 	if err == nil {

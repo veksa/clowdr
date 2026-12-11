@@ -180,6 +180,8 @@ type ExternalConf struct {
 	} `yaml:"share"`
 }
 
+// NotifyConf is from before the telegram plugin: clowdrd installs the official telegram plugin
+// with these settings (and keeps it installed), so a server set up this way keeps its alerts.
 type NotifyConf struct {
 	Telegram struct {
 		Token  string `yaml:"token"`
@@ -235,6 +237,8 @@ limits:
   max_blob: 10g        # largest image layer a push may upload
   # cpus: 1            # cores per container (default: no cap)
 
+# Alerts go through a plugin: clowctl plugin install telegram --env TELEGRAM_TOKEN=... --env TELEGRAM_CHAT_ID=...
+# The older form below still works: clowdrd installs the telegram plugin with it.
 # notify:
 #   telegram: { token: "...", chat_id: "..." }
 

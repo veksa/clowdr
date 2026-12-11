@@ -1,4 +1,5 @@
-// Package notify sends alerts. Telegram is the only channel for now.
+// Package notify sends Telegram messages for analytics (digests, installs). The server's alerts
+// go through the official telegram plugin (plugins/telegram).
 package notify
 
 import (
@@ -9,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -21,28 +21,11 @@ type Telegram struct {
 	// ParseMode is Telegram's parse_mode ("HTML"); empty sends plain text.
 	ParseMode string
 	Log       *slog.Logger
-	// Dedup drops identical messages sent within this window (default 10 minutes).
-	Dedup time.Duration
 
-	mu   sync.Mutex
-	last map[string]time.Time
-	hc   http.Client
+	hc http.Client
 }
 
-// Send posts text asynchronously; failures are logged, never returned to the caller.
-func (t *Telegram) Send(ctx context.Context, text string) {
-	if !t.allow(text) {
-		return
-	}
-	go func() {
-		if err := t.post(ctx, text); err != nil && t.Log != nil {
-			t.Log.Warn("telegram", "err", err)
-		}
-	}()
-}
-
-// Deliver posts text and waits for Telegram's answer, so the caller can retry a failure. It
-// skips the duplicate check: a caller that retries wants the message to go.
+// Deliver posts text and waits for Telegram's answer, so the caller can retry a failure.
 func (t *Telegram) Deliver(ctx context.Context, text string) error { return t.post(ctx, text) }
 
 func (t *Telegram) post(ctx context.Context, text string) error {
@@ -78,27 +61,4 @@ func (t *Telegram) post(ctx context.Context, text string) error {
 		return fmt.Errorf("telegram: status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 	return nil
-}
-
-func (t *Telegram) allow(text string) bool {
-	window := t.Dedup
-	if window == 0 {
-		window = 10 * time.Minute
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.last == nil {
-		t.last = map[string]time.Time{}
-	}
-	now := time.Now()
-	if at, ok := t.last[text]; ok && now.Sub(at) < window {
-		return false
-	}
-	for k, at := range t.last {
-		if now.Sub(at) > window {
-			delete(t.last, k)
-		}
-	}
-	t.last[text] = now
-	return true
 }

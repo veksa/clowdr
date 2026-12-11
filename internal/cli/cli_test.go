@@ -128,9 +128,9 @@ func TestPlatformStatusFlagsADownPlugin(t *testing.T) {
 	(&app{out: &out}).printPlatformStatus(api.PlatformStatus{Version: "test", Nginx: api.NginxStatus{State: "running"}, Plugins: []plugin.Status{
 		{Name: "ota", Version: "1.0.0", State: "running", Memory: 32 << 20, Capabilities: []string{pluginsdk.CapPublic}},
 		{Name: "mail", State: "down", Restarts: 3},
-	}})
+	}, Alerts: &api.AlertsStatus{Senders: []string{}, Telegram: true}})
 	got := out.String()
-	for _, want := range []string{"ota     1.0.0    running", "http:public", "down (3 restarts)", "plugin mail is down"} {
+	for _, want := range []string{"ota     1.0.0    running", "http:public", "down (3 restarts)", "plugin mail is down", "! alerts: platform.yml has notify.telegram, but the telegram plugin does not run"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}

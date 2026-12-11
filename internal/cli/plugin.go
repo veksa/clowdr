@@ -46,9 +46,13 @@ func (a *app) pluginInstallCmd() *cobra.Command {
 	var image, push, memory string
 	var grants, env []string
 	cmd := &cobra.Command{
-		Use:   "install <name> (--image <ref> | --push <local image>)",
+		Use:   "install <name> [--image <ref> | --push <local image>]",
 		Short: "Install a plugin, or upgrade an installed one",
 		Long: `Install a plugin, or upgrade an installed one.
+
+Without --image or --push, name is one of clowdr's official plugins (` + strings.Join(plugin.OfficialNames(), ", ") + `): the
+server installs the one released with its own version, with what it needs granted, and upgrades
+it with clowdrd.
 
 --image takes any reference the server can pull (pin a digest: ghcr.io/acme/ota@sha256:…).
 --push sends a local image to the server's own registry first: a private plugin never leaves
@@ -60,12 +64,15 @@ not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			name := args[0]
-			if (image == "") == (push == "") {
-				return errors.New("give one of --image or --push")
+			if image != "" && push != "" {
+				return errors.New("give --image or --push, not both")
 			}
 			mem, err := config.ParseBytes(memory)
 			if err != nil || mem <= 0 {
 				return fmt.Errorf("bad --memory %q", memory)
+			}
+			if image == "" && push == "" && !cmd.Flags().Changed("memory") {
+				mem = 0 // an official plugin's own
 			}
 			req := api.PluginRequest{Name: name, Image: image, Grants: grants, Memory: mem, Env: map[string]string{}}
 			for _, kv := range env {
@@ -84,7 +91,11 @@ not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 					return err
 				}
 			}
-			fmt.Fprintf(a.err, "→ install %s from %s\n", name, req.Image)
+			if req.Image == "" {
+				fmt.Fprintf(a.err, "→ install the official plugin %s\n", name)
+			} else {
+				fmt.Fprintf(a.err, "→ install %s from %s\n", name, req.Image)
+			}
 			var m pluginsdk.Manifest
 			if err := t.client.Do(ctx, "POST", "/v1/plugins", req, &m); err != nil {
 				return err

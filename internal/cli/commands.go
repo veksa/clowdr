@@ -1149,6 +1149,16 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 			}
 		}
 	}
+	if al := st.Alerts; al != nil {
+		switch {
+		case len(al.Senders) > 0:
+			fmt.Fprintf(a.out, "alerts: sent by %s\n", strings.Join(al.Senders, ", "))
+		case al.Telegram:
+			fmt.Fprintln(a.out, "! alerts: platform.yml has notify.telegram, but the telegram plugin does not run, so no alert is sent (clowctl plugin ls, journalctl -u clowdrd)")
+		default:
+			fmt.Fprintln(a.out, "alerts: none are sent (clowctl plugin install telegram --env TELEGRAM_TOKEN=… --env TELEGRAM_CHAT_ID=…)")
+		}
+	}
 }
 
 func (a *app) versionCmd() *cobra.Command {

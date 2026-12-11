@@ -5,7 +5,6 @@ package monitor
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 	"time"
 
@@ -33,8 +32,10 @@ type Event struct {
 // Events records events in the log store (stream <project>/events/_) and alerts on them.
 type Events struct {
 	Logs *logs.Store
-	// Alert sends a message (Telegram). Called for warn/error events and deploys.
-	Alert func(ctx context.Context, text string)
+	// Alert takes the events worth an alert (warn and error, deploys and recoveries), each the
+	// first time in Dedup; detail is what goes with it (the last log lines of a crash). The
+	// server plugins with events:alerts send them on.
+	Alert func(ev Event, detail string)
 	// Dedup suppresses repeated alerts with the same key (default 10 minutes).
 	Dedup time.Duration
 
@@ -66,16 +67,7 @@ func (e *Events) Emit(ctx context.Context, ev Event, extra string) {
 	if !e.allow(ev.Project + "|" + ev.Service + "|" + ev.Kind + "|" + ev.Message) {
 		return
 	}
-	icon := map[Severity]string{Info: "✅", Warn: "⚠️", Error: "🔥"}[ev.Severity]
-	where := ev.Project
-	if ev.Service != "" {
-		where += "/" + ev.Service
-	}
-	text := fmt.Sprintf("%s %s: %s", icon, where, ev.Message)
-	if extra != "" {
-		text += "\n\n" + truncate(extra, 3000)
-	}
-	e.Alert(ctx, text)
+	e.Alert(ev, truncate(extra, 3000))
 }
 
 func (e *Events) allow(key string) bool {
