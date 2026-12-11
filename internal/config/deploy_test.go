@@ -33,6 +33,7 @@ services:
       dev:  [api.example.net]
     routes:
       - { path: /ws, timeout: 24h, buffering: false }
+      - { path: /_ota/, plugin: ota }
     volumes:
       - data:/var/www/data
 
@@ -76,6 +77,9 @@ func TestParsePlanExample(t *testing.T) {
 	if r := s.Routes[0]; r.Path != "/ws" || r.Timeout != 24*time.Hour || r.Buffering == nil || *r.Buffering {
 		t.Fatalf("route %+v", r)
 	}
+	if r := s.Routes[1]; r.Path != "/_ota/" || r.Plugin != "ota" {
+		t.Fatalf("plugin route %+v", r)
+	}
 	if v := s.Volumes[0]; v.Name != "data" || v.Target != "/var/www/data" {
 		t.Fatalf("volume %+v", v)
 	}
@@ -108,6 +112,7 @@ func TestParseErrors(t *testing.T) {
 		"dup domain":          "services: {a: {port: 1, domains: {prod: [a.com]}}, b: {port: 1, domains: {prod: [a.com]}}}",
 		"unknown route svc":   "services: {a: {port: 1, routes: [{path: /x, service: nope}]}}",
 		"bad route path":      "services: {a: {port: 1, routes: [{path: 'x;'}]}}",
+		"plugin and service":  "services: {a: {port: 1, routes: [{path: /x/, plugin: ota, service: a}]}}",
 		"uses not in addons":  "services: {a: {uses: [redis]}}",
 		"bad switch":          "services: {a: {switch: blue-green}}",
 		"bad memory":          "services: {a: {memory: lots}}",

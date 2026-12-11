@@ -112,6 +112,7 @@ func (h *HealthConf) UnmarshalYAML(n *yaml.Node) error {
 type Route struct {
 	Path       string   `yaml:"path"`
 	Service    string   `yaml:"service"`
+	Plugin     string   `yaml:"plugin"`
 	Timeout    Duration `yaml:"timeout"`
 	Buffering  *bool    `yaml:"buffering"`
 	MaxBody    *Bytes   `yaml:"max_body"`
@@ -350,6 +351,7 @@ func (d *Deploy) Spec(name, env string) (spec.Service, error) {
 		sr := spec.Route{
 			Path:       r.Path,
 			Service:    r.Service,
+			Plugin:     r.Plugin,
 			Timeout:    r.Timeout.D(),
 			Buffering:  r.Buffering,
 			NginxExtra: r.NginxExtra,

@@ -1272,6 +1272,19 @@ func (a *app) confirmAllowOutdated(ctx context.Context, c *api.Client) bool {
 // withServerFeatures is the spec to send to the server: without the IndexNow key when the server
 // does not serve key files, as an older one refuses a spec with a field it does not know.
 func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Service) (spec.Service, error) {
+	for _, r := range sp.Routes {
+		if r.Plugin == "" {
+			continue
+		}
+		var v api.Version
+		if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
+			return sp, err
+		}
+		if !slices.Contains(v.Features, api.FeaturePluginHost) {
+			return sp, fmt.Errorf("service %s: route %s goes to plugin %s, and this server has no plugin host (clowdrd 0.10.0 or newer has)", sp.Name, r.Path, r.Plugin)
+		}
+		break
+	}
 	if sp.IndexNowKey == "" {
 		return sp, nil
 	}

@@ -101,8 +101,11 @@ type Health struct {
 }
 
 type Route struct {
-	Path       string        `json:"path"`
-	Service    string        `json:"service,omitempty"` // another service of the same project
+	Path    string `json:"path"`
+	Service string `json:"service,omitempty"` // another service of the same project
+	// Plugin passes the route to a server plugin's public routes (docs/plugin-host.md), on the
+	// service's own domains.
+	Plugin     string        `json:"plugin,omitempty"`
 	Timeout    time.Duration `json:"timeout,omitempty"`
 	Buffering  *bool         `json:"buffering,omitempty"`
 	MaxBody    *int64        `json:"max_body,omitempty"`
@@ -265,6 +268,18 @@ func (s *Service) Validate() error {
 		paths[r.Path] = true
 		if r.Service != "" && !ValidName(r.Service) {
 			return errf("route %s: invalid service %q", r.Path, r.Service)
+		}
+		if r.Plugin != "" {
+			switch {
+			case !ValidName(r.Plugin):
+				return errf("route %s: invalid plugin %q", r.Path, r.Plugin)
+			case r.Service != "":
+				return errf("route %s: a route goes to a service or to a plugin, not both", r.Path)
+			case r.NginxExtra != "":
+				return errf("route %s: a plugin route takes no nginx_extra", r.Path)
+			case r.Path == "/" || !strings.HasSuffix(r.Path, "/"):
+				return errf("route %s: a plugin route is a folder other than / (ends with /)", r.Path)
+			}
 		}
 	}
 	for _, v := range s.Volumes {

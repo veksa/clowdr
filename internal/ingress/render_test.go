@@ -66,6 +66,7 @@ func TestRenderSpecialCases(t *testing.T) {
 				{Path: "/.well-known/", Service: "web"},
 				{Path: "/files/", MaxBody: ptr(int64(0)), Timeout: time.Hour, Buffering: ptr(false)},
 				{Path: "/gone/", Service: "missing"},
+				{Path: "/_ota/", Plugin: "ota", Timeout: time.Minute, MaxBody: ptr(int64(1 << 20))},
 			},
 		}), Targets: []string{"blog-api-r1-1:3000"}},
 		{Spec: svc(spec.Service{Name: "web", Port: 80})},

@@ -135,16 +135,22 @@ func (s *Server) Handler() http.Handler {
 
 // onlyACMEFromSocket lets a request that came through nginx but not through its deploy-host
 // location (an ACME location on some site, or the default server) reach the ACME challenges
-// and nothing else. nginx already passes such locations only a normalised challenge path;
+// and nothing else, besides what a project's plugin route passes to /_plugin/. nginx already passes such locations only a normalised challenge path;
 // this keeps the API closed even if a stale or hand-edited nginx config forwards more.
 func onlyACMEFromSocket(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ingress.FromAPISocket(r) && !ingress.FromDeployHost(r) && !ingress.IsACMEChallenge(r) {
+		if ingress.FromAPISocket(r) && !ingress.FromDeployHost(r) && !ingress.IsACMEChallenge(r) && !pluginRoute(r) {
 			http.NotFound(w, r)
 			return
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// pluginRoute reports whether r came through a project's plugin route to the one path such a
+// route passes requests to.
+func pluginRoute(r *http.Request) bool {
+	return ingress.FromPluginRoute(r) && strings.HasPrefix(r.URL.Path, ingress.PluginRoutePrefix)
 }
 
 // ACMEDir holds HTTP-01 challenge responses.
@@ -155,7 +161,7 @@ func (s *Server) logRequests(h http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		h.ServeHTTP(sw, r)
-		if (strings.HasPrefix(r.URL.Path, "/v2/") || strings.HasPrefix(r.URL.Path, "/npm/") || strings.HasPrefix(r.URL.Path, "/plugins/") || strings.HasPrefix(r.URL.Path, "/x/")) && sw.status < 400 {
+		if (strings.HasPrefix(r.URL.Path, "/v2/") || strings.HasPrefix(r.URL.Path, "/npm/") || strings.HasPrefix(r.URL.Path, "/plugins/") || strings.HasPrefix(r.URL.Path, "/x/") || strings.HasPrefix(r.URL.Path, ingress.PluginRoutePrefix)) && sw.status < 400 {
 			return // registries are chatty; /npm/ and /plugins/ keep their own audit log, server plugins theirs
 		}
 		s.Log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur", time.Since(start).Round(time.Millisecond))

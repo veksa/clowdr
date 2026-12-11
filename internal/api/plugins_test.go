@@ -37,7 +37,7 @@ func devPlugin(t *testing.T, caps ...string) string {
 		default:
 			json.NewEncoder(w).Encode(map[string]string{
 				"path": r.URL.Path, "project": r.Header.Get(plugin.HeaderProject), "env": r.Header.Get(plugin.HeaderEnv),
-				"auth": r.Header.Get("Authorization"),
+				"auth": r.Header.Get("Authorization"), "prefix": r.Header.Get(plugin.HeaderPrefix),
 			})
 		}
 	})}
@@ -58,7 +58,7 @@ func TestPluginRoutes(t *testing.T) {
 	ctx := context.Background()
 
 	var got map[string]string
-	if err := NewClient(srv.URL, "", "").Do(ctx, "GET", "/x/ota/manifest", nil, &got); err != nil || got["path"] != "/public/manifest" {
+	if err := NewClient(srv.URL, "", "").Do(ctx, "GET", "/x/ota/manifest", nil, &got); err != nil || got["path"] != "/public/manifest" || got["prefix"] != "/x/ota" {
 		t.Fatalf("public route: %v %v", got, err)
 	}
 	if err := shop.Do(ctx, "POST", "/v1/projects/shop/x/ota/updates", map[string]int{}, &got); err != nil ||
@@ -74,6 +74,29 @@ func TestPluginRoutes(t *testing.T) {
 	}
 	if err := admin.Do(ctx, "GET", "/v1/x/ota/all", nil, nil); !errors.As(err, &se) || se.Status != 404 {
 		t.Fatalf("admin route of a plugin without one: %v", err)
+	}
+
+	// A project's plugin route: only nginx's plugin-route location reaches /_plugin/.
+	h := e.api.Handler()
+	viaNginx := func(via string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/_plugin/shop/ota/manifest", nil)
+		r.RemoteAddr = "@"
+		r.Header.Set("X-Clowdr-Via", via)
+		r.Header.Set("X-Forwarded-Prefix", "/_ota")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := viaNginx("plugin-route")
+	json.Unmarshal(w.Body.Bytes(), &got)
+	if w.Code != 200 || got["path"] != "/public/manifest" || got["project"] != "shop" || got["prefix"] != "/_ota" {
+		t.Fatalf("plugin route: %d %s", w.Code, w.Body)
+	}
+	if w := viaNginx("deploy-host"); w.Code != 404 {
+		t.Fatalf("/_plugin/ from the deploy host: %d", w.Code)
+	}
+	if w := viaNginx(""); w.Code != 404 {
+		t.Fatalf("/_plugin/ from another location: %d", w.Code)
 	}
 
 	var ls []plugin.Status

@@ -113,3 +113,31 @@ func TestIndexNowKey(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginRoute(t *testing.T) {
+	ok := Service{Name: "api", Port: 80, Routes: []Route{{Path: "/_ota/", Plugin: "ota"}}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		r    Route
+		want string
+	}{
+		{Route{Path: "/_ota/", Plugin: "OTA"}, "invalid plugin"},
+		{Route{Path: "/_ota/", Plugin: "ota", Service: "web"}, "not both"},
+		{Route{Path: "/_ota/", Plugin: "ota", NginxExtra: "gzip on;"}, "no nginx_extra"},
+		{Route{Path: "/_ota", Plugin: "ota"}, "ends with /"},
+		{Route{Path: "/", Plugin: "ota"}, "other than /"},
+	} {
+		s := Service{Name: "api", Port: 80, Routes: []Route{c.r}}
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v", c.r, err)
+		}
+	}
+}
+
+func TestReservedProject(t *testing.T) {
+	if !ReservedProject("plugin") || !ReservedProject("clowdr") || ReservedProject("shop") {
+		t.Fatal("reserved names")
+	}
+}

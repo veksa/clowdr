@@ -150,7 +150,7 @@ also trims the docker build cache to `--keep-cache` (20GB). `--no-gc` skips the 
 | `memory`, `replicas` | container memory limit (required when the project has a quota); number of copies behind one upstream. Every container also gets `limits.pids` (1024) and `limits.cpus` from platform.yml, `no-new-privileges` and no `NET_RAW` |
 | `drain`, `stop_grace`, `switch` | how long old copies keep serving; SIGTERM grace; `stop-first` for services that must not run twice |
 | `domains` | per env: `{prod: [api.example.com]}`; must be allowed for the project on the server |
-| `routes` | `{path, service, timeout, buffering, max_body}`; `service` routes a path to another service |
+| `routes` | `{path, service, plugin, timeout, buffering, max_body}`; `service` routes a path to another service, `plugin` a folder (`/_ota/`) to a server plugin's public routes on the service's own domains ([docs/plugin-host.md](docs/plugin-host.md#on-a-projects-domains)) |
 | `tls: direct` | domain not behind Cloudflare: clowdr gets a Let's Encrypt certificate. Without it the domain answers only connections from `trusted_proxies` (Cloudflare by default), so the site cannot be reached past Cloudflare by the server's IP |
 | `max_body`, `timeout`, `nginx_extra` | nginx limits; raw snippet (only if the admin allowed it): headers, `proxy_*` tuning, `return`/`rewrite`/`set`, `location`/`if` blocks; `proxy_pass` only to `http://<project>__<service>`; file directives (`root`, `alias`, `include`, logs, certificates) are refused |
 | `volumes` | named volumes `name:/path[:ro]`, never removed automatically |

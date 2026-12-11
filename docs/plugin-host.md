@@ -99,7 +99,7 @@ and these headers, which clowdrd sets after dropping any `X-Clowdr-*` the client
 | Header | |
 |---|---|
 | `X-Clowdr-Route` | `public`, `project` or `admin` |
-| `X-Clowdr-Project` | the project of a project route |
+| `X-Clowdr-Project` | the project of a project route, or of the domain a public request came to (below) |
 | `X-Clowdr-Env` | the env of the project token; empty for an admin token |
 | `X-Clowdr-Admin` | `1` when an admin token made the request |
 | `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` | the client, the host it asked for, `https` |
@@ -108,6 +108,26 @@ and these headers, which clowdrd sets after dropping any `X-Clowdr-*` the client
 A project or admin request reaches the plugin without its `Authorization` and `Cookie` headers:
 clowdrd checked the token, the plugin never sees it. A public request keeps them. Responses
 stream through unbuffered; a plugin that does not answer makes it a 502, one that is down a 503.
+
+### On a project's domains
+
+A plugin's public routes can also live on a project's own domains, where its clients already
+go, with a route of a service in `deploy.yml`:
+
+```yaml
+services:
+  api:
+    domains: { prod: [api.example.com] }
+    routes:
+      - { path: /_ota/, plugin: ota, timeout: 60s, max_body: 1m }
+```
+
+`https://api.example.com/_ota/manifest` reaches the plugin as `/public/manifest` with
+`X-Clowdr-Project: shop` and `X-Forwarded-Prefix: /_ota`: the project is the one whose domain
+the client asked, which no header of the client can change (nginx passes the route to clowdrd
+under `/_plugin/<project>/<plugin>/`, a path nothing else reaches). The path is a folder other
+than `/`; `timeout`, `buffering` and `max_body` work as on any route, `nginx_extra` does not.
+A deploy of such a route to a clowdrd without the plugin host is refused.
 
 ## Develop a plugin
 

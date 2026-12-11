@@ -19,6 +19,11 @@ func FromDeployHost(r *http.Request) bool {
 	return FromAPISocket(r) && r.Header.Get(ViaHeader) == ViaDeployHost
 }
 
+// FromPluginRoute reports whether r was passed by a project's plugin route (spec.Route.Plugin).
+func FromPluginRoute(r *http.Request) bool {
+	return FromAPISocket(r) && r.Header.Get(ViaHeader) == ViaPluginRoute
+}
+
 var acmeTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // IsACMEChallenge reports whether r is a plain GET of one HTTP-01 challenge token, with no

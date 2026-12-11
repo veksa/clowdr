@@ -37,7 +37,10 @@ type Call struct {
 	Kind   string // RoutePublic | RouteProject | RouteAdmin
 	// Prefix is the part of the request path before the plugin's own path: "/x/ota" or
 	// "/v1/projects/shop/x/ota".
-	Prefix  string
+	Prefix string
+	// Outside is the prefix as the client sees it, when it differs from Prefix: the folder of
+	// a project's plugin route ("/_ota"), where nginx passes it as /_plugin/shop/ota.
+	Outside string
 	Project string
 	Env     string
 	Admin   bool
@@ -114,7 +117,11 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 			out.Header.Set("X-Forwarded-For", forwardedFor)
 			out.Header.Set("X-Forwarded-Host", forwardedHost)
 			out.Header.Set("X-Forwarded-Proto", "https")
-			out.Header.Set(HeaderPrefix, c.Prefix)
+			outside := c.Prefix
+			if c.Outside != "" {
+				outside = c.Outside
+			}
+			out.Header.Set(HeaderPrefix, outside)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			h.log().Warn("plugin request failed", "plugin", c.Plugin, "path", r.URL.Path, "err", err)
@@ -125,9 +132,10 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 }
 
 // clientOf returns the client address and the host it asked for. Only nginx's deploy-host
-// location sets headers clowdrd believes; a request on clowdrd's own listener is taken as is.
+// location and plugin routes set headers clowdrd believes; a request on clowdrd's own listener
+// is taken as is.
 func clientOf(r *http.Request) (addr, host string) {
-	if ingress.FromDeployHost(r) {
+	if ingress.FromDeployHost(r) || ingress.FromPluginRoute(r) {
 		return r.Header.Get("X-Forwarded-For"), r.Header.Get("X-Forwarded-Host")
 	}
 	addr, _, err := net.SplitHostPort(r.RemoteAddr)
