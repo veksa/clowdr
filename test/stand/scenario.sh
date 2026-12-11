@@ -408,4 +408,41 @@ if [ -z "$NEW" ]; then
 	admin platform status | grep -q "none are delivered" || fail "status after the removal: $(admin platform status | tail -3)"
 fi
 
+# The official indexnow plugin on its deploy hooks: deploy.yml's indexnow block (the older form
+# of plugins.indexnow) makes the plugin serve the key file on the site and, once the release is
+# live, read the sitemap through the server's nginx and submit it to a stand-in for IndexNow;
+# clowctl indexnow runs in the plugin. Without the plugin, a deploy with the block is refused.
+if [ -z "$NEW" ]; then
+	step "the indexnow plugin submits the sitemap after a deploy"
+	(cd "$SRC" && sh plugins/build.sh indexnow stand-dev) >/dev/null
+	gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+	rm -f "$W/indexnow.log"
+	node -e '
+		require("http").createServer((req, res) => {
+			let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+				require("fs").appendFileSync(process.argv[1], `${req.url} ${b}\n`);
+				res.statusCode = 202; res.end();
+			});
+		}).listen(11598, "0.0.0.0");' "$W/indexnow.log" &
+	IN_PID=$!
+	admin plugin install indexnow --env "INDEXNOW_ENDPOINT=http://$gw:11598/indexnow"
+	admin plugin ls | grep -q '^indexnow .*hooks:deploy' || fail "the indexnow plugin did not get its hooks: $(admin plugin ls)"
+	cd "$W/shop"
+	printf '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://%s/</loc></url><url><loc>https://%s/a</loc></url></urlset>\n' "$SITE" "$SITE" >web/public/sitemap.xml
+	sed -i "s|^    memory: 32m|    memory: 32m\n    indexnow: { key: stand-key-0123 }|" deploy.yml
+	release v10 --allow-outdated 2>&1 | tee "$W/indexnow-deploy.log"
+	grep -q 'indexnow: ✓ web: IndexNow accepted 2 URLs (202)' "$W/indexnow-deploy.log" || fail "no submission in the deploy's output"
+	[ "$(site stand-key-0123.txt)" = stand-key-0123 ] || fail "the key file is not served on the site: $(site stand-key-0123.txt 2>&1)"
+	grep -q "\"keyLocation\":\"https://$SITE/stand-key-0123.txt\"" "$W/indexnow.log" || fail "IndexNow got: $(cat "$W/indexnow.log")"
+	cc indexnow web /a || fail "clowctl indexnow"
+	[ "$(grep -c '^/indexnow ' "$W/indexnow.log")" = 2 ] || fail "clowctl indexnow submitted nothing: $(cat "$W/indexnow.log")"
+	kill "$IN_PID"
+	admin plugin rm indexnow --purge <<<y
+	if out="$(cc deploy web --tag v11 --allow-outdated 2>&1)"; then
+		fail "a deploy with an indexnow block went through without the plugin"
+	fi
+	grep -q "plugin indexnow does not run on this server" <<<"$out" || fail "refused for another reason: $out"
+	sed -i '/indexnow: { key: stand-key-0123 }/d' deploy.yml
+fi
+
 step "stand scenario passed"
