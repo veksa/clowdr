@@ -10,6 +10,19 @@ It needs clowdrd 0.10.0 or newer (`plugin-host` in `clowctl version`'s features)
 
 ## Install
 
+clowdr's own plugins are installed by name; the server picks the image released with its version
+(`ghcr.io/veksa/clowdr-<name>:v<version>`) and upgrades it whenever clowdrd is upgraded:
+
+| Official plugin | What it does |
+|---|---|
+| [`telegram`](plugins/telegram.md) | sends the server's alerts to a Telegram chat |
+
+```sh
+clowctl plugin install telegram --env TELEGRAM_TOKEN=<bot token> --env TELEGRAM_CHAT_ID=<chat>
+```
+
+Any other plugin comes from an image:
+
 ```sh
 # a public plugin: any image the server can pull; pin a digest
 clowctl plugin install ota --image ghcr.io/acme/ota@sha256:… \
@@ -44,6 +57,7 @@ Every command is for the admin token.
 | `http:project` | `/v1/projects/<project>/x/<plugin>/…` with a token of that project or an admin token |
 | `http:admin` | `/v1/x/<plugin>/…` with an admin token |
 | `events:projects` | the list of projects, and their renames and removals |
+| `events:alerts` | the server's alerts: warnings and errors (crash, OOM, restart loop, failing health check, 5xx, disk, memory, nginx), deploys and recoveries; the same one at most every ten minutes |
 | `net:egress` | a network with a way out; without it the container has only its loopback |
 
 ## The container
@@ -84,6 +98,17 @@ tried three times and then dropped:
 
 `projects` comes when the plugin starts and every hour after: a plugin that missed a removal drops
 the data of every project the list no longer has.
+
+With `events:alerts`, the alerts come the same way, each as it happens (at most 32 on their way at
+once; more are dropped and logged):
+
+```json
+{ "kind": "alert", "alert": { "time": "2026-12-11T10:00:00Z", "project": "shop", "service": "api",
+  "kind": "crash", "severity": "error", "message": "exited with code 1", "detail": "<last log lines>" } }
+```
+
+`project` is `_platform` for the server itself (disk, memory, nginx). `clowctl platform status` says
+which plugins send alerts, and warns when none does.
 
 Requests of its routes arrive under a prefix of their kind, so a public request never reaches a
 handler of another kind:
