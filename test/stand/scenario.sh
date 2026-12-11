@@ -126,6 +126,35 @@ release v2
 RELEASES_BEFORE="$(cc releases web -o json | jq length)"
 TOKENS_BEFORE="$(admin token ls -o json | jq -r '.[].name' | sort | tr '\n' ' ')"
 
+# legacy npm data: a registry $OLD serves itself (0.4.0 to 0.9.x), which the upgrade must move
+# into the npm plugin. Its token and package are checked after every step that follows.
+if $OLD_HAS_NPM; then
+	step "an npm registry on $OLD"
+	npm_block on
+	systemctl restart clowdrd
+	within 60 is_version "${OLD#v}" || fail "clowdrd is not back"
+	LEGACY="$(curl -fsS -X POST -H "Authorization: Bearer $ADMIN" -d '{"name": "legacy", "scopes": ["npm:publish:@stand/*"]}' "$API/v1/npm/tokens" | jq -r .token)"
+	[ -n "$LEGACY" ] && [ "$LEGACY" != null ] || fail "no npm token from $OLD"
+	mkdir -p "$W/legacy"
+	cat >"$W/legacy/package.json" <<EOF
+{"name": "@stand/legacy", "version": "1.0.0", "main": "index.js", "publishConfig": {"registry": "$REG"}}
+EOF
+	echo 'module.exports = "kept";' >"$W/legacy/index.js"
+	printf '%s:_authToken=%s\n' "${REG#https:}" "$LEGACY" >"$W/legacy/.npmrc"
+	(cd "$W/legacy" && npm publish --loglevel=warn >/dev/null) || fail "npm publish on $OLD"
+fi
+# legacy_served: the package published on $OLD installs with its token.
+legacy_served() {
+	$OLD_HAS_NPM || return 0
+	[ "$(code "$LEGACY" "$REG-/whoami")" = 200 ] || fail "the npm token of $OLD is refused"
+	rm -rf "$W/legacy-app"
+	mkdir -p "$W/legacy-app"
+	cp "$W/legacy/.npmrc" "$W/legacy-app/.npmrc"
+	printf '@stand:registry=%s\n' "$REG" >>"$W/legacy-app/.npmrc"
+	(cd "$W/legacy-app" && npm init -y >/dev/null && npm install @stand/legacy --no-audit --no-fund >/dev/null) || fail "npm install of the package published on $OLD"
+	[ "$(cd "$W/legacy-app" && node -p 'require("@stand/legacy")')" = kept ] || fail "the package published on $OLD changed"
+}
+
 # upgrade: to $NEW from GitHub Releases, or to a build of the working tree.
 upgrade() {
 	npm_block on
@@ -160,8 +189,14 @@ if [ -n "$NEW" ]; then
 else
 	step "upgrade to the working tree"
 	(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=stand-dev" -o "$W/clowdrd" ./cmd/clowdr)
+	# the registry is the npm plugin's since 0.10.0: platform.yml's npm section installs it
+	(cd "$SRC" && sh plugins/build.sh npm stand-dev) >/dev/null
 fi
 upgrade
+step "the npm plugin serves the registry"
+npm_up() { case "$(code "" "$REG-/ping")" in 200 | 401) ;; *) return 1 ;; esac }
+within 60 npm_up || fail "the npm plugin does not serve $REG"
+legacy_served
 step "the API through nginx after clowdrd restarts on a changed nginx.conf alone"
 nginx_follows_main_conf
 served v2 || fail "v2 is not served after the upgrade"
@@ -304,7 +339,8 @@ else
 	release v6
 fi
 if $OLD_HAS_NPM; then
-	[ "$(code "$TOKEN" "$REG-/whoami")" = 200 ] || fail "$OLD stopped serving npm"
+	# $OLD serves what it held before the upgrade: what the plugin got since is the plugin's
+	legacy_served
 	if $NEW_HAS_PLUGINS; then
 		[ "$(code "${PLUGIN_AUTH#Bearer }" "$API/plugins/marketplace.json")" != 200 ] || fail "$OLD serves plugins"
 	fi
@@ -317,6 +353,7 @@ upgrade
 nginx_follows_main_conf
 served v6 || fail "v6 is not served after the second upgrade"
 [ "$(code "$TOKEN" "$REG-/whoami")" = 200 ] || fail "the npm token did not survive the rollback"
+legacy_served
 # $OLD rewrote the history with its v6 deploy: its own fields only, so the v5 mark is gone.
 [ "$(cc releases web -o json | jq length)" -ge 6 ] || fail "releases lost in the second upgrade"
 (cd "$W/app" && rm -rf node_modules && yarn cache clean --all >/dev/null && yarn install >/dev/null) || fail "yarn install after the second upgrade"
