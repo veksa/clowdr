@@ -22,6 +22,9 @@ version_at_least() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$
 # npm came with 0.4.0, the plugin marketplace with 0.5.0; a build of the working tree has both.
 OLD_HAS_NPM=false
 if version_at_least "$OLD" v0.4.0; then OLD_HAS_NPM=true; fi
+# analytics came with 0.6.0 in clowdrd's core; a build of the working tree has it as a plugin
+OLD_HAS_ANALYTICS=false
+if version_at_least "$OLD" v0.6.0; then OLD_HAS_ANALYTICS=true; fi
 NEW_HAS_PLUGINS=true
 if [ -n "$NEW" ] && ! version_at_least "$NEW" v0.5.0; then NEW_HAS_PLUGINS=false; fi
 BASE=127-0-0-1.sslip.io
@@ -126,6 +129,26 @@ release v2
 RELEASES_BEFORE="$(cc releases web -o json | jq length)"
 TOKENS_BEFORE="$(admin token ls -o json | jq -r '.[].name' | sort | tr '\n' ' ')"
 
+# events_release TAG EVENT: deploy the events service, which prints one analytics record of
+# EVENT and sleeps; analytics_seen EVENT: the project's analytics know EVENT.
+EVENT_N=0
+events_release() {
+	EVENT_N=$((EVENT_N + 1))
+	mkdir -p "$W/shop/events"
+	grep -q '^  events:' "$W/shop/deploy.yml" || printf '  events:\n    path: events\n    memory: 16m\n    platform: linux/%s\n' "$(dpkg --print-architecture)" >>"$W/shop/deploy.yml"
+	printf '{"$":"analytics","v":1,"id":"0193a000-0000-7000-8000-%012d","ts":"%s","e":"%s","d":"5d1c0000-0000-4000-8000-%012d","app":"mobile","pf":"android","env":"prod","src":"server"}\n' \
+		"$EVENT_N" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$2" "$EVENT_N" >"$W/shop/events/records.ndjson"
+	printf 'FROM busybox:1.37\nCOPY records.ndjson /records.ndjson\nCMD ["sh", "-c", "cat /records.ndjson; exec sleep 2147483647"]\n' >"$W/shop/events/Dockerfile"
+	(cd "$W/shop" && cc deploy events --tag "$1" --allow-outdated >/dev/null) || fail "deploy of the events service"
+}
+analytics_seen() { cc analytics catalog -o json 2>/dev/null | grep -q "\"$1\""; }
+
+if $OLD_HAS_ANALYTICS; then
+	step "analytics on $OLD"
+	events_release e1 stand_before
+	within 60 analytics_seen stand_before || fail "$OLD did not index the record"
+fi
+
 # legacy npm data: a registry $OLD serves itself (0.4.0 to 0.9.x), which the upgrade must move
 # into the npm plugin. Its token and package are checked after every step that follows.
 if $OLD_HAS_NPM; then
@@ -191,12 +214,24 @@ else
 	(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=stand-dev" -o "$W/clowdrd" ./cmd/clowdr)
 	# the registry is the npm plugin's since 0.10.0: platform.yml's npm section installs it
 	(cd "$SRC" && sh plugins/build.sh npm stand-dev) >/dev/null
+	(cd "$SRC" && sh plugins/build.sh analytics stand-dev) >/dev/null
 fi
 upgrade
 step "the npm plugin serves the registry"
 npm_up() { case "$(code "" "$REG-/ping")" in 200 | 401) ;; *) return 1 ;; esac }
 within 60 npm_up || fail "the npm plugin does not serve $REG"
 legacy_served
+if [ -z "$NEW" ]; then
+	if $OLD_HAS_ANALYTICS; then
+		step "the analytics plugin: what $OLD indexed moved into it, new records reach it"
+		within 60 analytics_seen stand_before || fail "the analytics of $OLD did not move into the plugin"
+	else
+		step "the analytics plugin: installed by hand, new records reach it"
+		admin plugin install analytics >/dev/null
+	fi
+	events_release e2 stand_after
+	within 60 analytics_seen stand_after || fail "the analytics plugin did not index a new record"
+fi
 step "the API through nginx after clowdrd restarts on a changed nginx.conf alone"
 nginx_follows_main_conf
 served v2 || fail "v2 is not served after the upgrade"
@@ -347,6 +382,9 @@ if $OLD_HAS_NPM; then
 else
 	[ "$(code "$TOKEN" "$REG-/whoami")" != 200 ] || fail "$OLD serves npm"
 fi
+if $OLD_HAS_ANALYTICS; then
+	analytics_seen stand_before || fail "$OLD lost its analytics in the rollback"
+fi
 
 step "upgrade again"
 upgrade
@@ -354,6 +392,10 @@ nginx_follows_main_conf
 served v6 || fail "v6 is not served after the second upgrade"
 [ "$(code "$TOKEN" "$REG-/whoami")" = 200 ] || fail "the npm token did not survive the rollback"
 legacy_served
+if [ -z "$NEW" ]; then
+	within 60 analytics_seen stand_after || fail "the analytics plugin lost its records in the rollback"
+	analytics_seen stand_before || ! $OLD_HAS_ANALYTICS || fail "the analytics plugin lost what moved into it"
+fi
 # $OLD rewrote the history with its v6 deploy: its own fields only, so the v5 mark is gone.
 [ "$(cc releases web -o json | jq length)" -ge 6 ] || fail "releases lost in the second upgrade"
 (cd "$W/app" && rm -rf node_modules && yarn cache clean --all >/dev/null && yarn install >/dev/null) || fail "yarn install after the second upgrade"
