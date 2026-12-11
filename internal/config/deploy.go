@@ -3,12 +3,13 @@ package config
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,20 +66,12 @@ type Service struct {
 	Uses       []string            `yaml:"uses"`
 	ExposeTo   []string            `yaml:"expose_to"`
 	Migrate    *Migrate            `yaml:"migrate"`
-	IndexNow   *IndexNow           `yaml:"indexnow"`
+	// Plugins are blocks for the deploy hooks of server plugins (docs/plugin-host.md): clowctl
+	// reads only their envs, the plugin the rest.
+	Plugins map[string]map[string]any `yaml:"plugins"`
+	// IndexNow is the older form of plugins.indexnow (docs/plugins/indexnow.md).
+	IndexNow map[string]any `yaml:"indexnow"`
 }
-
-// IndexNow has clowctl submit the service's sitemap to IndexNow after a deploy or a rollback
-// (docs/indexnow.md).
-type IndexNow struct {
-	Key     string   `yaml:"key"`     // public by design: anyone can read it at https://<host>/<key>.txt
-	Sitemap string   `yaml:"sitemap"` // default DefaultSitemap
-	Host    string   `yaml:"host"`    // default: the first non-wildcard domain of the env
-	Envs    []string `yaml:"envs"`    // default: every env where the service has domains
-}
-
-// DefaultSitemap is the sitemap path of an indexnow block that does not name one.
-const DefaultSitemap = "/sitemap.xml"
 
 // Migrate is a service's migration image: built next to the service image, run on the server
 // before the new release starts (README, Migrations).
@@ -250,10 +243,8 @@ func (d *Deploy) validate() error {
 				return fmt.Errorf("service %s: %w", name, err)
 			}
 		}
-		if s.IndexNow != nil {
-			if err := d.validateIndexNow(name, s); err != nil {
-				return fmt.Errorf("service %s: %w", name, err)
-			}
+		if err := d.validatePlugins(s); err != nil {
+			return fmt.Errorf("service %s: %w", name, err)
 		}
 	}
 	// Validate every env's resolved specs so mistakes show up before building anything.
@@ -344,8 +335,9 @@ func (d *Deploy) Spec(name, env string) (spec.Service, error) {
 		v := int64(*s.MaxBody)
 		out.MaxBody = &v
 	}
-	if n := d.IndexNowSpec(name, env); n != nil {
-		out.IndexNowKey = n.Key
+	var err error
+	if out.Plugins, err = pluginBlocks(s, env); err != nil {
+		return spec.Service{}, fmt.Errorf("service %s: %w", name, err)
 	}
 	for _, r := range s.Routes {
 		sr := spec.Route{
@@ -389,93 +381,101 @@ func (d *Deploy) MigrateSpec(name string) *spec.Migrate {
 	return m
 }
 
-func (d *Deploy) validateIndexNow(name string, s Service) error {
-	if s.IndexNow.Key == "" {
-		return fmt.Errorf("indexnow.key is required, for example %s (it is public, any random string will do)", newIndexNowKey())
+// blocks are the service's plugin blocks, with indexnow: as plugins.indexnow. The older block
+// applied by default to the envs where the service has domains; it keeps doing so.
+func blocks(s Service) map[string]map[string]any {
+	if s.IndexNow == nil {
+		return s.Plugins
 	}
-	if !spec.ValidIndexNowKey(s.IndexNow.Key) {
-		return errors.New("indexnow: key must be 8 to 128 letters, digits or '-'")
+	out := maps.Clone(s.Plugins)
+	if out == nil {
+		out = map[string]map[string]any{}
 	}
-	if s.Port == 0 {
-		return errors.New("indexnow needs a web service: port is required")
-	}
-	envs := indexNowEnvs(s)
-	if len(envs) == 0 {
-		return errors.New("indexnow: the service has no domains to submit")
-	}
-	for _, env := range envs {
-		if _, ok := d.Envs[env]; !ok {
-			return fmt.Errorf("indexnow: unknown env %q", env)
+	b := maps.Clone(s.IndexNow)
+	if _, ok := b["envs"]; !ok {
+		var envs []any
+		for _, env := range slices.Sorted(maps.Keys(s.Domains)) {
+			if len(s.Domains[env]) > 0 {
+				envs = append(envs, env)
+			}
 		}
-		if _, err := d.indexNow(name, env); err != nil {
-			return fmt.Errorf("env %s: %w", env, err)
+		b["envs"] = envs
+	}
+	out["indexnow"] = b
+	return out
+}
+
+func (d *Deploy) validatePlugins(s Service) error {
+	if _, ok := s.Plugins["indexnow"]; ok && s.IndexNow != nil {
+		return errors.New("both indexnow and plugins.indexnow: keep plugins.indexnow")
+	}
+	for name, b := range blocks(s) {
+		if !spec.ValidName(name) {
+			return fmt.Errorf("plugins: invalid plugin name %q", name)
+		}
+		envs, err := blockEnvs(b)
+		if err != nil {
+			return fmt.Errorf("plugins.%s: %w", name, err)
+		}
+		for _, env := range envs {
+			if _, ok := d.Envs[env]; !ok && len(d.Envs) > 0 {
+				return fmt.Errorf("plugins.%s: unknown env %q", name, env)
+			}
+		}
+		if len(b) > 0 && s.Port == 0 {
+			return fmt.Errorf("plugins.%s: the deploy hooks are for a web service: port is required", name)
 		}
 	}
 	return nil
 }
 
-// IndexNowSpec returns where to submit the service's pages in env, with the defaults filled; nil
-// when the service has no indexnow block or env is not one of its envs.
-func (d *Deploy) IndexNowSpec(name, env string) *spec.IndexNow {
-	n, err := d.indexNow(name, env)
-	if err != nil {
-		return nil // validate has refused such a file already
-	}
-	return n
-}
-
-func (d *Deploy) indexNow(name, env string) (*spec.IndexNow, error) {
-	s, ok := d.Services[name]
-	if !ok || s.IndexNow == nil || !contains(indexNowEnvs(s), env) {
+// blockEnvs are the envs a plugin block lists; nil when it lists none (every env).
+func blockEnvs(b map[string]any) ([]string, error) {
+	v, ok := b["envs"]
+	if !ok {
 		return nil, nil
 	}
-	n := &spec.IndexNow{Host: s.IndexNow.Host, Key: s.IndexNow.Key, Sitemap: s.IndexNow.Sitemap}
-	if n.Sitemap == "" {
-		n.Sitemap = DefaultSitemap
+	list, ok := v.([]any)
+	if !ok && v != nil {
+		return nil, errors.New("envs must be a list of envs")
 	}
-	domains := s.Domains[env]
-	if len(domains) == 0 {
-		return nil, errors.New("indexnow: the service has no domains in this env")
-	}
-	if n.Host == "" {
-		for _, dom := range domains {
-			if !strings.HasPrefix(dom, "*.") {
-				n.Host = dom
-				break
-			}
+	envs := []string{}
+	for _, e := range list {
+		s, ok := e.(string)
+		if !ok {
+			return nil, errors.New("envs must be a list of envs")
 		}
-		if n.Host == "" {
-			return nil, errors.New("indexnow: no domain without a wildcard to submit")
-		}
-	} else if !contains(domains, n.Host) {
-		return nil, fmt.Errorf("indexnow: host %s is not one of the service's domains", n.Host)
+		envs = append(envs, s)
 	}
-	if err := n.Validate(); err != nil {
-		return nil, err
-	}
-	return n, nil
+	return envs, nil
 }
 
-// indexNowEnvs are the envs of the indexnow block: the listed ones, else those with domains.
-func indexNowEnvs(s Service) []string {
-	if s.IndexNow.Envs != nil {
-		return s.IndexNow.Envs
-	}
-	var out []string
-	for env, domains := range s.Domains {
-		if len(domains) > 0 {
-			out = append(out, env)
+// pluginBlocks are the service's plugin blocks for env, as JSON, without envs.
+func pluginBlocks(s Service, env string) (map[string]json.RawMessage, error) {
+	var out map[string]json.RawMessage
+	for name, b := range blocks(s) {
+		envs, err := blockEnvs(b)
+		if err != nil {
+			return nil, fmt.Errorf("plugins.%s: %w", name, err)
 		}
+		if envs != nil && !contains(envs, env) {
+			continue
+		}
+		b = maps.Clone(b)
+		delete(b, "envs")
+		if b == nil {
+			b = map[string]any{}
+		}
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return nil, fmt.Errorf("plugins.%s: %w", name, err)
+		}
+		if out == nil {
+			out = map[string]json.RawMessage{}
+		}
+		out[name] = raw
 	}
-	sort.Strings(out)
-	return out
-}
-
-// newIndexNowKey is a fresh key to suggest when deploy.yml has none.
-func newIndexNowKey() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+	return out, nil
 }
 
 // parseVolume parses "name:/target[:ro]". Host paths are not allowed: a project token must not

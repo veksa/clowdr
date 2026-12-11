@@ -35,6 +35,17 @@ type Plugin struct {
 	Deliver func(ctx context.Context, n Notification) error
 	// Sends asks to send notifications with Host.Notify.
 	Sends bool
+	// Prepare checks a service's plugins.<name> block before its deploy (an error refuses the
+	// deploy with its message) and may claim paths of the service's domains.
+	Prepare func(ctx context.Context, s Service) (Prepared, error)
+	// Live runs once a release of such a service is live, after a deploy or a rollback; what it
+	// writes to out shows in clowctl's output, line by line. An error is shown, the release
+	// stays live.
+	Live func(ctx context.Context, r Release, out io.Writer) error
+	// CLI runs clowctl <name> <args…> and returns its exit code.
+	CLI func(ctx context.Context, c CLICall, stdout, stderr io.Writer) int
+	// ReadsSites asks to read the server's sites with Host.Fetch.
+	ReadsSites bool
 	// Memory is the memory limit it asks for (bytes); 0 leaves it to the admin.
 	Memory int64
 	// Egress asks for a network with a way out.
@@ -47,7 +58,7 @@ func (p *Plugin) Manifest() Manifest {
 	for _, c := range []struct {
 		on  bool
 		cap string
-	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Egress, CapEgress}} {
+	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Prepare != nil || p.Live != nil, CapDeploy}, {p.CLI != nil, CapCLI}, {p.ReadsSites, CapSites}, {p.Egress, CapEgress}} {
 		if c.on {
 			m.Capabilities = append(m.Capabilities, c.cap)
 		}
@@ -65,6 +76,12 @@ func (p *Plugin) Handler() http.Handler {
 			json.NewEncoder(w).Encode(p.Manifest())
 		case path == PathEvents && r.Method == http.MethodPost:
 			p.serveEvent(w, r)
+		case path == PathPrepare && r.Method == http.MethodPost && (p.Prepare != nil || p.Live != nil):
+			p.servePrepare(w, r)
+		case path == PathLive && r.Method == http.MethodPost && (p.Prepare != nil || p.Live != nil):
+			p.serveLive(w, r)
+		case path == PathCLI && r.Method == http.MethodPost && p.CLI != nil:
+			p.serveCLI(w, r)
 		case under(path, PrefixPublic) && p.Public != nil && Route(r) == RoutePublic:
 			serveUnder(w, r, p.Public, PrefixPublic)
 		case under(path, PrefixAdmin) && p.Admin != nil && Route(r) == RouteAdmin:

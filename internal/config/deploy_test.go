@@ -1,12 +1,11 @@
 package config
 
 import (
-	"regexp"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/veksa/clowdr/internal/spec"
 )
 
 const planExample = `
@@ -215,7 +214,7 @@ services:
 	}
 }
 
-func TestParseIndexNow(t *testing.T) {
+func TestParsePluginBlocks(t *testing.T) {
 	d, err := ParseDeploy([]byte(`
 project: shop
 envs:
@@ -224,61 +223,51 @@ envs:
 services:
   web:
     port: 8080
-    domains: { prod: ['*.example.com', example.com, www.example.com], dev: [example.net] }
-    indexnow: { key: 0123456789abcdef }
+    domains: { prod: [example.com], dev: [example.net] }
+    plugins:
+      indexnow: { key: 0123456789abcdef, envs: [prod] }
+      audit: { checks: [links, { name: a11y, level: 2 }] }
   docs:
     port: 8080
-    domains: { prod: [docs.example.com, help.example.com], dev: [docs.example.net] }
-    indexnow: { key: docs-key-1, sitemap: /sitemap-index.xml, host: help.example.com, envs: [prod] }
+    domains: { prod: [docs.example.com] }
+    indexnow: { key: docs-key-1, host: docs.example.com }
   api:
     port: 3000
-    domains: { prod: [api.example.com] }
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := d.IndexNowSpec("web", "prod"); n == nil || *n != (spec.IndexNow{Host: "example.com", Key: "0123456789abcdef", Sitemap: "/sitemap.xml"}) {
-		t.Errorf("web prod: %+v", n)
-	}
-	if n := d.IndexNowSpec("web", "dev"); n == nil || n.Host != "example.net" {
-		t.Errorf("web dev: %+v", n)
-	}
-	if n := d.IndexNowSpec("docs", "prod"); n == nil || *n != (spec.IndexNow{Host: "help.example.com", Key: "docs-key-1", Sitemap: "/sitemap-index.xml"}) {
-		t.Errorf("docs prod: %+v", n)
-	}
-	if n := d.IndexNowSpec("docs", "dev"); n != nil {
-		t.Errorf("docs is not submitted in dev: %+v", n)
-	}
-	if n := d.IndexNowSpec("api", "prod"); n != nil {
-		t.Errorf("api has no indexnow block: %+v", n)
-	}
-	if n := d.IndexNowSpec("missing", "prod"); n != nil {
-		t.Errorf("unknown service: %+v", n)
-	}
-	// nginx serves the key file where the block applies.
-	for _, c := range []struct{ svc, env, key string }{{"web", "prod", "0123456789abcdef"}, {"docs", "prod", "docs-key-1"}, {"docs", "dev", ""}, {"api", "prod", ""}} {
-		if s, err := d.Spec(c.svc, c.env); err != nil || s.IndexNowKey != c.key {
-			t.Errorf("%s %s: key %q, %v", c.svc, c.env, s.IndexNowKey, err)
+	for _, c := range []struct{ svc, env, want string }{
+		{"web", "prod", `audit={"checks":["links",{"level":2,"name":"a11y"}]} indexnow={"key":"0123456789abcdef"}`},
+		{"web", "dev", `audit={"checks":["links",{"level":2,"name":"a11y"}]}`},
+		// the older block: plugins.indexnow, in the envs where the service has domains
+		{"docs", "prod", `indexnow={"host":"docs.example.com","key":"docs-key-1"}`},
+		{"docs", "dev", ``},
+		{"api", "prod", ``},
+	} {
+		sp, err := d.Spec(c.svc, c.env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, name := range slices.Sorted(maps.Keys(sp.Plugins)) {
+			got = append(got, name+"="+string(sp.Plugins[name]))
+		}
+		if strings.Join(got, " ") != c.want || sp.IndexNowKey != "" {
+			t.Errorf("%s %s: %s (key %q)", c.svc, c.env, got, sp.IndexNowKey)
 		}
 	}
 }
 
-func TestParseIndexNowErrors(t *testing.T) {
+func TestParsePluginBlockErrors(t *testing.T) {
 	base := "project: p\nenvs: {prod: {server: https://x}, dev: {server: https://y}}\nservices:\n  a:\n"
-	web := "    port: 1\n    domains: {prod: ['*.a.com', a.com], dev: [a.net]}\n"
+	web := "    port: 1\n    domains: {prod: [a.com], dev: [a.net]}\n"
 	cases := map[string]string{
-		"bad key":         web + "    indexnow: {key: 'abc\"; return 200'}",
-		"short key":       web + "    indexnow: {key: abc}",
-		"host off domain": web + "    indexnow: {key: abcdefgh, host: b.com, envs: [prod]}",
-		"host other env":  web + "    indexnow: {key: abcdefgh, host: a.com}",
-		"wildcard host":   web + "    indexnow: {key: abcdefgh, host: '*.a.com', envs: [prod]}",
-		"unknown env":     web + "    indexnow: {key: abcdefgh, envs: [stage]}",
-		"env no domains":  "    port: 1\n    domains: {prod: [a.com]}\n    indexnow: {key: abcdefgh, envs: [dev]}",
-		"only wildcards":  "    port: 1\n    domains: {prod: ['*.a.com']}\n    indexnow: {key: abcdefgh}",
-		"no domains":      "    port: 1\n    indexnow: {key: abcdefgh}",
-		"no port":         "    indexnow: {key: abcdefgh}",
-		"bad sitemap":     web + "    indexnow: {key: abcdefgh, sitemap: 'sitemap.xml'}",
-		"unknown field":   web + "    indexnow: {key: abcdefgh, url: x}",
+		"unknown env":  web + "    plugins: {audit: {envs: [stage]}}",
+		"envs no list": web + "    plugins: {audit: {envs: prod}}",
+		"bad name":     web + "    plugins: {Audit_1: {}}",
+		"both forms":   web + "    indexnow: {key: abcdefgh}\n    plugins: {indexnow: {key: abcdefgh}}",
+		"no port":      "    plugins: {audit: {x: 1}}",
 	}
 	for name, tail := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -286,9 +275,5 @@ func TestParseIndexNowErrors(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
-	}
-	_, err := ParseDeploy([]byte(base + web + "    indexnow: {sitemap: /sitemap.xml}"))
-	if err == nil || !regexp.MustCompile(`indexnow\.key is required, for example [0-9a-f]{32} `).MatchString(err.Error()) {
-		t.Fatalf("a missing key should suggest one: %v", err)
 	}
 }

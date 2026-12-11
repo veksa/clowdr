@@ -43,6 +43,7 @@ type Store interface {
 	PutPlugin(p store.Plugin) error
 	DeletePlugin(name string) error
 	Projects() ([]store.Project, error)
+	Services(project string) ([]store.Service, error)
 }
 
 // Limits are the per-container limits of platform.yml.
@@ -101,6 +102,9 @@ type Host struct {
 	installing sync.Mutex
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
+	// SitesHTTP and SitesHTTPS are where nginx listens, for the host API's fetch; "" is
+	// 127.0.0.1:80 and :443.
+	SitesHTTP, SitesHTTPS string
 	// hosts are the host APIs of the plugins, by name.
 	hosts map[string]*hostAPI
 }

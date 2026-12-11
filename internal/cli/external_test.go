@@ -9,8 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/veksa/clowdr/internal/indexnow"
 )
 
 func TestExternalFindsTheCommandAfterGlobalFlags(t *testing.T) {
@@ -43,7 +41,7 @@ func TestExternalCommandGetsTheTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a := &app{version: "test", out: &out, err: &out, indexNow: &indexnow.Notifier{}}
+	a := &app{version: "test", out: &out, err: &out}
 	root := newRoot(a)
 	err := a.runExternal(context.Background(), root, bin, []string{"-e", "prod"}, []string{"publish", "--channel", "prod"})
 	var code exitError

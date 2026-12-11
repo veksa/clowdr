@@ -1,4 +1,4 @@
-package indexnow
+package main
 
 import (
 	"bytes"
@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/veksa/clowdr/internal/spec"
 )
 
 const (
@@ -22,7 +20,7 @@ const (
 	endpoint = "https://indexnow.example.test/indexnow"
 )
 
-var site = spec.IndexNow{Host: host, Key: key, Sitemap: "/sitemap.xml"}
+var site = Site{Host: host, Key: key, Sitemap: "/sitemap.xml"}
 
 // world serves a site and the IndexNow endpoint from one test server: every request, whatever
 // its URL, is routed there with its host kept.

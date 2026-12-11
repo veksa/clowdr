@@ -1,15 +1,19 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"sync"
 
+	"github.com/veksa/clowdr/internal/deploy"
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/runtime"
+	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -25,8 +29,66 @@ type PluginRequest struct {
 	Env    map[string]string `json:"env,omitempty"`
 }
 
-// FeaturePluginHost is the server plugin host: /v1/plugins and /x/ (clowdrd 0.10.0).
+// FeaturePluginHost is the server plugin host: /v1/plugins and /x/, the plugins block of a spec
+// with the deploy hooks, and clowctl <plugin> (clowdrd 0.10.0).
 const FeaturePluginHost = "plugin-host"
+
+// prepare runs the deploy hooks' prepare of the plugins sp names; a server without the plugin
+// host refuses a spec that names any.
+func (s *Server) prepare(ctx context.Context, project string, sp spec.Service) (spec.Service, error) {
+	if s.Plugins == nil {
+		if len(sp.Plugins) > 0 {
+			return sp, fmt.Errorf("service %s has a plugins block, and this server runs no plugins", sp.Name)
+		}
+		return sp, nil
+	}
+	return s.Plugins.Prepare(ctx, project, sp)
+}
+
+// live runs the deploy hooks' live of the plugins rel's spec names.
+func (s *Server) live(ctx context.Context, project string, rel store.Release, rollback, skip bool, p deploy.Progress) {
+	if s.Plugins == nil || skip {
+		return
+	}
+	s.Plugins.Live(ctx, project, rel, rollback, p)
+}
+
+// pluginCLI runs clowctl <plugin> <args…> in the plugin, for the project of the URL, and
+// streams its NDJSON frames back.
+func (s *Server) pluginCLI(w http.ResponseWriter, r *http.Request) {
+	var req PluginCLIRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	p, project, name := principal(r), r.PathValue("project"), r.PathValue("plugin")
+	services, err := s.Plugins.HookServices(project, name)
+	if err != nil {
+		writeErr(w, errStatus(err), err.Error())
+		return
+	}
+	call := pluginsdk.CLICall{Args: req.Args, Project: project, Env: p.Env, Admin: p.Admin, Services: services}
+	body, err := s.Plugins.CLI(r.Context(), name, call)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	defer body.Close()
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(200)
+	fl, _ := w.(http.Flusher)
+	pluginsdk.ReadLines(body, func(line string) {
+		io.WriteString(w, line+"\n")
+		if fl != nil {
+			fl.Flush()
+		}
+	})
+}
+
+// PluginCLIRequest is a run of clowctl <plugin> <args…>.
+type PluginCLIRequest struct {
+	Args []string `json:"args"`
+}
 
 func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.HandlerFunc)) {
 	if s.Plugins == nil {
@@ -42,6 +104,7 @@ func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.
 		name := r.PathValue("plugin")
 		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/" + name, Admin: true})
 	})
+	a("POST /v1/projects/{project}/plugins/{plugin}/cli", s.pluginCLI)
 	a("/v1/projects/{project}/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		p, project, name := principal(r), r.PathValue("project"), r.PathValue("plugin")
 		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteProject, Prefix: "/v1/projects/" + project + "/x/" + name,

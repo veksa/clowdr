@@ -119,7 +119,7 @@ registry, stops the deploy. --allow-outdated deploys anyway and is recorded in t
 	cmd.Flags().BoolVar(&noGC, "no-gc", false, "keep older local images and the build cache as they are")
 	cmd.Flags().StringVar(&keepCache, "keep-cache", "20GB", "build cache to keep after deploying (empty: do not touch)")
 	cmd.Flags().BoolVar(&a.allowOutdated, "allow-outdated", false, "skip the check of locked packages from clowdr registries (clowctl npm check); recorded in the release")
-	cmd.Flags().BoolVar(&a.noIndexNow, "no-indexnow", false, "do not submit the sitemap to IndexNow after the deploy")
+	noHooksFlags(cmd, &a.noHooks)
 	return cmd
 }
 
@@ -136,7 +136,7 @@ func (a *app) deployOne(ctx context.Context, d *config.Deploy, t *target, name s
 	var refs []string
 	s := d.Services[name]
 	dir := filepath.Join(d.Dir, filepath.FromSlash(s.Path))
-	req := api.DeployRequest{Spec: sp, Author: gitAuthor(), AllowOutdated: a.allowOutdated}
+	req := api.DeployRequest{Spec: sp, Author: gitAuthor(), AllowOutdated: a.allowOutdated, NoHooks: a.noHooks && len(sp.Plugins) > 0}
 	if tag == "" && (s.Migrate != nil || (image == "" && buildsServiceImage(s))) {
 		tag = versionTag(dir)
 	}
@@ -182,7 +182,6 @@ func (a *app) deployOne(ctx context.Context, d *config.Deploy, t *target, name s
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	fmt.Fprintf(a.err, "✓ %s r%d live in %s\n", name, ev.Release.ID, time.Since(start).Round(100*time.Millisecond))
-	a.notifyIndexNow(ctx, d, name)
 	return refs, nil
 }
 
@@ -228,15 +227,15 @@ func (a *app) rollbackCmd() *cobra.Command {
 		Use:   "rollback <service>",
 		Short: "Go back to the previous release (the image is still on the server)",
 		Long: `Switches the service back to the previous release, or to --to, without a build: the image
-is still on the server. When deploy.yml has an indexnow block for the service, its sitemap is
-submitted to IndexNow afterwards, as after a deploy; --no-indexnow skips it.`,
+is still on the server. The live hooks of the plugins the release names run afterwards, as after
+a deploy (an IndexNow submission); --no-hooks skips them.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := a.target(true)
 			if err != nil {
 				return err
 			}
-			req := api.RollbackRequest{Author: gitAuthor()}
+			req := api.RollbackRequest{Author: gitAuthor(), NoHooks: a.noHooks}
 			if to != "" {
 				id, err := strconv.ParseUint(strings.TrimPrefix(to, "r"), 10, 64)
 				if err != nil {
@@ -249,15 +248,11 @@ submitted to IndexNow afterwards, as after a deploy; --no-indexnow skips it.`,
 				return err
 			}
 			fmt.Fprintf(a.err, "✓ %s rolled back, now r%d (%s)\n", args[0], ev.Release.ID, ev.Release.Version)
-			if a.loadErr == nil {
-				a.warnRolledBackKey(cmd.Context(), t.client, args[0], ev.Release)
-				a.notifyIndexNow(cmd.Context(), a.deploy, args[0])
-			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&to, "to", "", "release id (default: previous)")
-	cmd.Flags().BoolVar(&a.noIndexNow, "no-indexnow", false, "do not submit the sitemap to IndexNow after the rollback")
+	noHooksFlags(cmd, &a.noHooks)
 	return cmd
 }
 
@@ -1279,50 +1274,35 @@ func (a *app) confirmAllowOutdated(ctx context.Context, c *api.Client) bool {
 	return true
 }
 
-// withServerFeatures is the spec to send to the server: without the IndexNow key when the server
-// does not serve key files, as an older one refuses a spec with a field it does not know.
+// withServerFeatures checks that the server can take sp: a route to a plugin or a plugins block
+// needs its plugin host.
 func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Service) (spec.Service, error) {
+	needs := ""
 	for _, r := range sp.Routes {
-		if r.Plugin == "" {
-			continue
+		if r.Plugin != "" {
+			needs = fmt.Sprintf("route %s goes to plugin %s", r.Path, r.Plugin)
+			break
 		}
-		var v api.Version
-		if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
-			return sp, err
-		}
-		if !slices.Contains(v.Features, api.FeaturePluginHost) {
-			return sp, fmt.Errorf("service %s: route %s goes to plugin %s, and this server has no plugin host (clowdrd 0.10.0 or newer has)", sp.Name, r.Path, r.Plugin)
-		}
-		break
 	}
-	if sp.IndexNowKey == "" {
+	if needs == "" && len(sp.Plugins) > 0 {
+		needs = "it has a plugins block (or indexnow)"
+	}
+	if needs == "" {
 		return sp, nil
 	}
-	serves, err := a.servesIndexNowKeyFiles(ctx, c, sp.IndexNowKey)
-	if err != nil {
+	var v api.Version
+	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
 		return sp, err
 	}
-	if !serves {
-		sp.IndexNowKey = ""
+	if !slices.Contains(v.Features, api.FeaturePluginHost) {
+		return sp, fmt.Errorf("service %s: %s, and this server has no plugin host (clowdrd 0.10.0 or newer has)", sp.Name, needs)
 	}
 	return sp, nil
 }
 
-// servesIndexNowKeyFiles reports whether the server lists the indexnow feature. It is asked once
-// per run, and the warning that the site has to serve /<key>.txt itself then is given once. A
-// failed request is an error, not an old server: taking the key out of the spec of a server
-// that serves it would drop its key file.
-func (a *app) servesIndexNowKeyFiles(ctx context.Context, c *api.Client, key string) (bool, error) {
-	if a.servesIndexNowKey == nil {
-		var v api.Version
-		if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
-			return false, err
-		}
-		ok := slices.Contains(v.Features, api.FeatureIndexNow)
-		a.servesIndexNowKey = &ok
-		if !ok {
-			fmt.Fprintf(a.err, "! the server does not serve IndexNow key files (clowdrd 0.9.0 or newer does): the site must serve /%s.txt itself\n", key)
-		}
-	}
-	return *a.servesIndexNowKey, nil
+// noHooksFlags adds --no-hooks, and --no-indexnow, its name from before the indexnow plugin.
+func noHooksFlags(cmd *cobra.Command, v *bool) {
+	cmd.Flags().BoolVar(v, "no-hooks", false, "skip the live hooks of the plugins in deploy.yml's plugins blocks (an IndexNow submission)")
+	cmd.Flags().BoolVar(v, "no-indexnow", false, "the same as --no-hooks")
+	cmd.Flags().MarkHidden("no-indexnow")
 }

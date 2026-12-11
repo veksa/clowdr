@@ -2,12 +2,19 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/veksa/clowdr/internal/api"
+	"github.com/veksa/clowdr/internal/spec"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // External commands: `clowctl ota publish` runs `clowctl-ota publish` from PATH when clowctl has
@@ -27,11 +34,10 @@ const (
 // valueFlags are the global flags that take a value: they may come before the command's name.
 var valueFlags = map[string]bool{"-e": true, "--env": true, "-p": true, "--project": true, "--context": true, "-o": true, "--output": true}
 
-// external finds the external command of args: the first word that is not a global flag or
-// its value, when clowctl itself has no command of that name. It returns the binary, the global
-// flags before the name and the arguments after it.
-func external(root *cobra.Command, args []string, lookPath func(string) (string, error)) (bin string, globals, rest []string, ok bool) {
-	for i := 0; i < len(args); i++ {
+// commandWord finds the command of args: the first word that is not a global flag or its value.
+// ok is false when clowctl itself has a command of that name, or there is none.
+func commandWord(root *cobra.Command, args []string) (i int, ok bool) {
+	for i = 0; i < len(args); i++ {
 		arg := args[i]
 		if strings.HasPrefix(arg, "-") {
 			if valueFlags[arg] {
@@ -41,19 +47,83 @@ func external(root *cobra.Command, args []string, lookPath func(string) (string,
 		}
 		for _, c := range root.Commands() {
 			if c.Name() == arg || c.HasAlias(arg) {
-				return "", nil, nil, false
+				return 0, false
 			}
 		}
 		if arg == "help" || arg == "completion" || strings.ContainsAny(arg, `/\`) {
-			return "", nil, nil, false
+			return 0, false
 		}
-		bin, err := lookPath(externalPrefix + arg)
-		if err != nil {
-			return "", nil, nil, false
-		}
-		return bin, args[:i], args[i+1:], true
+		return i, true
 	}
-	return "", nil, nil, false
+	return 0, false
+}
+
+// external finds the external command of args, when clowctl itself has no command of that name.
+// It returns the binary, the global flags before the name and the arguments after it.
+func external(root *cobra.Command, args []string, lookPath func(string) (string, error)) (bin string, globals, rest []string, ok bool) {
+	i, ok := commandWord(root, args)
+	if !ok {
+		return "", nil, nil, false
+	}
+	bin, err := lookPath(externalPrefix + args[i])
+	if err != nil {
+		return "", nil, nil, false
+	}
+	return bin, args[:i], args[i+1:], true
+}
+
+// pluginCommand finds the server plugin args name, when clowctl has no command of that name and
+// there is no external command for it: clowctl <plugin> <args…> runs in the plugin
+// (pluginsdk.CapCLI).
+func pluginCommand(root *cobra.Command, args []string) (name string, globals, rest []string, ok bool) {
+	i, ok := commandWord(root, args)
+	if !ok || !spec.ValidName(args[i]) {
+		return "", nil, nil, false
+	}
+	return args[i], args[:i], args[i+1:], true
+}
+
+// runPlugin runs clowctl <name> <args…> in the server plugin name, for the project clowctl
+// resolves, and exits with its code.
+func (a *app) runPlugin(ctx context.Context, root *cobra.Command, name string, globals, rest []string) error {
+	if err := root.PersistentFlags().Parse(globals); err != nil {
+		return err
+	}
+	if err := a.load(); err != nil {
+		return err
+	}
+	t, err := a.target(true)
+	if err != nil {
+		return fmt.Errorf("unknown command %q: %w (clowctl help)", name, err)
+	}
+	code := 0
+	var got bool
+	err = t.client.NDJSON(ctx, "POST", api.Path("projects", t.project, "plugins", name, "cli"), api.PluginCLIRequest{Args: rest}, func(raw []byte) error {
+		var f pluginsdk.CLIFrame
+		if err := json.Unmarshal(raw, &f); err != nil {
+			return err
+		}
+		io.WriteString(a.out, f.Out)
+		io.WriteString(a.err, f.Err)
+		if f.Exit != nil {
+			code, got = *f.Exit, true
+		}
+		return nil
+	})
+	var se *api.StatusError
+	if errors.As(err, &se) && se.Status == 404 {
+		return fmt.Errorf("unknown command %q: clowctl has none, there is no clowctl-%s on PATH, and %s (clowctl help)", name, name, se.Message)
+	}
+	if err != nil {
+		return err
+	}
+	if !got {
+		return fmt.Errorf("plugin %s ended without an exit code", name)
+	}
+	if code != 0 {
+		return exitError(code)
+	}
+	return nil
 }
 
 // runExternal runs an external command with the target clowctl resolves from the global flags,

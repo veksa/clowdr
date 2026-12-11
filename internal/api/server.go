@@ -628,6 +628,15 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	sp, err := s.prepare(r.Context(), project, req.Spec)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := s.Engine.CheckSpec(project, withDefaults(sp)); err != nil {
+		writeErr(w, 400, "with the routes of its plugins: "+err.Error())
+		return
+	}
 	if err := deploy.CheckImage(project, image); err != nil {
 		writeErr(w, 403, err.Error())
 		return
@@ -657,9 +666,12 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.stream(w, r, func(ctx context.Context, p deploy.Progress) (*store.Release, error) {
 		rel, err := s.Engine.Deploy(ctx, deploy.Request{
-			Project: project, Spec: req.Spec, Image: image, Version: req.Version, Author: author(r, req.Author),
+			Project: project, Spec: sp, Image: image, Version: req.Version, Author: author(r, req.Author),
 			AllowOutdated: req.AllowOutdated, Migrate: migrate, RunMigrate: migrate != nil,
 		}, p)
+		if err == nil {
+			s.live(ctx, project, rel, false, req.NoHooks, p)
+		}
 		return &rel, err
 	})
 }
@@ -700,6 +712,9 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.stream(w, r, func(ctx context.Context, p deploy.Progress) (*store.Release, error) {
 		rel, err := s.Engine.Rollback(ctx, r.PathValue("project"), r.PathValue("service"), req.To, author(r, req.Author), p)
+		if err == nil {
+			s.live(ctx, r.PathValue("project"), rel, true, req.NoHooks, p)
+		}
 		return &rel, err
 	})
 }
@@ -750,11 +765,21 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	for _, sp := range req.Services {
+	for i, sp := range req.Services {
 		if err := s.Engine.CheckSpec(project, withDefaults(sp)); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
+		sp, err := s.prepare(r.Context(), project, sp)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err := s.Engine.CheckSpec(project, withDefaults(sp)); err != nil {
+			writeErr(w, 400, "with the routes of its plugins: "+err.Error())
+			return
+		}
+		req.Services[i] = sp
 	}
 	s.stream(w, r, func(ctx context.Context, p deploy.Progress) (*store.Release, error) {
 		for _, sp := range req.Services {
@@ -799,7 +824,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 // IngressOnly reports whether a and b differ only in fields that live in nginx.
 func IngressOnly(a, b spec.Service) bool {
 	a.Domains, a.Routes, a.TLS, a.MaxBody, a.Timeout, a.NginxExtra = b.Domains, b.Routes, b.TLS, b.MaxBody, b.Timeout, b.NginxExtra
-	a.IndexNowKey = b.IndexNowKey
+	a.IndexNowKey, a.Plugins = b.IndexNowKey, b.Plugins
 	return reflect.DeepEqual(a, b)
 }
 

@@ -64,6 +64,11 @@ func (h *Host) listenHost(name, path string) error {
 		h.Notify(n)
 		w.WriteHeader(http.StatusAccepted)
 	})
+	mux.HandleFunc("POST "+pluginsdk.HostFetch, func(w http.ResponseWriter, r *http.Request) {
+		if h.allowed(w, name, pluginsdk.CapSites) {
+			h.serveFetch(w, r)
+		}
+	})
 	api.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go api.srv.Serve(l)
 	h.mu.Lock()

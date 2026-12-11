@@ -166,6 +166,23 @@ func (c *Client) Stream(ctx context.Context, method, path string, body any, fn f
 	}
 }
 
+// NDJSON calls fn with each line of an NDJSON answer, until it ends or fn fails.
+func (c *Client) NDJSON(ctx context.Context, method, path string, body any, fn func([]byte) error) error {
+	resp, err := c.req(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		if err := fn(sc.Bytes()); err != nil {
+			return err
+		}
+	}
+	return sc.Err()
+}
+
 // Logs streams log lines.
 func (c *Client) Logs(ctx context.Context, path string, fn func(LogLine)) error {
 	resp, err := c.req(ctx, "GET", path, nil)

@@ -197,8 +197,9 @@ func serverBody(b *strings.Builder, project string, s ServiceView, byName map[st
 	if s.Spec.NginxExtra != "" {
 		writeExtra(b, "    ", s.Spec.NginxExtra)
 	}
-	// The IndexNow key file, served by nginx so that the site does not have to ship it. An exact
-	// location wins over every prefix route. The key is [A-Za-z0-9-] (spec.ValidIndexNowKey).
+	// The IndexNow key file of a release made by clowctl before 0.10.0 (the indexnow plugin serves
+	// it since). An exact location wins over every prefix route. The key is [A-Za-z0-9-]
+	// (spec.ValidIndexNowKey).
 	if k := s.Spec.IndexNowKey; k != "" {
 		fmt.Fprintf(b, "    location = /%s.txt {\n        default_type text/plain;\n        return 200 \"%s\\n\";\n    }\n", k, k)
 	}
@@ -219,7 +220,11 @@ func serverBody(b *strings.Builder, project string, s ServiceView, byName map[st
 }
 
 func writeLocation(b *strings.Builder, project string, r spec.Route, target string, byName map[string]*ServiceView) {
-	fmt.Fprintf(b, "    location %s {\n", r.Path)
+	if r.Exact {
+		fmt.Fprintf(b, "    location = %s {\n", r.Path)
+	} else {
+		fmt.Fprintf(b, "    location %s {\n", r.Path)
+	}
 	if r.Plugin != "" {
 		writePluginLocation(b, project, r)
 		return
@@ -251,13 +256,20 @@ func writeLocation(b *strings.Builder, project string, r spec.Route, target stri
 // replaced, so no escape in the request can leave /_plugin/<project>/<plugin>/; nginx sets every
 // header clowdrd believes, whatever the client sent.
 func writePluginLocation(b *strings.Builder, project string, r spec.Route) {
-	fmt.Fprintf(b, "        proxy_pass http://unix:%s:%s%s/%s/;\n", APISocket, PluginRoutePrefix, project, r.Plugin)
+	// an exact route passes its own path (Service.Validate keeps it safe to write), a folder what
+	// follows it
+	rest := ""
+	prefix := strings.TrimSuffix(r.Path, "/")
+	if r.Exact {
+		rest, prefix = strings.TrimPrefix(r.Path, "/"), `""`
+	}
+	fmt.Fprintf(b, "        proxy_pass http://unix:%s:%s%s/%s/%s;\n", APISocket, PluginRoutePrefix, project, r.Plugin, rest)
 	b.WriteString("        proxy_http_version 1.1;\n")
 	b.WriteString("        proxy_set_header Host $host;\n")
 	b.WriteString("        proxy_set_header X-Forwarded-For $remote_addr;\n")
 	b.WriteString("        proxy_set_header X-Forwarded-Host $host;\n")
 	b.WriteString("        proxy_set_header X-Forwarded-Proto https;\n")
-	fmt.Fprintf(b, "        proxy_set_header X-Forwarded-Prefix %s;\n", strings.TrimSuffix(r.Path, "/"))
+	fmt.Fprintf(b, "        proxy_set_header X-Forwarded-Prefix %s;\n", prefix)
 	fmt.Fprintf(b, "        proxy_set_header %s %s;\n", ViaHeader, ViaPluginRoute)
 	if r.Timeout > 0 {
 		writeTimeout(b, "        ", r.Timeout)

@@ -1,8 +1,8 @@
-// Package indexnow tells IndexNow (https://www.indexnow.org) which pages of a site changed: the
+// The submission to IndexNow (https://www.indexnow.org) of which pages of a site changed: the
 // URLs of its sitemap after a deploy, or the pages given by hand. IndexNow is read by Bing,
 // Yandex, Seznam and Naver; Google does not use it. A submission is a hint to search engines,
 // so nothing here fails the caller: every problem ends up in the Report.
-package indexnow
+package main
 
 import (
 	"bytes"
@@ -16,8 +16,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/veksa/clowdr/internal/spec"
 )
 
 // Endpoint is the shared IndexNow endpoint: it passes every submission on to all search engines
@@ -36,6 +34,13 @@ const (
 	maxKeyFile = 1 << 10
 	maxReply   = 1 << 10
 )
+
+// Site is where to submit: the host, its key, and the path of its sitemap.
+type Site struct {
+	Host    string
+	Key     string
+	Sitemap string
+}
 
 // Notifier submits URLs to IndexNow.
 type Notifier struct {
@@ -92,7 +97,7 @@ func (r Report) OK() bool { return r.urls > 0 && r.accepted == r.urls }
 // It first checks that https://<host>/<key>.txt holds the key, as IndexNow will, and skips the
 // submission when it does not. The whole run takes at most 30 seconds and is not retried; reading
 // the key file and the sitemaps stops after 20 of them, so that what was read is still submitted.
-func (n *Notifier) Notify(ctx context.Context, s spec.IndexNow, paths []string) Report {
+func (n *Notifier) Notify(ctx context.Context, s Site, paths []string) Report {
 	ctx, cancel := context.WithTimeout(ctx, or(n.budget, budget))
 	defer cancel()
 	readCtx, cancelRead := context.WithTimeout(ctx, or(n.readBudget, readBudget))
@@ -176,7 +181,7 @@ func checkKeyFile(ctx context.Context, c *http.Client, keyURL, key string) error
 		return errors.New(answered(resp))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("answered %s, want 200 with the key (serve it from the site, or update clowdrd to serve it)", resp.Status)
+		return fmt.Errorf("answered %s, want 200 with the key (the indexnow plugin serves it on the service's domains)", resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxKeyFile))
 	if err != nil {

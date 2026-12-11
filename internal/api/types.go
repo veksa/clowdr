@@ -20,6 +20,9 @@ type DeployRequest struct {
 	// AllowOutdated is recorded in the release: the client skipped its check of locked private
 	// packages. Sent only to servers with FeatureAllowOutdated (older ones refuse unknown fields).
 	AllowOutdated bool `json:"allow_outdated,omitempty"`
+	// NoHooks skips the live hooks of the plugins (clowctl --no-hooks). Sent only to servers
+	// with FeaturePluginHost.
+	NoHooks bool `json:"no_hooks,omitempty"`
 	// Migrate runs the service's migrate image, pushed as <project>/<service>/migrate:<MigrateTag>,
 	// before the new release starts. Its Image is set by the server. Sent only to servers with
 	// FeatureMigrate.
@@ -51,6 +54,9 @@ const (
 type RollbackRequest struct {
 	To     uint64 `json:"to,omitempty"`
 	Author string `json:"author,omitempty"`
+	// NoHooks skips the live hooks of the plugins (clowctl --no-hooks). Sent only to servers
+	// with FeaturePluginHost.
+	NoHooks bool `json:"no_hooks,omitempty"`
 }
 
 type RestartRequest struct {

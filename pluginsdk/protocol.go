@@ -30,7 +30,7 @@ const (
 )
 
 // Capabilities lists every capability, in the order they are shown.
-var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapProjects, CapNotifyDeliver, CapNotifySend, CapEgress}
+var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapProjects, CapNotifyDeliver, CapNotifySend, CapDeploy, CapCLI, CapSites, CapEgress}
 
 // Manifest is what a plugin answers at GET /_clowdr/manifest, and what its binary prints when
 // run with the single argument "manifest" (how a build puts it into the image's label).
@@ -134,4 +134,8 @@ const (
 	// HostNotify takes a Notification (CapNotifySend) and passes it to the plugins with
 	// CapNotifyDeliver; Source is set to the caller.
 	HostNotify = "/v1/notify"
+	// HostFetch takes {"url": "https://<domain of a project>/<path>"} (CapSites) and answers
+	// with what the server's nginx answers to a GET of it: the status, the headers and the body.
+	// Redirects are not followed.
+	HostFetch = "/v1/fetch"
 )

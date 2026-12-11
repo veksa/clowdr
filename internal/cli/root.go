@@ -19,7 +19,6 @@ import (
 
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/config"
-	"github.com/veksa/clowdr/internal/indexnow"
 )
 
 type app struct {
@@ -37,12 +36,8 @@ type app struct {
 	cfg     *UserConfig
 	// allowOutdated is deploy --allow-outdated: recorded in each release.
 	allowOutdated bool
-	// indexNow submits a service's pages after a deploy or a rollback; tests point it elsewhere.
-	indexNow *indexnow.Notifier
-	// noIndexNow is deploy and rollback --no-indexnow.
-	noIndexNow bool
-	// servesIndexNowKey caches whether the server serves IndexNow key files (withServerFeatures).
-	servesIndexNowKey *bool
+	// noHooks is deploy and rollback --no-hooks: the plugins' live hooks are skipped.
+	noHooks bool
 }
 
 // target is where a command goes.
@@ -74,7 +69,7 @@ func newRoot(a *app) *cobra.Command {
 	f.StringVarP(&a.output, "output", "o", "table", "output format: table|json")
 
 	root.AddCommand(
-		a.deployCmd(), a.applyCmd(), a.diffCmd(), a.rollbackCmd(), a.migrateCmd(), a.indexNowCmd(), a.releasesCmd(),
+		a.deployCmd(), a.applyCmd(), a.diffCmd(), a.rollbackCmd(), a.migrateCmd(), a.releasesCmd(),
 		a.psCmd(), a.statusCmd(), a.routesCmd(), a.logsCmd(), a.accessCmd(), a.traceCmd(), a.metricsCmd(), a.analyticsCmd(), a.sdkCmd(), a.eventsCmd(), a.scaleCmd(), a.execCmd(), a.profileCmd(), a.topCmd(), a.volumeCmd(), a.addonCmd(), a.gcCmd(),
 		a.restartCmd(), a.stopCmd(), a.startCmd(), a.rmCmd(), a.envCmd(),
 		a.contextCmd(), a.projectCmd(), a.tokenCmd(), a.platformCmd(), a.versionCmd(), a.selfUpdateCmd(),
@@ -87,11 +82,13 @@ func newRoot(a *app) *cobra.Command {
 func Execute(version string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	a := &app{version: version, out: os.Stdout, err: os.Stderr, indexNow: &indexnow.Notifier{}}
+	a := &app{version: version, out: os.Stdout, err: os.Stderr}
 	root := newRoot(a)
 	run := func() error { return root.ExecuteContext(ctx) }
 	if bin, globals, rest, ok := external(root, os.Args[1:], exec.LookPath); ok {
 		run = func() error { return a.runExternal(ctx, root, bin, globals, rest) }
+	} else if name, globals, rest, ok := pluginCommand(root, os.Args[1:]); ok {
+		run = func() error { return a.runPlugin(ctx, root, name, globals, rest) }
 	}
 	if err := run(); err != nil {
 		var code exitError

@@ -98,24 +98,10 @@ func TestIndexNowKey(t *testing.T) {
 			t.Errorf("service indexnow key %q: %v", k, err)
 		}
 	}
-	good := IndexNow{Host: "example.com", Key: "abcdefgh", Sitemap: "/sitemap.xml"}
-	if err := good.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	for name, n := range map[string]IndexNow{
-		"key":      {Host: "example.com", Key: "abc def!", Sitemap: "/sitemap.xml"},
-		"wildcard": {Host: "*.example.com", Key: "abcdefgh", Sitemap: "/sitemap.xml"},
-		"host":     {Host: "example.com/x", Key: "abcdefgh", Sitemap: "/sitemap.xml"},
-		"sitemap":  {Host: "example.com", Key: "abcdefgh", Sitemap: "sitemap.xml"},
-	} {
-		if err := n.Validate(); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
 }
 
 func TestPluginRoute(t *testing.T) {
-	ok := Service{Name: "api", Port: 80, Routes: []Route{{Path: "/_ota/", Plugin: "ota"}}}
+	ok := Service{Name: "api", Port: 80, Routes: []Route{{Path: "/_ota/", Plugin: "ota"}, {Path: "/k.txt", Plugin: "indexnow", Exact: true}}}
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +114,8 @@ func TestPluginRoute(t *testing.T) {
 		{Route{Path: "/_ota/", Plugin: "ota", NginxExtra: "gzip on;"}, "no nginx_extra"},
 		{Route{Path: "/_ota", Plugin: "ota"}, "ends with /"},
 		{Route{Path: "/", Plugin: "ota"}, "other than /"},
+		{Route{Path: "/k/", Plugin: "ota", Exact: true}, "not a folder"},
+		{Route{Path: "/k.txt", Exact: true}, "only a plugin route is exact"},
 	} {
 		s := Service{Name: "api", Port: 80, Routes: []Route{c.r}}
 		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {

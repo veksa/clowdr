@@ -3,6 +3,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -35,9 +36,13 @@ type Service struct {
 	// expose_to). It is project-wide in deploy.yml and copied into every service.
 	AcceptFrom []string          `json:"accept_from,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
-	// IndexNowKey has nginx answer /<key>.txt with the key on the service's domains, the key file
-	// of IndexNow. It is written into nginx config: ValidIndexNowKey keeps that safe.
+	// IndexNowKey has nginx answer /<key>.txt with the key on the service's domains. Only
+	// releases made by clowctl before 0.10.0 have it: the indexnow plugin serves the key since.
+	// It is written into nginx config: ValidIndexNowKey keeps that safe.
 	IndexNowKey string `json:"indexnow_key,omitempty"`
+	// Plugins are the service's plugins.<plugin> blocks of deploy.yml, as JSON, for the deploy
+	// hooks of those plugins (docs/plugin-host.md); clowdrd does not read them.
+	Plugins map[string]json.RawMessage `json:"plugins,omitempty"`
 }
 
 // Migrate is a service's migration step: a one-off container from its own image that runs
@@ -105,7 +110,9 @@ type Route struct {
 	Service string `json:"service,omitempty"` // another service of the same project
 	// Plugin passes the route to a server plugin's public routes (docs/plugin-host.md), on the
 	// service's own domains.
-	Plugin     string        `json:"plugin,omitempty"`
+	Plugin string `json:"plugin,omitempty"`
+	// Exact makes a plugin route one path instead of a folder (a deploy hook's key file).
+	Exact      bool          `json:"exact,omitempty"`
 	Timeout    time.Duration `json:"timeout,omitempty"`
 	Buffering  *bool         `json:"buffering,omitempty"`
 	MaxBody    *int64        `json:"max_body,omitempty"`
@@ -154,38 +161,12 @@ func ValidDomain(s string) bool { return domainRe.MatchString(s) }
 
 func ValidEnvName(s string) bool { return envRe.MatchString(s) }
 
-// ValidPath reports whether s is a URL path, starting with /, that reads the same to nginx and
-// in an HTTP request line.
-func ValidPath(s string) bool { return pathRe.MatchString(s) }
-
 // indexNowKeyRe is the key format of the IndexNow protocol. It is also what keeps a key safe to
 // write into nginx config and into a URL path: no quotes, spaces, ';' or braces.
 var indexNowKeyRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,128}$`)
 
 // ValidIndexNowKey reports whether s is an IndexNow key: 8 to 128 letters, digits or '-'.
 func ValidIndexNowKey(s string) bool { return indexNowKeyRe.MatchString(s) }
-
-// IndexNow is where clowctl tells IndexNow about a service's pages after a deploy: the URLs of
-// the sitemap at Sitemap on Host, submitted with Key, whose key file is https://<Host>/<Key>.txt.
-type IndexNow struct {
-	Host    string
-	Key     string
-	Sitemap string
-}
-
-// Validate checks the resolved settings.
-func (n *IndexNow) Validate() error {
-	if !ValidIndexNowKey(n.Key) {
-		return errors.New("indexnow: key must be 8 to 128 letters, digits or '-'")
-	}
-	if !ValidDomain(n.Host) || strings.HasPrefix(n.Host, "*.") {
-		return fmt.Errorf("indexnow: host %q must be a domain without a wildcard", n.Host)
-	}
-	if !ValidPath(n.Sitemap) {
-		return fmt.Errorf("indexnow: sitemap %q must be a URL path starting with /", n.Sitemap)
-	}
-	return nil
-}
 
 // Defaults fills zero values.
 func (s *Service) Defaults() {
@@ -277,9 +258,13 @@ func (s *Service) Validate() error {
 				return errf("route %s: a route goes to a service or to a plugin, not both", r.Path)
 			case r.NginxExtra != "":
 				return errf("route %s: a plugin route takes no nginx_extra", r.Path)
-			case r.Path == "/" || !strings.HasSuffix(r.Path, "/"):
+			case r.Exact && strings.HasSuffix(r.Path, "/"):
+				return errf("route %s: an exact plugin route is a path, not a folder", r.Path)
+			case !r.Exact && (r.Path == "/" || !strings.HasSuffix(r.Path, "/")):
 				return errf("route %s: a plugin route is a folder other than / (ends with /)", r.Path)
 			}
+		} else if r.Exact {
+			return errf("route %s: only a plugin route is exact", r.Path)
 		}
 	}
 	for _, v := range s.Volumes {
@@ -293,6 +278,14 @@ func (s *Service) Validate() error {
 	for _, e := range s.Env {
 		if !ValidEnvName(e) {
 			return errf("invalid env name %q", e)
+		}
+	}
+	for name, c := range s.Plugins {
+		if !ValidName(name) {
+			return errf("plugins: invalid plugin name %q", name)
+		}
+		if len(c) > 64<<10 {
+			return errf("plugins.%s: larger than 64 KB", name)
 		}
 	}
 	if s.IndexNowKey != "" && !ValidIndexNowKey(s.IndexNowKey) {
