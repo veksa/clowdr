@@ -52,7 +52,7 @@ Every command is for the admin token.
 |---|---|
 | name, volume | `clowdr-plugin-<name>` |
 | socket | `/run/clowdr/plugin.sock` (`$CLOWDR_SOCKET`); the plugin creates it |
-| data | `/data` (`$CLOWDR_DATA`), a volume that survives upgrades |
+| data | `/data` (`$CLOWDR_DATA`), a volume that survives upgrades. Docker gives a new volume the owner of the image's `/data`: an image that runs as another user than root has `/data` owned by that user (`COPY --chown=65534:65534 data /data`) |
 | root file system | read-only; `/tmp` is a 16 MB tmpfs |
 | limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no `NET_RAW`, `no-new-privileges` |
 | network | none, or Docker's bridge with `net:egress` |
