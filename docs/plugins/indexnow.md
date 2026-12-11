@@ -1,21 +1,31 @@
-# IndexNow
+# The indexnow plugin
 
 [IndexNow](https://www.indexnow.org) lets a site tell search engines which of its pages changed,
 so they crawl them now instead of on their next visit. Bing, Yandex, Seznam and Naver read it;
-Google does not. With an `indexnow` block, `clowctl deploy` and `clowctl rollback` submit every
-URL of the service's sitemap once the release is live.
+Google does not. The official `indexnow` plugin (`plugins/indexnow`) submits every URL of a
+service's sitemap once a release of it is live, after `clowctl deploy` and `clowctl rollback`.
+It is an ordinary plugin on the [deploy hooks](../plugin-host.md#deploy-hooks).
+
+```sh
+clowctl plugin install indexnow     # once per server
+```
 
 ```yaml
 services:
   web:
     port: 8080
     domains: { prod: [example.com, www.example.com] }
-    indexnow:
-      key: 3f6c1a9e0b7d4c2a8e5f1b6d9c0a7e3b   # required: 8-128 of [A-Za-z0-9-]
-      sitemap: /sitemap.xml                  # default
-      host: example.com                      # default: the first domain of the env without a wildcard
-      envs: [prod]                           # default: every env where the service has domains
+    plugins:
+      indexnow:
+        key: 3f6c1a9e0b7d4c2a8e5f1b6d9c0a7e3b   # required: 8-128 of [A-Za-z0-9-]
+        sitemap: /sitemap.xml                  # default
+        host: example.com                      # default: the first domain of the env without a wildcard
+        envs: [prod]                           # default: every env
 ```
+
+The block from before the plugin, `indexnow:` right in the service, still works: it is
+`plugins.indexnow`, by default in the envs where the service has domains. A deploy with either
+is refused while the plugin is not installed.
 
 - `key` is public by design: anyone can read it at `https://<host>/<key>.txt`, which is how
   IndexNow checks that the submission comes from the site. Any random string will do; without
@@ -24,21 +34,20 @@ services:
   domain the site is served from: when the first domain only redirects to the site (say
   `example.com` to `www.example.com`), set `host`. A redirecting host is refused with a `!` line
   that says where it points, as IndexNow does not follow redirects either.
-- The block needs a web service: `port` and at least one domain in each of its envs.
+- The block needs a web service (`port`). In an env where the service has no domain it does
+  nothing.
 
 ## The key file
 
-clowdrd 0.9.0 and newer serve the key file on every domain of the service from nginx:
-`location = /<key>.txt` answers `200` with the key, so the site does not ship it. An older
-clowdrd does not know the field: clowctl leaves it out of the spec, warns once, and the site
-has to serve `/<key>.txt` itself (for example `public/<key>.txt`). When clowctl cannot ask the
-server what it supports, the deploy stops rather than leave the key out.
-
-A rollback restores the spec of the release it goes back to, key file included: going back to a
-release deployed before the `indexnow` block takes the file away until the next deploy, and
-clowctl says so.
+The plugin claims `/<key>.txt` on every domain of the service when it is deployed (an exact
+route of the release): nginx passes it to the plugin, which answers `200` with the key, so the
+site does not ship it. It answers only for keys a deploy of that project named; a rollback to a
+release deployed before the block takes the route away with it.
 
 ## What a submission does
+
+The plugin reads the site through the server's own nginx (`sites:read`), so no request leaves
+the server but the submission (`net:egress`).
 
 1. `GET https://<host>/<key>.txt`, without following redirects. It has to answer `200` with the
    key (whitespace around it is fine), as IndexNow will check; otherwise nothing is submitted.
@@ -55,9 +64,9 @@ several services, each one's submission runs right after it is live, before the 
 deploys. Its output:
 
 ```
+  indexnow: → web: IndexNow example.com, 57 URLs from /sitemap.xml
+  indexnow: ✓ web: IndexNow accepted 57 URLs (202)
 ✓ web r12 live in 41.2s
-→ web: IndexNow example.com, 57 URLs from /sitemap.xml
-✓ web: IndexNow accepted 57 URLs (202)
 ```
 
 Every problem is a `!` line — a missing key file, an unreadable sitemap, `403` (key not valid),
@@ -72,10 +81,16 @@ clowctl indexnow web /posts/new-post -e prod  # only these pages
 clowctl indexnow -e prod                      # the only service with an indexnow block
 ```
 
-`clowctl indexnow` exits with 1 when the submission did not go through. `--no-indexnow` on
-`deploy` and `rollback` skips the submission; `apply` never submits.
+`clowctl indexnow` runs in the plugin ([commands](../plugin-host.md#commands)), with the block
+of the service as deployed, and exits with 1 when the submission did not go through.
+`--no-hooks` on `deploy` and `rollback` skips the submission (`--no-indexnow` still works);
+`apply` never submits.
+
+| Variable | |
+|---|---|
+| `INDEXNOW_ENDPOINT` | another endpoint (default `https://api.indexnow.org/indexnow`) |
 
 ## Cost
 
-clowctl does the work on the developer's machine. On the server the key file is one exact
-`location` per domain in the generated nginx config: no memory or disk at idle.
+A container that idles at about 6 MB (limit 32 MB), and a key file of a few bytes per project in
+its volume. The run of a submission reads the sitemap into memory: some 100 bytes per URL.

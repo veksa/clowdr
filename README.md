@@ -126,7 +126,7 @@ clowctl ps -e prod
 clowctl logs api -f -e prod
 clowctl rollback api -e prod
 clowctl migrate status api -e prod     # with a migrate block: run its image read-only
-clowctl indexnow web -e prod           # with an indexnow block: submit the sitemap again (or: web /some/page)
+clowctl indexnow web -e prod           # with the indexnow plugin: submit the sitemap again (or: web /some/page)
 ```
 
 Images are always built by a local docker engine (Docker Desktop on Windows and macOS, or
@@ -156,7 +156,7 @@ also trims the docker build cache to `--keep-cache` (20GB). `--no-gc` skips the 
 | `volumes` | named volumes `name:/path[:ro]`, never removed automatically |
 | `env` | names whose values are set with `clowctl env set` |
 | `migrate` | `{dockerfile, build, build_args, command, user, timeout, memory}`: a migrate image built and pushed with the service and run on the server before the new release starts; a failure keeps the old release serving ([docs/migrations.md](docs/migrations.md)) |
-| `indexnow` | `{key, sitemap, host, envs}`: after a deploy or a rollback, clowctl submits every URL of the sitemap (default `/sitemap.xml`) on `host` (default: the first domain of the env without a wildcard; set it when that one only redirects) to IndexNow; `envs` defaults to every env where the service has domains. clowdrd serves the key file `/<key>.txt` ([docs/indexnow.md](docs/indexnow.md)) |
+| `plugins` | `{<plugin>: {…, envs}}`: a block for each server plugin that hooks into the service's deploys, read by the plugin, not by clowdr; `envs` limits it ([docs/plugin-host.md](docs/plugin-host.md#deploy-hooks)). `indexnow:` is the older form of `plugins.indexnow` ([docs/plugins/indexnow.md](docs/plugins/indexnow.md)) |
 | `uses`, `expose_to` | addons the service sees; projects whose network the service joins, so their services reach it as `<project>-<service>` |
 | `accept_from` (top level) | projects allowed to join this project's network with `expose_to`; without it their deploy is refused, and dropping a project from the list disconnects its running containers |
 | `analytics` (top level) | product analytics: the S3 archive, the Telegram digest and install notifications, who counts as a test person ([docs/analytics.md](docs/analytics.md)); `clowctl apply` sends it |
@@ -269,9 +269,9 @@ Capabilities, the container, the protocol and how to develop one: [docs/plugin-h
    second, until nginx has their addresses, and then take the traffic alone. The old containers
    are drained and removed.
 6. The current and previous images are kept for an instant rollback; older ones are removed.
-7. With an `indexnow` block, clowctl submits the URLs of the service's sitemap to IndexNow, which
-   Bing, Yandex, Seznam and Naver read (Google does not). A failure is a `!` warning: the release
-   is live either way ([docs/indexnow.md](docs/indexnow.md)).
+7. The plugins in the service's `plugins` block run their live hooks, such as the indexnow
+   plugin submitting the sitemap to IndexNow; their lines show in the output. A failure is a `!`
+   line: the release is live either way ([docs/plugin-host.md](docs/plugin-host.md#deploy-hooks)).
 
 When there is not enough memory for two copies (or with `switch: stop-first`), the old copy is
 stopped first and started again if the new one fails.

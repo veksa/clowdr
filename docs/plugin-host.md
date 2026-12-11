@@ -19,6 +19,7 @@ whenever clowdrd is upgraded:
 | Official plugin | What it does |
 |---|---|
 | [`telegram`](plugins/telegram.md) | delivers notifications (the server's alerts among them) to a Telegram chat |
+| [`indexnow`](plugins/indexnow.md) | submits a site's pages to IndexNow after each deploy, and serves its key file |
 
 ```sh
 clowctl plugin install telegram --env TELEGRAM_TOKEN=<bot token> --env TELEGRAM_CHAT_ID=<chat>
@@ -71,6 +72,9 @@ Every command is for the admin token.
 | `events:projects` | the list of projects, and their renames and removals |
 | `notify:deliver` | the notifications to deliver: the server's alerts (crash, OOM, restart loop, failing health check, 5xx, disk, memory, nginx, deploys, recoveries; the same one at most every ten minutes) and what plugins send |
 | `notify:send` | sending notifications through the host API, to whatever plugins deliver them |
+| `hooks:deploy` | the deploy hooks of services with a `plugins.<plugin>` block in `deploy.yml`: check it, claim paths of the service's domains, and run once a release is live |
+| `hooks:cli` | `clowctl <plugin> …` runs in the plugin, with the project's token |
+| `sites:read` | reading the server's own sites through its nginx (host API `fetch`), with no network |
 | `net:egress` | a network with a way out; without it the container has only its loopback |
 
 ## The container
@@ -143,8 +147,53 @@ on it is the plugin's, and what it may call follows its grants (403 otherwise).
 | Call | Capability | |
 |---|---|---|
 | `POST /v1/notify` | `notify:send` | a notification as above, without `source`, which clowdrd sets; `text` or `title` is required, `severity` is `info` by default; 202, at most 60 a minute (429) |
+| `POST /v1/fetch` | `sites:read` | `{"url": "https://<domain>/<path>"}` for a domain a service of the server is deployed on: what its nginx answers to a GET (status, headers, body up to 64 MB, `X-Clowdr-Fetched: 1`), over loopback; redirects are not followed, the server's own certificate is not checked |
 
-In Go: `(&pluginsdk.Host{}).Notify(ctx, pluginsdk.Notification{…})`.
+In Go: `(&pluginsdk.Host{}).Notify(ctx, pluginsdk.Notification{…})`, `….Fetch(ctx, url)`.
+
+### Deploy hooks
+
+A service names the plugins that hook into its deploys with a block each, which clowdrd passes on
+without reading it; `envs` limits a block to some envs (default: all):
+
+```yaml
+services:
+  web:
+    port: 8080
+    domains: { prod: [example.com] }
+    plugins:
+      indexnow: { key: 3f6c1a9e0b7d4c2a, envs: [prod] }
+      audit: { level: 2 }        # anyone's plugin, the same way
+```
+
+For each block, clowdrd calls the plugin with `hooks:deploy`, with the service as deployed
+(`{"project", "name", "domains", "config"}`, `config` being the block as JSON):
+
+| Hook | When | Answer |
+|---|---|---|
+| `POST /_clowdr/hooks/prepare` | before a deploy or an apply, within 30 s | `{"routes": [{"path": "/<key>.txt", "exact": true}, {"path": "/_audit/"}]}`, paths of the service's domains for the plugin's public routes; any other status than 2xx refuses the deploy with the plugin's text |
+| `POST /_clowdr/hooks/live` | once a release is live after a deploy or a rollback (with `id`, `version`, `rollback`), within 2 min | text, streamed: each line shows in `clowctl deploy`'s output as `<plugin>: <line>`; nothing it does fails the release |
+
+A block for a plugin that does not run with `hooks:deploy` refuses the deploy. The routes go with
+the release, so a rollback takes back the routes of the release it returns to; an exact route
+reaches the plugin with its own path (`/<key>.txt`), a folder as below. `--no-hooks` on
+`deploy` and `rollback` skips the live hooks.
+
+### Commands
+
+`clowctl <plugin> <args…>`, for a name that is neither clowctl's command nor a `clowctl-<name>`
+on `PATH` (below), runs in the plugin with `hooks:cli`: clowctl posts to
+`/v1/projects/<project>/plugins/<plugin>/cli` with the project's token, and clowdrd to the
+plugin's `POST /_clowdr/hooks/cli`:
+
+```json
+{ "args": ["web", "/posts/new"], "project": "shop", "env": "prod", "admin": false,
+  "services": [{ "project": "shop", "name": "web", "domains": ["example.com"], "config": {…} }] }
+```
+
+`services` are the project's services with a block for the plugin, as deployed now. The answer
+is NDJSON, `{"out": "…"}` and `{"err": "…"}` as they come and `{"exit": 0}` at the end; clowctl
+prints them and exits with the code.
 
 Requests of its routes arrive under a prefix of their kind, so a public request never reaches a
 handler of another kind:
@@ -222,14 +271,16 @@ func main() {
 }
 ```
 
-The capabilities follow from the handlers that are set (`Egress` asks for a network). Each
+The capabilities follow from the handlers that are set: `Events`, `Deliver`, `Prepare` and
+`Live`, `CLI`; `Sends`, `ReadsSites` and `Egress` ask for the rest. Each
 handler sees only its own path (`/x/hello/hello` arrives as `/hello`); `Project`, `Env`,
 `Admin`, `BaseURL` and `ClientIP` read what clowdrd set; `DataDir` is the volume. A plugin in
 another language implements the [protocol](#protocol-api-1) itself.
 
 ## Commands on the developer's machine
 
-A plugin's client side is a program named `clowctl-<name>` on `PATH` (an npm package's `bin`
+A plugin whose commands run in itself needs nothing on the developer's machine ([Commands](#commands)).
+One whose client side does local work (a build, an upload) ships a program named `clowctl-<name>` on `PATH` (an npm package's `bin`
 counts under `yarn`/`npx`). `clowctl ota publish --channel prod` runs `clowctl-ota publish
 --channel prod` when clowctl has no command `ota`, the way git runs `git-<name>`. clowctl
 resolves the target as for its own commands (the global flags before the name, `deploy.yml`, the
@@ -258,5 +309,6 @@ it as `dev`, and `install` refuses its name until clowdrd restarts without the f
 
 ## Cost
 
-clowdrd itself: one record per plugin and one hourly event; nothing for a server without plugins.
+clowdrd itself: one record per plugin, one hourly event and a listening socket per plugin for
+the host API; nothing for a server without plugins.
 Each plugin is its own process with the memory it is given: a Go plugin idles at 6–10 MB.
