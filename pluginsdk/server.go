@@ -1,0 +1,181 @@
+package pluginsdk
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// Plugin is a server plugin written in Go: its manifest and its handlers. A nil handler leaves
+// that kind of route out.
+//
+//	p := &pluginsdk.Plugin{Name: "hello", Version: "1.0.0", Public: mux}
+//	log.Fatal(p.ListenAndServe(ctx))
+type Plugin struct {
+	Name        string
+	Version     string
+	Description string
+	// Public serves https://deploy.<domain>/x/<name>/… and the plugin routes of projects'
+	// domains; Project serves /v1/projects/<project>/x/<name>/…; Admin /v1/x/<name>/…. Each sees
+	// only its own path: "/x/hello/a?b=1" arrives as "/a?b=1".
+	Public  http.Handler
+	Project http.Handler
+	Admin   http.Handler
+	// Events takes the project events (and asks for them); an error makes clowdrd try again.
+	Events func(ctx context.Context, e Event) error
+	// Egress asks for a network with a way out.
+	Egress bool
+}
+
+// Manifest is what the plugin tells clowdrd: the capabilities follow from its handlers.
+func (p *Plugin) Manifest() Manifest {
+	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description}
+	for _, c := range []struct {
+		on  bool
+		cap string
+	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Egress, CapEgress}} {
+		if c.on {
+			m.Capabilities = append(m.Capabilities, c.cap)
+		}
+	}
+	return m
+}
+
+// Handler is the whole plugin as one handler: the manifest, the events and the routes.
+func (p *Plugin) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case path == PathManifest && r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(p.Manifest())
+		case path == PathEvents && r.Method == http.MethodPost:
+			p.serveEvent(w, r)
+		case under(path, PrefixPublic) && p.Public != nil && Route(r) == RoutePublic:
+			serveUnder(w, r, p.Public, PrefixPublic)
+		case under(path, PrefixAdmin) && p.Admin != nil && Route(r) == RouteAdmin:
+			serveUnder(w, r, p.Admin, PrefixAdmin)
+		case strings.HasPrefix(path, PrefixProject) && p.Project != nil && Route(r) == RouteProject && Project(r) != "":
+			serveUnder(w, r, p.Project, PrefixProject+Project(r))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func (p *Plugin) serveEvent(w http.ResponseWriter, r *http.Request) {
+	if p.Events == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var e Event
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&e); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := p.Events(r.Context(), e); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func under(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+// serveUnder passes r to h with prefix cut off its path.
+func serveUnder(w http.ResponseWriter, r *http.Request, h http.Handler, prefix string) {
+	if !under(r.URL.Path, prefix) {
+		http.NotFound(w, r)
+		return
+	}
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
+	if r.URL.RawPath != "" {
+		r2.URL.RawPath = strings.TrimPrefix(r.URL.RawPath, prefix)
+	}
+	if r2.URL.Path == "" {
+		r2.URL.Path, r2.URL.RawPath = "/", ""
+	}
+	h.ServeHTTP(w, r2)
+}
+
+// ListenAndServe serves the plugin on $CLOWDR_SOCKET until ctx ends, then lets running
+// requests finish for up to 10 seconds.
+func (p *Plugin) ListenAndServe(ctx context.Context) error {
+	sock := os.Getenv(EnvSocket)
+	if sock == "" {
+		return errors.New(EnvSocket + " is not set: clowdrd starts a plugin with it")
+	}
+	return p.Serve(ctx, sock)
+}
+
+// Serve serves the plugin on the unix socket at path until ctx ends (clowdrd --plugin-dev
+// <name>=<path> during development).
+func (p *Plugin) Serve(ctx context.Context, path string) error {
+	if p.Name == "" || p.Version == "" {
+		return errors.New("a plugin needs a name and a version")
+	}
+	os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	// clowdrd connects as root on a server; during development it may be another user.
+	if err := os.Chmod(path, 0o666); err != nil {
+		l.Close()
+		return err
+	}
+	srv := &http.Server{Handler: p.Handler(), ReadHeaderTimeout: 30 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(l) }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return srv.Shutdown(shut)
+	}
+}
+
+// DataDir is where the plugin keeps what must survive a restart or an upgrade.
+func DataDir() string {
+	if d := os.Getenv(EnvData); d != "" {
+		return d
+	}
+	return "/data"
+}
+
+// Route is the kind of route r came by: RoutePublic, RouteProject or RouteAdmin.
+func Route(r *http.Request) string { return r.Header.Get(HeaderRoute) }
+
+// Project is the project of a project route, or of the domain a public request came to through
+// a project's plugin route; empty for a public request to the deploy host.
+func Project(r *http.Request) string { return r.Header.Get(HeaderProject) }
+
+// Env is the env of the project token that made a project request.
+func Env(r *http.Request) string { return r.Header.Get(HeaderEnv) }
+
+// Admin tells whether an admin token made the request.
+func Admin(r *http.Request) bool { return r.Header.Get(HeaderAdmin) == "1" }
+
+// BaseURL is where the client reached the plugin's own paths: "https://deploy.example.com/x/ota"
+// or "https://api.example.com/_ota". Absolute URLs the plugin hands out start with it.
+func BaseURL(r *http.Request) string {
+	return fmt.Sprintf("%s://%s%s", r.Header.Get("X-Forwarded-Proto"), r.Header.Get("X-Forwarded-Host"), r.Header.Get(HeaderPrefix))
+}
+
+// ClientIP is the address of the client.
+func ClientIP(r *http.Request) string {
+	ip, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ",")
+	return strings.TrimSpace(ip)
+}

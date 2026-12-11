@@ -129,6 +129,43 @@ under `/_plugin/<project>/<plugin>/`, a path nothing else reaches). The path is 
 than `/`; `timeout`, `buffering` and `max_body` work as on any route, `nginx_extra` does not.
 A deploy of such a route to a clowdrd without the plugin host is refused.
 
+## Write one in Go
+
+`github.com/veksa/clowdr/pluginsdk` holds the protocol and a server for it, on the standard
+library only:
+
+```go
+package main
+
+import (
+	"context"
+	"io"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+
+	"github.com/veksa/clowdr/pluginsdk"
+)
+
+func main() {
+	public := http.NewServeMux()
+	public.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "hello from "+pluginsdk.BaseURL(r)+" for "+pluginsdk.Project(r)+"\n")
+	})
+	p := &pluginsdk.Plugin{Name: "hello", Version: "1.0.0", Public: public,
+		Events: func(ctx context.Context, e pluginsdk.Event) error { return nil }}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	log.Fatal(p.ListenAndServe(ctx))
+}
+```
+
+The capabilities follow from the handlers that are set (`Egress` asks for a network). Each
+handler sees only its own path (`/x/hello/hello` arrives as `/hello`); `Project`, `Env`,
+`Admin`, `BaseURL` and `ClientIP` read what clowdrd set; `DataDir` is the volume. A plugin in
+another language implements the [protocol](#protocol-api-1) itself.
+
 ## Develop a plugin
 
 Run the plugin on your machine and point a local clowdrd (`test/stand/stand.sh`) at its socket:
