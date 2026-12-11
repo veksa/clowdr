@@ -123,12 +123,12 @@ func TestPluginRoutes(t *testing.T) {
 	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "ota", Image: "x", Memory: 1}, nil); !errors.As(err, &se) || se.Status != 400 {
 		t.Fatalf("install over a developer plugin: %v", err)
 	}
-	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "mine"}, nil); !errors.As(err, &se) || se.Status != 400 || !strings.Contains(se.Error(), "not an official plugin (telegram)") {
+	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "mine"}, nil); !errors.As(err, &se) || se.Status != 400 || !strings.Contains(se.Error(), "official plugin mine (ghcr.io/veksa/clowdr-mine:") {
 		t.Fatalf("install of an unknown name without an image: %v", err)
 	}
 	var ps PlatformStatus
-	if err := admin.Do(ctx, "GET", "/v1/platform/status", nil, &ps); err != nil || ps.Alerts == nil || len(ps.Alerts.Senders) != 0 || ps.Alerts.Telegram {
-		t.Fatalf("alerts %+v %v", ps.Alerts, err)
+	if err := admin.Do(ctx, "GET", "/v1/platform/status", nil, &ps); err != nil || ps.Deliverers == nil || len(ps.Deliverers) != 0 {
+		t.Fatalf("deliverers %+v %v", ps.Deliverers, err)
 	}
 	rc, err := admin.Raw(ctx, "GET", "/v1/plugins/none/logs")
 	if err == nil {

@@ -37,6 +37,7 @@ type Platform struct {
 	External       map[string]ExternalConf `yaml:"external"`
 	Logs           LogsConf                `yaml:"logs"`
 	Notify         NotifyConf              `yaml:"notify"`
+	Install        map[string]InstallConf  `yaml:"install"`
 	Limits         LimitsConf              `yaml:"limits"`
 	NPM            NPMConf                 `yaml:"npm"`
 	Plugins        PluginsConf             `yaml:"plugins"`
@@ -180,6 +181,30 @@ type ExternalConf struct {
 	} `yaml:"share"`
 }
 
+// InstallConf declares a server plugin clowdrd keeps installed (docs/plugin-host.md): an
+// official one by its name alone, any other from Image.
+type InstallConf struct {
+	Image  string            `yaml:"image"`
+	Grants []string          `yaml:"grants"`
+	Memory Bytes             `yaml:"memory"`
+	Env    map[string]string `yaml:"env"`
+}
+
+// DeclaredPlugins are the plugins platform.yml declares: install, and notify.telegram, which
+// declares the official telegram plugin with its token and chat.
+func (p *Platform) DeclaredPlugins() map[string]InstallConf {
+	out := map[string]InstallConf{}
+	for name, c := range p.Install {
+		out[name] = c
+	}
+	if tg := p.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {
+		if _, ok := out["telegram"]; !ok {
+			out["telegram"] = InstallConf{Env: map[string]string{"TELEGRAM_TOKEN": tg.Token, "TELEGRAM_CHAT_ID": tg.ChatID}}
+		}
+	}
+	return out
+}
+
 // NotifyConf is from before the telegram plugin: clowdrd installs the official telegram plugin
 // with these settings (and keeps it installed), so a server set up this way keeps its alerts.
 type NotifyConf struct {
@@ -237,8 +262,12 @@ limits:
   max_blob: 10g        # largest image layer a push may upload
   # cpus: 1            # cores per container (default: no cap)
 
-# Alerts go through a plugin: clowctl plugin install telegram --env TELEGRAM_TOKEN=... --env TELEGRAM_CHAT_ID=...
-# The older form below still works: clowdrd installs the telegram plugin with it.
+# Server plugins clowdrd keeps installed (docs/plugin-host.md): an official one by name, any other
+# from its image. The same as clowctl plugin install, kept in this file.
+# install:
+#   telegram: { env: { TELEGRAM_TOKEN: "...", TELEGRAM_CHAT_ID: "..." } }
+#   ota: { image: ghcr.io/acme/ota@sha256:..., grants: [http:public, http:project], memory: 32m }
+# The older form of the telegram plugin, still read:
 # notify:
 #   telegram: { token: "...", chat_id: "..." }
 
@@ -403,6 +432,11 @@ func (p *Platform) validate() error {
 			if _, ok := p.Addons[a]; !ok {
 				return fmt.Errorf("projects.%s: unknown addon %q", name, a)
 			}
+		}
+	}
+	for name := range p.Install {
+		if !spec.ValidName(name) {
+			return fmt.Errorf("install: invalid plugin name %q", name)
 		}
 	}
 	for name, a := range p.Addons {

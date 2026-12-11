@@ -1,0 +1,119 @@
+package plugin
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/veksa/clowdr/pluginsdk"
+)
+
+// The host API: clowdrd listens on a socket of its own in each plugin's folder, next to the
+// plugin's, so a call tells by the socket which plugin made it. What a plugin may call follows
+// its capabilities.
+
+// hostSocketName is the host API's socket in the plugin's folder (/run/clowdr/host.sock inside).
+const hostSocketName = "host.sock"
+
+// notifyPerMinute caps what one plugin sends through the notification bus.
+const notifyPerMinute = 60
+
+// hostAPI is the host API of one plugin.
+type hostAPI struct {
+	srv *http.Server
+
+	mu     sync.Mutex
+	window time.Time
+	sent   int
+}
+
+// listenHost starts the host API of plugin name on path, replacing one that ran.
+func (h *Host) listenHost(name, path string) error {
+	h.closeHost(name)
+	os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	// the plugin runs as whatever user its image says
+	if err := os.Chmod(path, 0o666); err != nil {
+		l.Close()
+		return err
+	}
+	api := &hostAPI{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+pluginsdk.HostNotify, func(w http.ResponseWriter, r *http.Request) {
+		if !h.allowed(w, name, pluginsdk.CapNotifySend) || !api.allow(w) {
+			return
+		}
+		var n pluginsdk.Notification
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&n); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if n.Text == "" && n.Title == "" {
+			http.Error(w, "a notification needs a text or a title", http.StatusBadRequest)
+			return
+		}
+		n.Source = name
+		h.Notify(n)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	api.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go api.srv.Serve(l)
+	h.mu.Lock()
+	if h.hosts == nil {
+		h.hosts = map[string]*hostAPI{}
+	}
+	h.hosts[name] = api
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *Host) closeHost(name string) {
+	h.mu.Lock()
+	api := h.hosts[name]
+	delete(h.hosts, name)
+	h.mu.Unlock()
+	if api != nil {
+		api.srv.Close()
+	}
+}
+
+// allowed answers 403 unless plugin name runs with capability c.
+func (h *Host) allowed(w http.ResponseWriter, name, c string) bool {
+	in := h.instance(name)
+	if in == nil || !has(in.manifest, c) {
+		http.Error(w, "this plugin was not granted "+c, http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (a *hostAPI) allow(w http.ResponseWriter) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if now := time.Now(); now.Sub(a.window) > time.Minute {
+		a.window, a.sent = now, 0
+	}
+	if a.sent >= notifyPerMinute {
+		http.Error(w, "too many notifications: at most 60 a minute", http.StatusTooManyRequests)
+		return false
+	}
+	a.sent++
+	return true
+}
+
+// hostSocket is where the host API of plugin name listens: in its folder, or next to the socket
+// of a developer plugin (<socket>.host).
+func (h *Host) hostSocket(name string) string {
+	if dev, ok := h.Dev[name]; ok {
+		return dev + ".host"
+	}
+	return filepath.Join(h.runDir(), name, hostSocketName)
+}

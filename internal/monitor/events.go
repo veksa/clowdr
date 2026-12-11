@@ -33,8 +33,8 @@ type Event struct {
 type Events struct {
 	Logs *logs.Store
 	// Alert takes the events worth an alert (warn and error, deploys and recoveries), each the
-	// first time in Dedup; detail is what goes with it (the last log lines of a crash). The
-	// server plugins with events:alerts send them on.
+	// first time in Dedup; detail is what goes with it (the last log lines of a crash). They go
+	// out as notifications, to the server plugins that deliver them.
 	Alert func(ev Event, detail string)
 	// Dedup suppresses repeated alerts with the same key (default 10 minutes).
 	Dedup time.Duration

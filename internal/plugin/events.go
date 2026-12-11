@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/veksa/clowdr/pluginsdk"
@@ -43,19 +44,28 @@ func (h *Host) ProjectRemoved(project string) {
 	h.broadcast(pluginsdk.Event{Kind: pluginsdk.EventProjectRemoved, Project: project})
 }
 
-// alertsInFlight bounds the alerts on their way: a burst of them (a crash loop of many
+// notifyInFlight bounds the notifications on their way: a burst of them (a crash loop of many
 // services) drops the excess rather than piling up goroutines.
-const alertsInFlight = 32
+const notifyInFlight = 32
 
-// Alert passes an alert of the server to the plugins that take them. It never blocks.
-func (h *Host) Alert(a pluginsdk.Alert) {
+// Notify passes a notification to the plugins that deliver them. It never blocks.
+func (h *Host) Notify(n pluginsdk.Notification) {
+	if n.Time.IsZero() {
+		n.Time = time.Now()
+	}
+	if n.Severity == "" {
+		n.Severity = "info"
+	}
+	if n.Project == "" {
+		n.Project = "_platform"
+	}
 	h.mu.Lock()
 	if h.inFlight == nil {
-		h.inFlight = make(chan struct{}, alertsInFlight)
+		h.inFlight = make(chan struct{}, notifyInFlight)
 	}
 	var names []string
 	for name, in := range h.running {
-		if has(in.manifest, pluginsdk.CapAlerts) {
+		if has(in.manifest, pluginsdk.CapNotifyDeliver) {
 			names = append(names, name)
 		}
 	}
@@ -65,12 +75,26 @@ func (h *Host) Alert(a pluginsdk.Alert) {
 		case h.inFlight <- struct{}{}:
 			go func() {
 				defer func() { <-h.inFlight }()
-				h.post(context.Background(), name, pluginsdk.Event{Kind: pluginsdk.EventAlert, Alert: &a})
+				h.post(context.Background(), name, pluginsdk.Event{Kind: pluginsdk.EventNotify, Notify: &n})
 			}()
 		default:
-			h.log().Warn("alert dropped: too many on their way", "plugin", name, "kind", a.Kind)
+			h.log().Warn("notification dropped: too many on their way", "plugin", name, "source", n.Source, "kind", n.Kind)
 		}
 	}
+}
+
+// Deliverers are the running plugins that deliver notifications.
+func (h *Host) Deliverers() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for name, in := range h.running {
+		if has(in.manifest, pluginsdk.CapNotifyDeliver) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (h *Host) broadcast(e pluginsdk.Event) {
@@ -111,8 +135,8 @@ func (h *Host) Run(ctx context.Context) {
 // times.
 func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) {
 	want := pluginsdk.CapProjects
-	if e.Kind == pluginsdk.EventAlert {
-		want = pluginsdk.CapAlerts
+	if e.Kind == pluginsdk.EventNotify {
+		want = pluginsdk.CapNotifyDeliver
 	}
 	in := h.instance(name)
 	if in == nil || !has(in.manifest, want) {

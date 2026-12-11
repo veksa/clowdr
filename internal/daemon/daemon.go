@@ -133,10 +133,10 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	// runs; nothing else waits for them.
 	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version,
 		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} }}
-	// Alerts go to the plugins that send them (the official telegram plugin).
+	// Alerts go out as notifications, to the plugins that deliver them.
 	events := &monitor.Events{Logs: logStore, Alert: func(ev monitor.Event, detail string) {
-		plugins.Alert(pluginsdk.Alert{Time: ev.Time, Project: ev.Project, Service: ev.Service, Kind: ev.Kind,
-			Severity: string(ev.Severity), Message: ev.Message, Detail: detail})
+		plugins.Notify(pluginsdk.Notification{Time: ev.Time, Project: ev.Project, Service: ev.Service, Source: pluginsdk.SourceServer,
+			Kind: ev.Kind, Severity: string(ev.Severity), Text: ev.Message, Detail: detail})
 	}}
 	// Route changes wake the certificate loop below.
 	kick := make(chan struct{}, 1)
@@ -190,7 +190,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	go am.Run(ctx)
 	go func() {
 		plugins.Start(ctx)
-		adoptTelegram(ctx, plugins, plat, log)
+		installDeclared(ctx, plugins, plat, log)
 		plugins.Run(ctx)
 	}()
 
@@ -445,14 +445,13 @@ func lowDisk(stateDir string) error {
 	return nil
 }
 
-// adoptTelegram installs the official telegram plugin for platform.yml notify.telegram, which
-// clowdrd itself used to send alerts with: a server upgraded from then keeps its alerts.
-func adoptTelegram(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) {
-	tg := plat.Notify.Telegram
-	if tg.Token == "" || tg.ChatID == "" {
-		return
-	}
-	if err := plugins.Adopt(ctx, "telegram", map[string]string{"TELEGRAM_TOKEN": tg.Token, "TELEGRAM_CHAT_ID": tg.ChatID}); err != nil {
-		log.Error("platform.yml notify.telegram: the telegram plugin did not install, so no alerts are sent", "err", err)
+// installDeclared installs the plugins platform.yml declares (install, notify.telegram) that are
+// not installed as declared. One that fails is logged; platform status lists it as missing.
+func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) {
+	for name, c := range plat.DeclaredPlugins() {
+		p := store.Plugin{Name: name, Image: c.Image, Grants: c.Grants, Memory: int64(c.Memory), Env: c.Env}
+		if err := plugins.Ensure(ctx, p); err != nil {
+			log.Error("plugin declared in platform.yml did not install", "plugin", name, "err", err)
+		}
 	}
 }

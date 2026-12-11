@@ -176,7 +176,8 @@ type ImageInspect struct {
 	RepoDigests []string
 	Size        int64
 	Config      struct {
-		User string // USER of the image, "" = root
+		User   string            // USER of the image, "" = root
+		Labels map[string]string // LABELs of the image
 	}
 }
 

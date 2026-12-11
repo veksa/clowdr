@@ -1,7 +1,7 @@
 {
   "rules": {
     "dead-export": {
-      "entry": ["pluginsdk/protocol.go", "pluginsdk/server.go"]
+      "entry": ["pluginsdk/protocol.go", "pluginsdk/server.go", "pluginsdk/host.go"]
     }
   }
 }

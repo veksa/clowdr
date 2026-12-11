@@ -19,24 +19,34 @@ const (
 	CapAdmin = "http:admin"
 	// CapProjects: the list of projects, and their renames and removals.
 	CapProjects = "events:projects"
-	// CapAlerts: the alerts of the server (crashes, failing health checks, 5xx, disk and memory,
-	// deploys, recoveries), each once in ten minutes, for a plugin that sends them somewhere.
-	CapAlerts = "events:alerts"
+	// CapNotifyDeliver: the plugin delivers notifications somewhere (a chat, email): it gets the
+	// server's alerts and what other plugins send with CapNotifySend.
+	CapNotifyDeliver = "notify:deliver"
+	// CapNotifySend: the plugin may send notifications through clowdrd to the plugins that
+	// deliver them (a daily report), without knowing which ones are installed.
+	CapNotifySend = "notify:send"
 	// CapEgress: a network with a way out; without it the container has only its loopback.
 	CapEgress = "net:egress"
 )
 
 // Capabilities lists every capability, in the order they are shown.
-var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapProjects, CapAlerts, CapEgress}
+var Capabilities = []string{CapPublic, CapProject, CapAdmin, CapProjects, CapNotifyDeliver, CapNotifySend, CapEgress}
 
-// Manifest is what a plugin answers at GET /_clowdr/manifest.
+// Manifest is what a plugin answers at GET /_clowdr/manifest, and what its binary prints when
+// run with the single argument "manifest" (how a build puts it into the image's label).
 type Manifest struct {
 	Name         string   `json:"name"`
 	Version      string   `json:"version"`
 	API          int      `json:"api"`
 	Description  string   `json:"description,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Memory is the memory limit the plugin needs, in bytes, unless the admin gives another.
+	Memory int64 `json:"memory,omitempty"`
 }
+
+// LabelManifest is the image label that carries the manifest, so clowdrd and clowctl know what a
+// plugin asks for before running it.
+const LabelManifest = "io.clowdr.plugin.manifest"
 
 // Paths clowdrd calls on a plugin's socket, and the prefixes its routes arrive under.
 const (
@@ -55,31 +65,39 @@ const (
 	EventProjectRenamed = "project.renamed"
 	// EventProjectRemoved: Project was removed with everything it had.
 	EventProjectRemoved = "project.removed"
-	// EventAlert carries one alert of the server in Alert, to a plugin with CapAlerts.
-	EventAlert = "alert"
+	// EventNotify carries one notification in Notify, to a plugin with CapNotifyDeliver.
+	EventNotify = "notify"
 )
 
-// Alert is an event of the server worth telling someone about: a warning or an error, a deploy,
-// a recovery. The same one comes again at most every ten minutes.
-type Alert struct {
-	Time    time.Time `json:"time"`
-	Project string    `json:"project"` // "_platform" for the server itself
-	Service string    `json:"service,omitempty"`
-	// Kind is deploy, crash, oom, restart-loop, health, recovered, 5xx, disk, memory, nginx, …
+// Notification is something to tell people: an alert of the server, or what a plugin sends.
+type Notification struct {
+	Time time.Time `json:"time"`
+	// Project it is about; "_platform" for the server itself.
+	Project string `json:"project"`
+	Service string `json:"service,omitempty"`
+	// Source is "clowdrd" for the server's alerts, else the plugin that sent it.
+	Source string `json:"source"`
+	// Kind says what it is: for an alert deploy, crash, oom, restart-loop, health, recovered, 5xx,
+	// disk, memory, nginx; for a plugin its own word ("digest").
 	Kind     string `json:"kind"`
 	Severity string `json:"severity"` // info, warn, error
-	Message  string `json:"message"`
-	// Detail is what goes with it, such as the last lines of a crashed container's log.
+	Title    string `json:"title,omitempty"`
+	Text     string `json:"text"`
+	// Detail goes after the text, such as the last lines of a crashed container's log.
 	Detail string `json:"detail,omitempty"`
 }
 
+// SourceServer is the Source of the server's own alerts. The same alert comes again at most every
+// ten minutes.
+const SourceServer = "clowdrd"
+
 // Event is the body of a POST to PathEvents.
 type Event struct {
-	Kind     string   `json:"kind"`
-	Project  string   `json:"project,omitempty"`
-	To       string   `json:"to,omitempty"`
-	Projects []string `json:"projects,omitempty"`
-	Alert    *Alert   `json:"alert,omitempty"`
+	Kind     string        `json:"kind"`
+	Project  string        `json:"project,omitempty"`
+	To       string        `json:"to,omitempty"`
+	Projects []string      `json:"projects,omitempty"`
+	Notify   *Notification `json:"notify,omitempty"`
 }
 
 // Route kinds, the value of HeaderRoute.
@@ -106,4 +124,14 @@ const (
 	EnvPlugin = "CLOWDR_PLUGIN"
 	EnvSocket = "CLOWDR_SOCKET"
 	EnvData   = "CLOWDR_DATA"
+	// EnvHost is the socket of clowdrd's API for this plugin (Host), next to its own.
+	EnvHost = "CLOWDR_HOST"
+)
+
+// Paths of the host API, which a plugin calls on EnvHost. clowdrd knows the caller by the socket
+// and answers 403 for what it was not granted.
+const (
+	// HostNotify takes a Notification (CapNotifySend) and passes it to the plugins with
+	// CapNotifyDeliver; Source is set to the caller.
+	HostNotify = "/v1/notify"
 )

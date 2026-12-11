@@ -22,6 +22,8 @@ if [ "$push" = --push ]; then archs="amd64 arm64"; else archs="$(go env GOARCH)"
 for arch in $archs; do
 	(cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$work/plugin-$arch" "./plugins/$name")
 done
+# what the plugin asks for, in the image's label: clowdrd grants an official plugin what it asks
+manifest="$(cd "$root" && go run -ldflags "-X main.version=$version" "./plugins/$name" manifest)"
 mkdir "$work/data"
 cat >"$work/Dockerfile" <<'DOCKERFILE'
 FROM scratch
@@ -33,8 +35,8 @@ ENTRYPOINT ["/plugin"]
 DOCKERFILE
 label="org.opencontainers.image.source=https://github.com/veksa/clowdr"
 if [ "$push" = --push ]; then
-	docker buildx build --platform linux/amd64,linux/arm64 --label "$label" -t "$image" --push "$work"
+	docker buildx build --platform linux/amd64,linux/arm64 --label "$label" --label "io.clowdr.plugin.manifest=$manifest" -t "$image" --push "$work"
 else
-	docker build -q --platform "linux/$archs" --label "$label" -t "$image" "$work" >/dev/null
+	docker build -q --platform "linux/$archs" --label "$label" --label "io.clowdr.plugin.manifest=$manifest" -t "$image" "$work" >/dev/null
 fi
 echo "$image"

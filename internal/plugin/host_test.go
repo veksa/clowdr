@@ -149,7 +149,7 @@ func TestInstallRunsTheImageLockedDown(t *testing.T) {
 	if c.Labels[runtime.LabelMemory] != "33554432" || c.Labels[runtime.LabelRole] != RolePlugin {
 		t.Fatalf("labels %v", c.Labels)
 	}
-	if strings.Join(c.Env, " ") != "CLOWDR_PLUGIN=ota CLOWDR_SOCKET=/run/clowdr/plugin.sock CLOWDR_DATA=/data A=1 B=2" {
+	if strings.Join(c.Env, " ") != "CLOWDR_PLUGIN=ota CLOWDR_SOCKET=/run/clowdr/plugin.sock CLOWDR_HOST=/run/clowdr/host.sock CLOWDR_DATA=/data A=1 B=2" {
 		t.Fatalf("env %v", c.Env)
 	}
 	p, err := st.Plugin("ota")

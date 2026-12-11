@@ -99,8 +99,10 @@ type Host struct {
 	running map[string]*instance
 	// installing serialises installs and removals: one at a time on a small server.
 	installing sync.Mutex
-	// inFlight holds a place for each alert on its way.
+	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
+	// hosts are the host APIs of the plugins, by name.
+	hosts map[string]*hostAPI
 }
 
 // instance is a plugin that answered its manifest.
@@ -142,18 +144,19 @@ func (h *Host) Install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 	if _, dev := h.Dev[p.Name]; dev {
 		return pluginsdk.Manifest{}, fmt.Errorf("plugin %s runs from a developer socket (--plugin-dev): restart clowdrd without it first", p.Name)
 	}
-	if err := CheckGrants(p.Grants); err != nil {
-		return pluginsdk.Manifest{}, err
-	}
-	if p.Memory <= 0 {
-		return pluginsdk.Manifest{}, errors.New("a plugin needs a memory limit")
-	}
 	h.installing.Lock()
 	defer h.installing.Unlock()
 
 	img, err := h.image(ctx, p.Image)
 	if err != nil {
 		return pluginsdk.Manifest{}, err
+	}
+	p = fillFromImage(p, img)
+	if err := CheckGrants(p.Grants); err != nil {
+		return pluginsdk.Manifest{}, err
+	}
+	if p.Memory <= 0 {
+		return pluginsdk.Manifest{}, errors.New("a plugin needs a memory limit (--memory)")
 	}
 	p.ImageID = img.ID
 	old, oldErr := h.Store.Plugin(p.Name)
@@ -215,9 +218,13 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(p.Name), labels); err != nil {
 		return pluginsdk.Manifest{}, err
 	}
+	if err := h.listenHost(p.Name, filepath.Join(dir, hostSocketName)); err != nil {
+		return pluginsdk.Manifest{}, fmt.Errorf("host API of the plugin: %w", err)
+	}
 	env := []string{
 		pluginsdk.EnvPlugin + "=" + p.Name,
 		pluginsdk.EnvSocket + "=" + socketInside + "/" + socketName,
+		pluginsdk.EnvHost + "=" + socketInside + "/" + hostSocketName,
 		pluginsdk.EnvData + "=" + dataInside,
 	}
 	keys := make([]string, 0, len(p.Env))
@@ -334,6 +341,7 @@ func (h *Host) remove(ctx context.Context, name string) error {
 	h.mu.Lock()
 	delete(h.running, name)
 	h.mu.Unlock()
+	h.closeHost(name)
 	c := ContainerName(name)
 	if _, err := h.Docker.ContainerInspect(ctx, c); errors.Is(err, runtime.ErrNotFound) {
 		return nil
@@ -408,11 +416,14 @@ func (h *Host) Start(ctx context.Context) {
 		h.Sync(ctx, p.Name)
 	}
 	for name := range h.Dev {
+		if err := h.listenHost(name, h.hostSocket(name)); err != nil {
+			h.log().Error("developer plugin: no host API", "plugin", name, "err", err)
+		}
 		if _, err := h.connect(ctx, name, pluginsdk.Capabilities); err != nil {
 			h.log().Error("developer plugin did not answer", "plugin", name, "socket", h.Dev[name], "err", err)
 			continue
 		}
-		h.log().Info("developer plugin", "plugin", name, "socket", h.Dev[name])
+		h.log().Info("developer plugin", "plugin", name, "socket", h.Dev[name], pluginsdk.EnvHost, h.hostSocket(name))
 		h.Sync(ctx, name)
 	}
 }
@@ -421,6 +432,9 @@ func (h *Host) Start(ctx context.Context) {
 func (h *Host) ensure(ctx context.Context, p store.Plugin) error {
 	ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name))
 	if err == nil && ci.Config.Image == p.ImageID {
+		if err := h.listenHost(p.Name, h.hostSocket(p.Name)); err != nil {
+			return err
+		}
 		if !ci.State.Running {
 			if err := h.Docker.ContainerStart(ctx, ContainerName(p.Name)); err != nil {
 				return err

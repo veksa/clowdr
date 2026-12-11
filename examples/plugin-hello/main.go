@@ -1,12 +1,12 @@
 // A minimal server plugin (docs/plugin-host.md): GET /hello on its public routes, POST /notes
-// on its project routes, which it keeps per project in its data volume and drops when the
-// project goes.
+// on its project routes, which it keeps per project in its data volume, drops when the project
+// goes, and announces through the notification bus to whatever plugin delivers notifications.
 //
 //	CGO_ENABLED=0 go build -o hello ./examples/plugin-hello
 //	mkdir data && touch data/.keep   # the image's /data, owned by its user, gives the volume its owner
 //	printf 'FROM scratch\nCOPY hello /hello\nCOPY --chown=65534:65534 data /data\nUSER 65534:65534\nENTRYPOINT ["/hello"]\n' >Dockerfile
 //	docker build -t hello-plugin .
-//	clowctl plugin install hello --push hello-plugin --grant http:public,http:project,events:projects --memory 16m
+//	clowctl plugin install hello --push hello-plugin --grant http:public,http:project,events:projects,notify:send --memory 16m
 package main
 
 import (
@@ -25,6 +25,7 @@ import (
 )
 
 func main() {
+	host := &pluginsdk.Host{}
 	public := http.NewServeMux()
 	public.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "hello %s at %s\n", pluginsdk.Project(r), pluginsdk.BaseURL(r))
@@ -39,12 +40,16 @@ func main() {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		// a notification is a hint: the note is kept whether or not one is delivered
+		if err := host.Notify(r.Context(), pluginsdk.Notification{Project: pluginsdk.Project(r), Kind: "note", Title: "a new note", Text: string(b)}); err != nil {
+			log.Print(err)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	project.HandleFunc("GET /notes", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, notes(pluginsdk.Project(r)))
 	})
-	p := &pluginsdk.Plugin{Name: "hello", Version: "1.0.0", Description: "an example", Public: public, Project: project,
+	p := &pluginsdk.Plugin{Name: "hello", Version: "1.0.0", Description: "an example", Public: public, Project: project, Sends: true,
 		Events: func(_ context.Context, e pluginsdk.Event) error {
 			switch e.Kind {
 			case pluginsdk.EventProjectRemoved:

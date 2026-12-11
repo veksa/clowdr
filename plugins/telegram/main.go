@@ -1,5 +1,6 @@
-// The telegram plugin sends the server's alerts to a Telegram chat: crashes, failing health
-// checks, 5xx, disk and memory, deploys and recoveries (docs/plugins/telegram.md).
+// The telegram plugin delivers notifications to a Telegram chat: the server's alerts (crashes,
+// failing health checks, 5xx, disk and memory, deploys and recoveries) and what other plugins
+// send (docs/plugins/telegram.md).
 //
 //	clowctl plugin install telegram --env TELEGRAM_TOKEN=<bot token> --env TELEGRAM_CHAT_ID=<chat>
 package main
@@ -32,12 +33,15 @@ type sender struct {
 }
 
 func main() {
-	s, err := fromEnv(os.Getenv)
-	if err != nil {
-		log.Fatal(err)
+	s := &sender{}
+	p := &pluginsdk.Plugin{Name: "telegram", Version: version, Description: "notifications and the server's alerts to a Telegram chat",
+		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true, Memory: 16 << 20}
+	if len(os.Args) == 1 { // not "manifest", which needs no settings
+		var err error
+		if s, err = fromEnv(os.Getenv); err != nil {
+			log.Fatal(err)
+		}
 	}
-	p := &pluginsdk.Plugin{Name: "telegram", Version: version, Description: "the server's alerts to a Telegram chat",
-		Alerts: s.alert, Egress: true}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	if err := p.ListenAndServe(ctx); err != nil {
@@ -56,24 +60,35 @@ func fromEnv(get func(string) string) (*sender, error) {
 	return s, nil
 }
 
-// text is the message of an alert: an icon for its severity, where it happened, what happened,
-// and the detail (the last log lines of a crash) after a blank line.
-func text(a pluginsdk.Alert) string {
-	icon := map[string]string{"info": "✅", "warn": "⚠️", "error": "🔥"}[a.Severity]
-	where := a.Project
-	if a.Service != "" {
-		where += "/" + a.Service
+// text is the message of a notification: an icon for its severity, where it happened, and its
+// title and text, with the detail (the last log lines of a crash) after a blank line.
+func text(n pluginsdk.Notification) string {
+	icon := map[string]string{"info": "✅", "warn": "⚠️", "error": "🔥"}[n.Severity]
+	if n.Source != pluginsdk.SourceServer && n.Severity == "info" {
+		icon = "📣"
 	}
-	t := fmt.Sprintf("%s %s: %s", icon, where, a.Message)
-	if a.Detail != "" {
-		t += "\n\n" + a.Detail
+	where := n.Project
+	if n.Service != "" {
+		where += "/" + n.Service
+	}
+	t := icon + " " + where + ": "
+	switch {
+	case n.Title != "" && n.Text != "":
+		t += n.Title + "\n\n" + n.Text
+	case n.Title != "":
+		t += n.Title
+	default:
+		t += n.Text
+	}
+	if n.Detail != "" {
+		t += "\n\n" + n.Detail
 	}
 	return t
 }
 
-// alert sends one alert; an error has clowdrd try again.
-func (s *sender) alert(ctx context.Context, a pluginsdk.Alert) error {
-	return s.send(ctx, text(a))
+// deliver sends one notification; an error has clowdrd try again.
+func (s *sender) deliver(ctx context.Context, n pluginsdk.Notification) error {
+	return s.send(ctx, text(n))
 }
 
 func (s *sender) send(ctx context.Context, text string) error {

@@ -50,9 +50,9 @@ func (a *app) pluginInstallCmd() *cobra.Command {
 		Short: "Install a plugin, or upgrade an installed one",
 		Long: `Install a plugin, or upgrade an installed one.
 
-Without --image or --push, name is one of clowdr's official plugins (` + strings.Join(plugin.OfficialNames(), ", ") + `): the
-server installs the one released with its own version, with what it needs granted, and upgrades
-it with clowdrd.
+Without --image or --push, name is one of clowdr's official plugins (telegram; see
+docs/plugin-host.md): the server installs the one released with its own version, with what it
+asks for granted, and upgrades it with clowdrd.
 
 --image takes any reference the server can pull (pin a digest: ghcr.io/acme/ota@sha256:…).
 --push sends a local image to the server's own registry first: a private plugin never leaves

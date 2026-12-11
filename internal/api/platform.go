@@ -14,7 +14,6 @@ import (
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/monitor"
 	"github.com/veksa/clowdr/internal/plugin"
-	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // PlatformStatus is the server overview for `clowctl platform status`.
@@ -28,15 +27,12 @@ type PlatformStatus struct {
 	Projects []ProjectStatus `json:"projects"`
 	// Plugins are the server plugins; absent from a server without the plugin host.
 	Plugins []plugin.Status `json:"plugins,omitempty"`
-	// Alerts says who sends the server's alerts; absent from a server without the plugin host.
-	Alerts *AlertsStatus `json:"alerts,omitempty"`
-}
-
-// AlertsStatus: the running plugins that take the server's alerts, and whether platform.yml
-// asks for Telegram alerts (notify.telegram, which the official telegram plugin sends now).
-type AlertsStatus struct {
-	Senders  []string `json:"senders"`
-	Telegram bool     `json:"telegram,omitempty"`
+	// Deliverers are the running plugins that deliver notifications (the server's alerts among
+	// them); nil on a server without the plugin host.
+	Deliverers []string `json:"deliverers"`
+	// Missing are the plugins platform.yml declares that are not installed: their install
+	// failed (the clowdrd log says why).
+	Missing []string `json:"undeclared,omitempty"`
 }
 
 type NginxStatus struct {
@@ -91,13 +87,17 @@ func (s *Server) platformStatus(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		tg := s.Engine.Platform().Notify.Telegram
-		st.Alerts = &AlertsStatus{Senders: []string{}, Telegram: tg.Token != "" && tg.ChatID != ""}
+		st.Deliverers = append([]string{}, s.Plugins.Deliverers()...)
+		installed := map[string]bool{}
 		for _, p := range st.Plugins {
-			if p.State != "down" && slices.Contains(p.Capabilities, pluginsdk.CapAlerts) {
-				st.Alerts.Senders = append(st.Alerts.Senders, p.Name)
+			installed[p.Name] = true
+		}
+		for name := range s.Engine.Platform().DeclaredPlugins() {
+			if !installed[name] {
+				st.Missing = append(st.Missing, name)
 			}
 		}
+		slices.Sort(st.Missing)
 	}
 
 	st.Nginx.State = "missing"

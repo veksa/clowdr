@@ -65,12 +65,14 @@ type Docker struct {
 	Ran  []runtime.ContainerConfig
 	// Users is the USER of these images (ImageInspect); others run as root.
 	Users map[string]string
+	// ImageLabels are the labels of local images, by reference.
+	ImageLabels map[string]map[string]string
 }
 
 func NewDocker() *Docker {
 	return &Docker{ByName: map[string]*Container{}, Local: map[string]bool{}, Crash: map[string]bool{}, NoPull: map[string]bool{},
 		Vols: map[string]map[string]string{}, Networks: map[string][]string{}, StartedIn: map[string][]string{},
-		ConnectErr: map[string]error{}, Jobs: map[string]*Job{}, Users: map[string]string{}}
+		ConnectErr: map[string]error{}, Jobs: map[string]*Job{}, Users: map[string]string{}, ImageLabels: map[string]map[string]string{}}
 }
 
 func (f *Docker) Info(context.Context) (runtime.Info, error) {
@@ -85,6 +87,7 @@ func (f *Docker) ImageInspect(_ context.Context, ref string) (runtime.ImageInspe
 	}
 	ii := runtime.ImageInspect{ID: ref}
 	ii.Config.User = f.Users[ref]
+	ii.Config.Labels = f.ImageLabels[ref]
 	return ii, nil
 }
 

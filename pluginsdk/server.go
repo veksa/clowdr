@@ -30,19 +30,24 @@ type Plugin struct {
 	Admin   http.Handler
 	// Events takes the project events (and asks for them); an error makes clowdrd try again.
 	Events func(ctx context.Context, e Event) error
-	// Alerts takes the alerts of the server (and asks for them).
-	Alerts func(ctx context.Context, a Alert) error
+	// Deliver takes the notifications to deliver (and asks for them): the server's alerts and
+	// what plugins send. An error has clowdrd try again.
+	Deliver func(ctx context.Context, n Notification) error
+	// Sends asks to send notifications with Host.Notify.
+	Sends bool
+	// Memory is the memory limit it asks for (bytes); 0 leaves it to the admin.
+	Memory int64
 	// Egress asks for a network with a way out.
 	Egress bool
 }
 
 // Manifest is what the plugin tells clowdrd: the capabilities follow from its handlers.
 func (p *Plugin) Manifest() Manifest {
-	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description}
+	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory}
 	for _, c := range []struct {
 		on  bool
 		cap string
-	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Alerts != nil, CapAlerts}, {p.Egress, CapEgress}} {
+	}{{p.Public != nil, CapPublic}, {p.Project != nil, CapProject}, {p.Admin != nil, CapAdmin}, {p.Events != nil, CapProjects}, {p.Deliver != nil, CapNotifyDeliver}, {p.Sends, CapNotifySend}, {p.Egress, CapEgress}} {
 		if c.on {
 			m.Capabilities = append(m.Capabilities, c.cap)
 		}
@@ -80,9 +85,9 @@ func (p *Plugin) serveEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	switch {
-	case e.Kind == EventAlert && e.Alert != nil && p.Alerts != nil:
-		err = p.Alerts(r.Context(), *e.Alert)
-	case e.Kind != EventAlert && p.Events != nil:
+	case e.Kind == EventNotify && e.Notify != nil && p.Deliver != nil:
+		err = p.Deliver(r.Context(), *e.Notify)
+	case e.Kind != EventNotify && p.Events != nil:
 		err = p.Events(r.Context(), e)
 	}
 	if err != nil {
@@ -114,8 +119,12 @@ func serveUnder(w http.ResponseWriter, r *http.Request, h http.Handler, prefix s
 }
 
 // ListenAndServe serves the plugin on $CLOWDR_SOCKET until ctx ends, then lets running
-// requests finish for up to 10 seconds.
+// requests finish for up to 10 seconds. Run with the single argument "manifest", it prints the
+// manifest instead (a build puts it into the image's LabelManifest).
 func (p *Plugin) ListenAndServe(ctx context.Context) error {
+	if len(os.Args) == 2 && os.Args[1] == "manifest" {
+		return json.NewEncoder(os.Stdout).Encode(p.Manifest())
+	}
 	sock := os.Getenv(EnvSocket)
 	if sock == "" {
 		return errors.New(EnvSocket + " is not set: clowdrd starts a plugin with it")

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/veksa/clowdr/internal/ingress"
@@ -81,14 +80,13 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	p := store.Plugin{Name: req.Name, Image: req.Image, Grants: req.Grants, Memory: req.Memory, Env: req.Env}
 	if req.Image == "" {
-		if !plugin.IsOfficial(req.Name) {
-			writeErr(w, 400, fmt.Sprintf("%s is not an official plugin (%s): give --image or --push", req.Name, strings.Join(plugin.OfficialNames(), ", ")))
-			return
-		}
 		p = s.Plugins.Official(p)
 	}
 	m, err := s.Plugins.Install(r.Context(), p)
 	if err != nil {
+		if p.Official {
+			err = fmt.Errorf("official plugin %s (%s): %w; another plugin needs --image or --push", req.Name, p.Image, err)
+		}
 		writeErr(w, 400, err.Error())
 		return
 	}

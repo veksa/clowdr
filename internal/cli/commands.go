@@ -1149,14 +1149,14 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 			}
 		}
 	}
-	if al := st.Alerts; al != nil {
-		switch {
-		case len(al.Senders) > 0:
-			fmt.Fprintf(a.out, "alerts: sent by %s\n", strings.Join(al.Senders, ", "))
-		case al.Telegram:
-			fmt.Fprintln(a.out, "! alerts: platform.yml has notify.telegram, but the telegram plugin does not run, so no alert is sent (clowctl plugin ls, journalctl -u clowdrd)")
-		default:
-			fmt.Fprintln(a.out, "alerts: none are sent (clowctl plugin install telegram --env TELEGRAM_TOKEN=… --env TELEGRAM_CHAT_ID=…)")
+	for _, name := range st.Missing {
+		fmt.Fprintf(a.out, "! plugin %s is in platform.yml but not installed: its install failed (journalctl -u clowdrd)\n", name)
+	}
+	if st.Deliverers != nil {
+		if len(st.Deliverers) > 0 {
+			fmt.Fprintf(a.out, "alerts and notifications: delivered by %s\n", strings.Join(st.Deliverers, ", "))
+		} else {
+			fmt.Fprintln(a.out, "alerts and notifications: none are delivered (clowctl plugin install telegram --env TELEGRAM_TOKEN=… --env TELEGRAM_CHAT_ID=…)")
 		}
 	}
 }
