@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/veksa/clowdr/internal/plugin"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // devPlugin serves a plugin on a socket, the way clowdrd --plugin-dev finds one, and answers
@@ -32,12 +33,12 @@ func devPlugin(t *testing.T, caps ...string) string {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/_clowdr/manifest":
-			json.NewEncoder(w).Encode(plugin.Manifest{Name: "ota", Version: "1.2.0", API: plugin.API, Capabilities: caps})
+			json.NewEncoder(w).Encode(pluginsdk.Manifest{Name: "ota", Version: "1.2.0", API: pluginsdk.API, Capabilities: caps})
 		case "/_clowdr/events":
 		default:
 			json.NewEncoder(w).Encode(map[string]string{
-				"path": r.URL.Path, "project": r.Header.Get(plugin.HeaderProject), "env": r.Header.Get(plugin.HeaderEnv),
-				"auth": r.Header.Get("Authorization"), "prefix": r.Header.Get(plugin.HeaderPrefix),
+				"path": r.URL.Path, "project": r.Header.Get(pluginsdk.HeaderProject), "env": r.Header.Get(pluginsdk.HeaderEnv),
+				"auth": r.Header.Get("Authorization"), "prefix": r.Header.Get(pluginsdk.HeaderPrefix),
 			})
 		}
 	})}
@@ -48,7 +49,7 @@ func devPlugin(t *testing.T, caps ...string) string {
 
 func TestPluginRoutes(t *testing.T) {
 	e := newEnv(t)
-	e.api.Plugins = &plugin.Host{Docker: e.d, Store: e.st, Log: e.api.Log, Dev: map[string]string{"ota": devPlugin(t, plugin.CapPublic, plugin.CapProject)}}
+	e.api.Plugins = &plugin.Host{Docker: e.d, Store: e.st, Log: e.api.Log, Dev: map[string]string{"ota": devPlugin(t, pluginsdk.CapPublic, pluginsdk.CapProject)}}
 	e.api.Plugins.Start(context.Background())
 	srv := newServer(t, e.api)
 	admin := NewClient(srv.URL, e.admin.Token, "")

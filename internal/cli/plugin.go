@@ -14,6 +14,7 @@ import (
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // pluginCmd manages server plugins (docs/plugin-host.md). Not to be confused with `plugins`,
@@ -54,7 +55,7 @@ func (a *app) pluginInstallCmd() *cobra.Command {
 your machine and the server.
 
 The plugin starts, answers its manifest, and is refused if it asks for a capability that was
-not granted (` + strings.Join(plugin.Capabilities, ", ") + `).`,
+not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -84,7 +85,7 @@ not granted (` + strings.Join(plugin.Capabilities, ", ") + `).`,
 				}
 			}
 			fmt.Fprintf(a.err, "→ install %s from %s\n", name, req.Image)
-			var m plugin.Manifest
+			var m pluginsdk.Manifest
 			if err := t.client.Do(ctx, "POST", "/v1/plugins", req, &m); err != nil {
 				return err
 			}

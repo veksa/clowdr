@@ -11,6 +11,7 @@ import (
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // PluginRequest installs or upgrades a server plugin (clowctl plugin install).
@@ -39,16 +40,16 @@ func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.
 	// The routes of plugins themselves: any method, the rest of the path is the plugin's.
 	admin("/v1/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("plugin")
-		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: plugin.RouteAdmin, Prefix: "/v1/x/" + name, Admin: true})
+		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/" + name, Admin: true})
 	})
 	a("/v1/projects/{project}/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		p, project, name := principal(r), r.PathValue("project"), r.PathValue("plugin")
-		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: plugin.RouteProject, Prefix: "/v1/projects/" + project + "/x/" + name,
+		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RouteProject, Prefix: "/v1/projects/" + project + "/x/" + name,
 			Project: project, Env: p.Env, Admin: p.Admin})
 	})
 	mux.HandleFunc("/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("plugin")
-		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: plugin.RoutePublic, Prefix: "/x/" + name})
+		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RoutePublic, Prefix: "/x/" + name})
 	})
 	// A project's plugin route on its own domains (spec.Route.Plugin): nginx passes it here and
 	// nobody else can, so the project in the path is the one whose domain the client asked.
@@ -58,8 +59,8 @@ func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.
 			return
 		}
 		project, name := r.PathValue("project"), r.PathValue("plugin")
-		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: plugin.RoutePublic, Prefix: ingress.PluginRoutePrefix + project + "/" + name,
-			Outside: r.Header.Get(plugin.HeaderPrefix), Project: project})
+		s.Plugins.Serve(w, r, plugin.Call{Plugin: name, Kind: pluginsdk.RoutePublic, Prefix: ingress.PluginRoutePrefix + project + "/" + name,
+			Outside: r.Header.Get(pluginsdk.HeaderPrefix), Project: project})
 	})
 }
 

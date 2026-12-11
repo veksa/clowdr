@@ -17,14 +17,16 @@ import (
 	"github.com/veksa/clowdr/internal/deploy/fake"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
+
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // fakePlugin is what an image runs: a manifest, and a record of what reached it.
 type fakePlugin struct {
-	manifest Manifest
+	manifest pluginsdk.Manifest
 	mu       sync.Mutex
 	requests []*http.Request
-	events   []Event
+	events   []pluginsdk.Event
 }
 
 func (p *fakePlugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +34,7 @@ func (p *fakePlugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/_clowdr/manifest":
 		json.NewEncoder(w).Encode(p.manifest)
 	case "/_clowdr/events":
-		var e Event
+		var e pluginsdk.Event
 		json.NewDecoder(r.Body).Decode(&e)
 		p.mu.Lock()
 		p.events = append(p.events, e)
@@ -120,20 +122,20 @@ func newHost(t *testing.T) (*Host, *docker, *store.Store) {
 	return h, d, st
 }
 
-func (d *docker) image(ref string, m Manifest) *fakePlugin {
+func (d *docker) image(ref string, m pluginsdk.Manifest) *fakePlugin {
 	p := &fakePlugin{manifest: m}
 	d.images[ref] = p
 	d.AddImage(ref)
 	return p
 }
 
-var otaManifest = Manifest{Name: "ota", Version: "1.0.0", API: API, Capabilities: []string{CapPublic, CapProject, CapProjects}}
+var otaManifest = pluginsdk.Manifest{Name: "ota", Version: "1.0.0", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic, pluginsdk.CapProject, pluginsdk.CapProjects}}
 
 func TestInstallRunsTheImageLockedDown(t *testing.T) {
 	h, d, st := newHost(t)
 	d.image("ghcr.io/acme/ota:1", otaManifest)
 	st.PutProject(store.Project{Name: "shop"})
-	m, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: []string{CapPublic, CapProject, CapProjects}, Memory: 32 << 20, Env: map[string]string{"B": "2", "A": "1"}})
+	m, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: []string{pluginsdk.CapPublic, pluginsdk.CapProject, pluginsdk.CapProjects}, Memory: 32 << 20, Env: map[string]string{"B": "2", "A": "1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,13 +156,15 @@ func TestInstallRunsTheImageLockedDown(t *testing.T) {
 	if err != nil || p.Version != "1.0.0" || p.ImageID != "ghcr.io/acme/ota:1" {
 		t.Fatalf("stored %+v %v", p, err)
 	}
-	waitFor(t, func() bool { return strings.Join(d.images["ghcr.io/acme/ota:1"].eventKinds(), ",") == EventProjects })
+	waitFor(t, func() bool {
+		return strings.Join(d.images["ghcr.io/acme/ota:1"].eventKinds(), ",") == pluginsdk.EventProjects
+	})
 }
 
 func TestEgressGrantGivesANetwork(t *testing.T) {
 	h, d, _ := newHost(t)
-	d.image("mail:1", Manifest{Name: "mail", Version: "1", API: API, Capabilities: []string{CapEgress}})
-	if _, err := h.Install(context.Background(), store.Plugin{Name: "mail", Image: "mail:1", Grants: []string{CapEgress}, Memory: 16 << 20}); err != nil {
+	d.image("mail:1", pluginsdk.Manifest{Name: "mail", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapEgress}})
+	if _, err := h.Install(context.Background(), store.Plugin{Name: "mail", Image: "mail:1", Grants: []string{pluginsdk.CapEgress}, Memory: 16 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	if n := d.ByName[ContainerName("mail")].Config.Network; n != "bridge" {
@@ -171,7 +175,7 @@ func TestEgressGrantGivesANetwork(t *testing.T) {
 func TestInstallRefusesWhatWasNotGranted(t *testing.T) {
 	h, d, st := newHost(t)
 	d.image("ota:1", otaManifest)
-	_, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: []string{CapPublic}, Memory: 1 << 20})
+	_, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: []string{pluginsdk.CapPublic}, Memory: 1 << 20})
 	if err == nil || !strings.Contains(err.Error(), "http:project, events:projects, which were not granted") {
 		t.Fatalf("err %v", err)
 	}
@@ -186,7 +190,7 @@ func TestInstallRefusesWhatWasNotGranted(t *testing.T) {
 func TestInstallRefusesAnotherName(t *testing.T) {
 	h, d, _ := newHost(t)
 	d.image("ota:1", otaManifest)
-	_, err := h.Install(context.Background(), store.Plugin{Name: "updates", Image: "ota:1", Grants: Capabilities, Memory: 1 << 20})
+	_, err := h.Install(context.Background(), store.Plugin{Name: "updates", Image: "ota:1", Grants: pluginsdk.Capabilities, Memory: 1 << 20})
 	if err == nil || !strings.Contains(err.Error(), `the image is plugin "ota", not "updates"`) {
 		t.Fatalf("err %v", err)
 	}
@@ -217,8 +221,8 @@ func TestFailedUpgradeStartsThePreviousVersion(t *testing.T) {
 
 func TestServePassesOnlyItsRoutes(t *testing.T) {
 	h, d, _ := newHost(t)
-	p := d.image("ota:1", Manifest{Name: "ota", Version: "1", API: API, Capabilities: []string{CapPublic, CapProject}})
-	if _, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: Capabilities, Memory: 1 << 20}); err != nil {
+	p := d.image("ota:1", pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic, pluginsdk.CapProject}})
+	if _, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: pluginsdk.Capabilities, Memory: 1 << 20}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -226,7 +230,7 @@ func TestServePassesOnlyItsRoutes(t *testing.T) {
 	r.Header.Set("X-Clowdr-Project", "forged")
 	r.Header.Set("Authorization", "Bearer public-may-keep-it")
 	w := httptest.NewRecorder()
-	h.Serve(w, r, Call{Plugin: "ota", Kind: RoutePublic, Prefix: "/x/ota"})
+	h.Serve(w, r, Call{Plugin: "ota", Kind: pluginsdk.RoutePublic, Prefix: "/x/ota"})
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -234,26 +238,26 @@ func TestServePassesOnlyItsRoutes(t *testing.T) {
 	if got.URL.RawPath != "/public/manifest%2Fa" && got.URL.EscapedPath() != "/public/manifest%2Fa" {
 		t.Fatalf("path %q", got.URL.EscapedPath())
 	}
-	if got.URL.RawQuery != "x=1" || got.Header.Get(HeaderProject) != "" || got.Header.Get(HeaderRoute) != RoutePublic || got.Header.Get(HeaderPrefix) != "/x/ota" {
+	if got.URL.RawQuery != "x=1" || got.Header.Get(pluginsdk.HeaderProject) != "" || got.Header.Get(pluginsdk.HeaderRoute) != pluginsdk.RoutePublic || got.Header.Get(pluginsdk.HeaderPrefix) != "/x/ota" {
 		t.Fatalf("request %v %v", got.URL, got.Header)
 	}
 
 	r = httptest.NewRequest("POST", "https://deploy.example.com/v1/projects/shop/x/ota/updates", strings.NewReader("{}"))
 	r.Header.Set("Authorization", "Bearer clw_secret")
 	w = httptest.NewRecorder()
-	h.Serve(w, r, Call{Plugin: "ota", Kind: RouteProject, Prefix: "/v1/projects/shop/x/ota", Project: "shop", Env: "prod"})
+	h.Serve(w, r, Call{Plugin: "ota", Kind: pluginsdk.RouteProject, Prefix: "/v1/projects/shop/x/ota", Project: "shop", Env: "prod"})
 	got = p.last()
-	if w.Code != 200 || got.URL.Path != "/projects/shop/updates" || got.Header.Get("Authorization") != "" || got.Header.Get(HeaderProject) != "shop" || got.Header.Get(HeaderEnv) != "prod" {
+	if w.Code != 200 || got.URL.Path != "/projects/shop/updates" || got.Header.Get("Authorization") != "" || got.Header.Get(pluginsdk.HeaderProject) != "shop" || got.Header.Get(pluginsdk.HeaderEnv) != "prod" {
 		t.Fatalf("%d %v %v", w.Code, got.URL, got.Header)
 	}
 
 	w = httptest.NewRecorder()
-	h.Serve(w, httptest.NewRequest("GET", "/v1/x/ota/all", nil), Call{Plugin: "ota", Kind: RouteAdmin, Prefix: "/v1/x/ota", Admin: true})
+	h.Serve(w, httptest.NewRequest("GET", "/v1/x/ota/all", nil), Call{Plugin: "ota", Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/ota", Admin: true})
 	if w.Code != 404 {
 		t.Fatalf("admin route of a plugin without it: %d", w.Code)
 	}
 	w = httptest.NewRecorder()
-	h.Serve(w, httptest.NewRequest("GET", "/x/none/a", nil), Call{Plugin: "none", Kind: RoutePublic, Prefix: "/x/none"})
+	h.Serve(w, httptest.NewRequest("GET", "/x/none/a", nil), Call{Plugin: "none", Kind: pluginsdk.RoutePublic, Prefix: "/x/none"})
 	if w.Code != 404 {
 		t.Fatalf("unknown plugin: %d", w.Code)
 	}
@@ -262,10 +266,10 @@ func TestServePassesOnlyItsRoutes(t *testing.T) {
 func TestProjectEventsReachOnlyPluginsThatAskedForThem(t *testing.T) {
 	h, d, _ := newHost(t)
 	withEvents := d.image("ota:1", otaManifest)
-	without := d.image("web:1", Manifest{Name: "web", Version: "1", API: API, Capabilities: []string{CapPublic}})
+	without := d.image("web:1", pluginsdk.Manifest{Name: "web", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic}})
 	ctx := context.Background()
-	h.Install(ctx, store.Plugin{Name: "ota", Image: "ota:1", Grants: Capabilities, Memory: 1 << 20})
-	h.Install(ctx, store.Plugin{Name: "web", Image: "web:1", Grants: Capabilities, Memory: 1 << 20})
+	h.Install(ctx, store.Plugin{Name: "ota", Image: "ota:1", Grants: pluginsdk.Capabilities, Memory: 1 << 20})
+	h.Install(ctx, store.Plugin{Name: "web", Image: "web:1", Grants: pluginsdk.Capabilities, Memory: 1 << 20})
 	h.ProjectRenamed("shop", "store")
 	h.ProjectRemoved("store")
 	waitFor(t, func() bool { return len(withEvents.eventKinds()) == 3 })
@@ -277,7 +281,7 @@ func TestProjectEventsReachOnlyPluginsThatAskedForThem(t *testing.T) {
 func TestStartBringsInstalledPluginsBack(t *testing.T) {
 	h, d, st := newHost(t)
 	d.image("ota:1", otaManifest)
-	if _, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: Capabilities, Memory: 1 << 20}); err != nil {
+	if _, err := h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: pluginsdk.Capabilities, Memory: 1 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	// clowdrd restarts; the container was stopped meanwhile.
@@ -301,14 +305,14 @@ func TestStartBringsInstalledPluginsBack(t *testing.T) {
 
 func TestManifestCheck(t *testing.T) {
 	for _, c := range []struct {
-		m    Manifest
+		m    pluginsdk.Manifest
 		want string
 	}{
-		{Manifest{Name: "ota", Version: "1", API: 2}, "protocol 2"},
-		{Manifest{Name: "ota", API: API}, "no version"},
-		{Manifest{Name: "ota", Version: "1", API: API, Capabilities: []string{"disk:all"}}, "unknown capability"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: 2}, "protocol 2"},
+		{pluginsdk.Manifest{Name: "ota", API: pluginsdk.API}, "no version"},
+		{pluginsdk.Manifest{Name: "ota", Version: "1", API: pluginsdk.API, Capabilities: []string{"disk:all"}}, "unknown capability"},
 	} {
-		if err := c.m.Check("ota", Capabilities); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := checkManifest(c.m, "ota", pluginsdk.Capabilities); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: %v", c.m, err)
 		}
 	}

@@ -8,33 +8,16 @@ import (
 	"strings"
 
 	"github.com/veksa/clowdr/internal/ingress"
+
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
-// Route kinds: who may call it, and the path prefix the plugin sees it under.
-const (
-	RoutePublic  = "public"
-	RouteProject = "project"
-	RouteAdmin   = "admin"
-)
-
-var routeCaps = map[string]string{RoutePublic: CapPublic, RouteProject: CapProject, RouteAdmin: CapAdmin}
-
-// Headers clowdrd sets on a request it passes to a plugin. A client's own X-Clowdr-* headers
-// are dropped first, so a plugin can believe these.
-const (
-	HeaderRoute   = "X-Clowdr-Route"   // public | project | admin
-	HeaderProject = "X-Clowdr-Project" // the project of a project route
-	HeaderEnv     = "X-Clowdr-Env"     // the env of the project token, empty for an admin token
-	HeaderAdmin   = "X-Clowdr-Admin"   // "1" when an admin token made the request
-	// HeaderPrefix is the path the plugin's route has outside: "/x/ota" for public routes, so
-	// a plugin can build the absolute URLs it hands out (with X-Forwarded-Host).
-	HeaderPrefix = "X-Forwarded-Prefix"
-)
+var routeCaps = map[string]string{pluginsdk.RoutePublic: pluginsdk.CapPublic, pluginsdk.RouteProject: pluginsdk.CapProject, pluginsdk.RouteAdmin: pluginsdk.CapAdmin}
 
 // Call is one request clowdrd passes to a plugin.
 type Call struct {
 	Plugin string
-	Kind   string // RoutePublic | RouteProject | RouteAdmin
+	Kind   string // pluginsdk.RoutePublic | pluginsdk.RouteProject | pluginsdk.RouteAdmin
 	// Prefix is the part of the request path before the plugin's own path: "/x/ota" or
 	// "/v1/projects/shop/x/ota".
 	Prefix string
@@ -61,7 +44,7 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 		http.Error(w, "plugin "+c.Plugin+" is not running", http.StatusServiceUnavailable)
 		return
 	}
-	if !in.manifest.Has(routeCaps[c.Kind]) {
+	if !has(in.manifest, routeCaps[c.Kind]) {
 		http.Error(w, "plugin "+c.Plugin+" has no "+c.Kind+" routes", http.StatusNotFound)
 		return
 	}
@@ -75,12 +58,12 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 	}
 	var base string
 	switch c.Kind {
-	case RoutePublic:
-		base = "/public"
-	case RouteProject:
-		base = "/projects/" + c.Project
+	case pluginsdk.RoutePublic:
+		base = pluginsdk.PrefixPublic
+	case pluginsdk.RouteProject:
+		base = pluginsdk.PrefixProject + c.Project
 	default:
-		base = "/admin"
+		base = pluginsdk.PrefixAdmin
 	}
 	forwardedFor, forwardedHost := clientOf(r)
 	rp := &httputil.ReverseProxy{
@@ -100,19 +83,19 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 				}
 			}
 			out.Header.Del(ingress.ViaHeader)
-			if c.Kind != RoutePublic {
+			if c.Kind != pluginsdk.RoutePublic {
 				out.Header.Del("Authorization")
 				out.Header.Del("Cookie")
 			}
-			out.Header.Set(HeaderRoute, c.Kind)
+			out.Header.Set(pluginsdk.HeaderRoute, c.Kind)
 			if c.Project != "" {
-				out.Header.Set(HeaderProject, c.Project)
+				out.Header.Set(pluginsdk.HeaderProject, c.Project)
 			}
 			if c.Env != "" {
-				out.Header.Set(HeaderEnv, c.Env)
+				out.Header.Set(pluginsdk.HeaderEnv, c.Env)
 			}
 			if c.Admin {
-				out.Header.Set(HeaderAdmin, "1")
+				out.Header.Set(pluginsdk.HeaderAdmin, "1")
 			}
 			out.Header.Set("X-Forwarded-For", forwardedFor)
 			out.Header.Set("X-Forwarded-Host", forwardedHost)
@@ -121,7 +104,7 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 			if c.Outside != "" {
 				outside = c.Outside
 			}
-			out.Header.Set(HeaderPrefix, outside)
+			out.Header.Set(pluginsdk.HeaderPrefix, outside)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			h.log().Warn("plugin request failed", "plugin", c.Plugin, "path", r.URL.Path, "err", err)

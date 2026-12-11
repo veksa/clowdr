@@ -8,26 +8,9 @@ import (
 	"io"
 	"net/http"
 	"time"
-)
 
-// Event kinds clowdrd posts to /_clowdr/events of a plugin with CapProjects.
-const (
-	// EventProjects carries every project: sent when the plugin starts and every hour, so a
-	// plugin that missed a removal drops what belongs to a project that is gone.
-	EventProjects = "projects"
-	// EventProjectRenamed: Project is the old name, To the new one.
-	EventProjectRenamed = "project.renamed"
-	// EventProjectRemoved: Project was removed with everything it had.
-	EventProjectRemoved = "project.removed"
+	"github.com/veksa/clowdr/pluginsdk"
 )
-
-// Event is what a plugin receives at POST /_clowdr/events.
-type Event struct {
-	Kind     string   `json:"kind"`
-	Project  string   `json:"project,omitempty"`
-	To       string   `json:"to,omitempty"`
-	Projects []string `json:"projects,omitempty"`
-}
 
 // syncEvery is how often every plugin gets the list of projects again.
 const syncEvery = time.Hour
@@ -47,20 +30,20 @@ func (h *Host) Sync(ctx context.Context, name string) {
 	for _, p := range ps {
 		names = append(names, p.Name)
 	}
-	h.post(ctx, name, Event{Kind: EventProjects, Projects: names})
+	h.post(ctx, name, pluginsdk.Event{Kind: pluginsdk.EventProjects, Projects: names})
 }
 
 // ProjectRenamed tells the plugins that project old is now called name.
 func (h *Host) ProjectRenamed(old, name string) {
-	h.broadcast(Event{Kind: EventProjectRenamed, Project: old, To: name})
+	h.broadcast(pluginsdk.Event{Kind: pluginsdk.EventProjectRenamed, Project: old, To: name})
 }
 
 // ProjectRemoved tells the plugins that project is gone.
 func (h *Host) ProjectRemoved(project string) {
-	h.broadcast(Event{Kind: EventProjectRemoved, Project: project})
+	h.broadcast(pluginsdk.Event{Kind: pluginsdk.EventProjectRemoved, Project: project})
 }
 
-func (h *Host) broadcast(e Event) {
+func (h *Host) broadcast(e pluginsdk.Event) {
 	h.mu.Lock()
 	names := make([]string, 0, len(h.running))
 	for name := range h.running {
@@ -95,9 +78,9 @@ func (h *Host) Run(ctx context.Context) {
 }
 
 // post delivers e to plugin name, if it runs and asked for project events, trying a few times.
-func (h *Host) post(ctx context.Context, name string, e Event) {
+func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) {
 	in := h.instance(name)
-	if in == nil || !in.manifest.Has(CapProjects) {
+	if in == nil || !has(in.manifest, pluginsdk.CapProjects) {
 		return
 	}
 	body, _ := json.Marshal(e)
@@ -120,7 +103,7 @@ func (h *Host) post(ctx context.Context, name string, e Event) {
 func (in *instance) deliver(ctx context.Context, body []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", "http://plugin/_clowdr/events", bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, "POST", "http://plugin"+pluginsdk.PathEvents, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := in.client.Do(req)
 	if err != nil {

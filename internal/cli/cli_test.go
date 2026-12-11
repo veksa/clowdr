@@ -9,6 +9,7 @@ import (
 
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/plugin"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 func setup(t *testing.T) (dir string, a *app) {
@@ -125,7 +126,7 @@ func TestPlatformStatusFlagsADegradedNginx(t *testing.T) {
 func TestPlatformStatusFlagsADownPlugin(t *testing.T) {
 	var out bytes.Buffer
 	(&app{out: &out}).printPlatformStatus(api.PlatformStatus{Version: "test", Nginx: api.NginxStatus{State: "running"}, Plugins: []plugin.Status{
-		{Name: "ota", Version: "1.0.0", State: "running", Memory: 32 << 20, Capabilities: []string{plugin.CapPublic}},
+		{Name: "ota", Version: "1.0.0", State: "running", Memory: 32 << 20, Capabilities: []string{pluginsdk.CapPublic}},
 		{Name: "mail", State: "down", Restarts: 3},
 	}})
 	got := out.String()

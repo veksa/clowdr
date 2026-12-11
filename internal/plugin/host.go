@@ -18,6 +18,8 @@ import (
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
+
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // Docker is what the host needs of the container runtime.
@@ -99,7 +101,7 @@ type Host struct {
 
 // instance is a plugin that answered its manifest.
 type instance struct {
-	manifest Manifest
+	manifest pluginsdk.Manifest
 	socket   string
 	client   *http.Client
 }
@@ -129,25 +131,25 @@ func (h *Host) wait() time.Duration {
 // manifest. The plugin must start and answer within the wait, with a manifest of the same name
 // that asks for no capability beyond p.Grants; otherwise the old version (if any) is started
 // again and nothing is saved.
-func (h *Host) Install(ctx context.Context, p store.Plugin) (Manifest, error) {
+func (h *Host) Install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, error) {
 	if !spec.ValidName(p.Name) {
-		return Manifest{}, fmt.Errorf("invalid plugin name %q", p.Name)
+		return pluginsdk.Manifest{}, fmt.Errorf("invalid plugin name %q", p.Name)
 	}
 	if _, dev := h.Dev[p.Name]; dev {
-		return Manifest{}, fmt.Errorf("plugin %s runs from a developer socket (--plugin-dev): restart clowdrd without it first", p.Name)
+		return pluginsdk.Manifest{}, fmt.Errorf("plugin %s runs from a developer socket (--plugin-dev): restart clowdrd without it first", p.Name)
 	}
 	if err := CheckGrants(p.Grants); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	if p.Memory <= 0 {
-		return Manifest{}, errors.New("a plugin needs a memory limit")
+		return pluginsdk.Manifest{}, errors.New("a plugin needs a memory limit")
 	}
 	h.installing.Lock()
 	defer h.installing.Unlock()
 
 	img, err := h.image(ctx, p.Image)
 	if err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	p.ImageID = img.ID
 	old, oldErr := h.Store.Plugin(p.Name)
@@ -157,7 +159,7 @@ func (h *Host) Install(ctx context.Context, p store.Plugin) (Manifest, error) {
 		p.Installed = old.Installed
 	}
 	if err := h.remove(ctx, p.Name); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	m, err := h.start(ctx, p)
 	if err != nil {
@@ -167,11 +169,11 @@ func (h *Host) Install(ctx context.Context, p store.Plugin) (Manifest, error) {
 				h.log().Error("plugin: the previous version did not start again either", "plugin", p.Name, "err", rerr)
 			}
 		}
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	p.Version = m.Version
 	if err := h.Store.PutPlugin(p); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	h.Sync(ctx, p.Name)
 	return m, nil
@@ -192,27 +194,27 @@ func (h *Host) image(ctx context.Context, ref string) (runtime.ImageInspect, err
 }
 
 // start creates and starts the container of p and waits for its manifest.
-func (h *Host) start(ctx context.Context, p store.Plugin) (Manifest, error) {
+func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, error) {
 	dir := filepath.Join(h.runDir(), p.Name)
 	if err := os.MkdirAll(h.runDir(), 0o711); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	// The plugin runs as whatever user its image says: it must be able to create its socket.
 	if err := os.MkdirAll(dir, 0o777); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	if err := os.Chmod(dir, 0o777); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	os.Remove(filepath.Join(dir, socketName))
 	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: p.Name}
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(p.Name), labels); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	env := []string{
-		"CLOWDR_PLUGIN=" + p.Name,
-		"CLOWDR_SOCKET=" + socketInside + "/" + socketName,
-		"CLOWDR_DATA=" + dataInside,
+		pluginsdk.EnvPlugin + "=" + p.Name,
+		pluginsdk.EnvSocket + "=" + socketInside + "/" + socketName,
+		pluginsdk.EnvData + "=" + dataInside,
 	}
 	keys := make([]string, 0, len(p.Env))
 	for k := range p.Env {
@@ -227,7 +229,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (Manifest, error) {
 		cfgLabels[k] = v
 	}
 	network := "none"
-	if hasGrant(p.Grants, CapEgress) {
+	if hasGrant(p.Grants, pluginsdk.CapEgress) {
 		network = "bridge"
 	}
 	var lim Limits
@@ -253,16 +255,16 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (Manifest, error) {
 		Hardened: true,
 	})
 	if err != nil {
-		return Manifest{}, fmt.Errorf("create plugin container: %w", err)
+		return pluginsdk.Manifest{}, fmt.Errorf("create plugin container: %w", err)
 	}
 	if err := h.Docker.ContainerStart(ctx, id); err != nil {
-		return Manifest{}, fmt.Errorf("start plugin container: %w", err)
+		return pluginsdk.Manifest{}, fmt.Errorf("start plugin container: %w", err)
 	}
 	return h.connect(ctx, p.Name, p.Grants)
 }
 
 // connect waits for the plugin's manifest on its socket and checks it.
-func (h *Host) connect(ctx context.Context, name string, grants []string) (Manifest, error) {
+func (h *Host) connect(ctx context.Context, name string, grants []string) (pluginsdk.Manifest, error) {
 	sock := h.socket(name)
 	in := &instance{socket: sock, client: unixClient(sock)}
 	deadline := time.Now().Add(h.wait())
@@ -270,8 +272,8 @@ func (h *Host) connect(ctx context.Context, name string, grants []string) (Manif
 	for {
 		m, err := in.fetchManifest(ctx)
 		if err == nil {
-			if err := m.Check(name, grants); err != nil {
-				return Manifest{}, err
+			if err := checkManifest(m, name, grants); err != nil {
+				return pluginsdk.Manifest{}, err
 			}
 			in.manifest = m
 			h.mu.Lock()
@@ -284,31 +286,31 @@ func (h *Host) connect(ctx context.Context, name string, grants []string) (Manif
 		}
 		last = err
 		if time.Now().After(deadline) {
-			return Manifest{}, fmt.Errorf("plugin %s did not answer on its socket within %s: %w (clowctl plugin logs %s)", name, h.wait(), last, name)
+			return pluginsdk.Manifest{}, fmt.Errorf("plugin %s did not answer on its socket within %s: %w (clowctl plugin logs %s)", name, h.wait(), last, name)
 		}
 		select {
 		case <-ctx.Done():
-			return Manifest{}, ctx.Err()
+			return pluginsdk.Manifest{}, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }
 
-func (in *instance) fetchManifest(ctx context.Context) (Manifest, error) {
+func (in *instance) fetchManifest(ctx context.Context) (pluginsdk.Manifest, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://plugin/_clowdr/manifest", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://plugin"+pluginsdk.PathManifest, nil)
 	resp, err := in.client.Do(req)
 	if err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return Manifest{}, fmt.Errorf("manifest: %s", resp.Status)
+		return pluginsdk.Manifest{}, fmt.Errorf("manifest: %s", resp.Status)
 	}
-	var m Manifest
+	var m pluginsdk.Manifest
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
-		return Manifest{}, fmt.Errorf("manifest: %w", err)
+		return pluginsdk.Manifest{}, fmt.Errorf("manifest: %w", err)
 	}
 	return m, nil
 }
@@ -364,19 +366,19 @@ func (h *Host) Uninstall(ctx context.Context, name string, purge bool) error {
 }
 
 // Restart starts the container of an installed plugin again.
-func (h *Host) Restart(ctx context.Context, name string) (Manifest, error) {
+func (h *Host) Restart(ctx context.Context, name string) (pluginsdk.Manifest, error) {
 	h.installing.Lock()
 	defer h.installing.Unlock()
 	p, err := h.Store.Plugin(name)
 	if err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	if err := h.remove(ctx, name); err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	m, err := h.start(ctx, p)
 	if err != nil {
-		return Manifest{}, err
+		return pluginsdk.Manifest{}, err
 	}
 	h.Sync(ctx, name)
 	return m, nil
@@ -400,7 +402,7 @@ func (h *Host) Start(ctx context.Context) {
 		h.Sync(ctx, p.Name)
 	}
 	for name := range h.Dev {
-		if _, err := h.connect(ctx, name, Capabilities); err != nil {
+		if _, err := h.connect(ctx, name, pluginsdk.Capabilities); err != nil {
 			h.log().Error("developer plugin did not answer", "plugin", name, "socket", h.Dev[name], "err", err)
 			continue
 		}
