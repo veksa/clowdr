@@ -361,7 +361,7 @@ func (e *Engine) EnsureAddon(ctx context.Context, project, addon string, progres
 	}
 	labels := map[string]string{
 		runtime.LabelManaged: "1", runtime.LabelProject: project, runtime.LabelRole: "addon",
-		runtime.LabelAddon: addon, labelMemory: fmt.Sprint(int64(a.Memory)),
+		runtime.LabelAddon: addon, runtime.LabelMemory: fmt.Sprint(int64(a.Memory)),
 	}
 	var mounts []runtime.Mount
 	if a.Volume != "" {

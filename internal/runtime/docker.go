@@ -29,8 +29,12 @@ const (
 	LabelService = "clowdr.service"
 	LabelRelease = "clowdr.release"
 	LabelReplica = "clowdr.replica"
-	LabelRole    = "clowdr.role" // service | nginx | addon | migrate
+	LabelRole    = "clowdr.role" // service | nginx | addon | migrate | plugin
 	LabelAddon   = "clowdr.addon"
+	LabelPlugin  = "clowdr.plugin"
+	// LabelMemory is the memory limit of a container in bytes: the free memory a deploy checks
+	// is the host's minus what every running clowdr container may take.
+	LabelMemory = "clowdr.memory"
 )
 
 // RoleMigrate is the role of a one-off migrate container: it runs to an exit and reports its

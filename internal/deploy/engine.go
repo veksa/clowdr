@@ -793,10 +793,8 @@ func (e *Engine) freeMemory(ctx context.Context) (int64, error) {
 	return info.MemTotal - reserve - promised, nil
 }
 
-const labelMemory = "clowdr.memory"
-
 func memoryLabel(l map[string]string) int64 {
-	v, _ := config.ParseBytes(l[labelMemory])
+	v, _ := config.ParseBytes(l[runtime.LabelMemory])
 	return v
 }
 
@@ -838,7 +836,7 @@ func (e *Engine) startContainer(ctx context.Context, project string, s spec.Serv
 		runtime.LabelRelease: fmt.Sprint(release),
 		runtime.LabelReplica: fmt.Sprint(replica),
 		runtime.LabelRole:    "service",
-		labelMemory:          fmt.Sprint(s.Memory),
+		runtime.LabelMemory:  fmt.Sprint(s.Memory),
 	}
 	var mounts []runtime.Mount
 	for _, v := range s.Volumes {

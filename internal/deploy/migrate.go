@@ -101,7 +101,7 @@ func (e *Engine) runMigrate(ctx context.Context, project, service string, releas
 			runtime.LabelService: service,
 			runtime.LabelRelease: fmt.Sprint(release),
 			runtime.LabelRole:    RoleMigrate,
-			labelMemory:          fmt.Sprint(m.Memory),
+			runtime.LabelMemory:  fmt.Sprint(m.Memory),
 		},
 		Memory:  m.Memory,
 		Restart: "no",
