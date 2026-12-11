@@ -27,6 +27,32 @@ With `analytics.apps` set, the people of the **product** are counted apart from 
 its **site** and the staff in its **internal** tools (see "Apps: product, site, internal"): the
 digest and every query that counts people answer for the product unless asked otherwise.
 
+## Server
+
+clowdrd keeps the raw stream, like logs and traces; the rest is the official
+[server plugin](plugin-host.md) `analytics` since clowdrd 0.10.0 (before, 0.6.0 to 0.9.x did it
+themselves), so a server without product analytics pays nothing for it:
+
+```sh
+clowctl plugin install analytics
+```
+
+The plugin follows the projects' analytics streams through the host API (`logs:read`), reads
+back what came while it did not run (an upgrade, a restart: from the time it last saved, every
+30 s), and appends imported records to the streams (`logs:write`); it reaches the projects' S3
+archives and Telegram chats itself (`net:egress`). Its memory limit is 160 MB, 64 MB of it the
+rollup cache; with `analytics.rollup_cache` in `platform.yml` it is that plus 96 MB, and the
+section installs the plugin. Its data is in its volume `clowdr-plugin-analytics`.
+
+**Upgrading from 0.9.x.** clowdrd 0.10.0 moves the analytics of an older clowdrd into the plugin
+by itself, on its first start, and installs it: every project's `state.db` is copied, its
+rollups hard-linked (no copy on one file system), and the plugin reads the streams back from that
+start, so no record goes unindexed. The move runs once; clowdrd leaves its own copy under
+`/var/lib/clowdr/analytics` untouched, so a rollback to 0.9.x still answers with what it had, and
+what either side indexes after the move stays on that side. If the move fails, analytics is not
+served, `clowctl platform status` says why, and the next start of clowdrd tries again.
+`clowctl analytics` of 0.10.0 talks to a server of either kind.
+
 ## Records
 
 One JSON object per line, written by the product's server (the clients send their events to the
@@ -322,13 +348,15 @@ clowctl analytics import --include-live-days tail.ndjson.zst -e prod
 
 | Route | |
 |---|---|
-| `POST /v1/projects/{project}/analytics/query` | a query (`kind`: trends, funnel, retention, stickiness, lifecycle, paths, person, events, catalog, installs; `app`, `platform`); the answer's `covers` says what it counted |
-| `GET …/analytics/status` | what `clowctl analytics status` prints |
-| `GET …/analytics/archive?since=&until=` | presigned URLs of the archived raw days |
-| `POST …/analytics/digest?day=&dry_run=1` | the digest text; sent unless `dry_run` |
-| `GET`, `PUT`, `DELETE …/analytics/config` | the `analytics:` block |
-| `PUT …/analytics/secrets/{name}` | `{"value": …}`; empty removes it |
-| `POST …/analytics/import?live_days=1` | admin token; body: records as NDJSON, or NDJSON+zstd (at most 1 GB); writes them into the archive and rebuilds, streams progress; `live_days=1` takes days of the stream as late records (see "Importing history") |
-| `POST …/analytics/rebuild?since=` | admin token; re-indexes from the stream and the archive, streams progress. From the first day the project has, the index is built from scratch; from a later day it is kept (actor numbers in older rollups, persons, links and install keys before that day) and the records are applied on top |
+| `POST /v1/projects/{project}/x/analytics/query` | a query (`kind`: trends, funnel, retention, stickiness, lifecycle, paths, person, events, catalog, installs; `app`, `platform`); the answer's `covers` says what it counted |
+| `GET …/x/analytics/status` | what `clowctl analytics status` prints |
+| `GET …/x/analytics/archive?since=&until=` | presigned URLs of the archived raw days |
+| `POST …/x/analytics/digest?day=&dry_run=1` | the digest text; sent unless `dry_run` |
+| `GET`, `PUT`, `DELETE …/x/analytics/config` | the `analytics:` block |
+| `PUT …/x/analytics/secrets/{name}` | `{"value": …}`; empty removes it |
+| `POST …/x/analytics/import?live_days=1` | admin token; body: records as NDJSON, or NDJSON+zstd (at most 1 GB); writes them into the archive and rebuilds, streams progress; `live_days=1` takes days of the stream as late records (see "Importing history") |
+| `POST …/x/analytics/rebuild?since=` | admin token; re-indexes from the stream and the archive, streams progress. From the first day the project has, the index is built from scratch; from a later day it is kept (actor numbers in older rollups, persons, links and install keys before that day) and the records are applied on top |
 
-A server with analytics lists `analytics` in `GET /v1/version` features.
+These are the plugin's project routes, `/v1/projects/{project}/x/analytics/…`; a server runs it
+when `GET /v1/version` lists `analytics` in `plugins`. A clowdrd from 0.6.0 to 0.9.x served the
+same routes at `/v1/projects/{project}/analytics/…` and listed `analytics` in `features`.

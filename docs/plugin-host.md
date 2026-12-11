@@ -20,6 +20,7 @@ whenever clowdrd is upgraded:
 |---|---|
 | [`telegram`](plugins/telegram.md) | delivers notifications (the server's alerts among them) to a Telegram chat |
 | [`indexnow`](plugins/indexnow.md) | submits a site's pages to IndexNow after each deploy, and serves its key file |
+| [`analytics`](analytics.md) | product analytics: follows the projects' analytics streams, keeps an index, rollups, an S3 archive, a daily digest and install notifications |
 | [`npm`](npm.md) | the private npm registry at `/npm/` and the [Claude Code plugin marketplace](plugins.md) at `/plugins/`; the `npm:` section of `platform.yml` installs it |
 
 ```sh
@@ -79,6 +80,8 @@ Every command is for the admin token.
 | `hooks:deploy` | the deploy hooks of services with a `plugins.<plugin>` block in `deploy.yml`: check it, claim paths of the service's domains, and run once a release is live |
 | `hooks:cli` | `clowctl <plugin> …` runs in the plugin, with the project's token |
 | `sites:read` | reading the server's own sites through its nginx (host API `fetch`), with no network |
+| `logs:read` | listing, reading and following the projects' streams (app, trace, metric, analytics, access) through the host API; never the server's own |
+| `logs:write` | appending to the projects' analytics streams (records brought in from elsewhere); no other kind |
 | `net:egress` | a network with a way out; without it the container has only its loopback |
 
 ## The container
@@ -151,9 +154,15 @@ on it is the plugin's, and what it may call follows its grants (403 otherwise).
 | Call | Capability | |
 |---|---|---|
 | `POST /v1/notify` | `notify:send` | a notification as above, without `source`, which clowdrd sets; `text` or `title` is required, `severity` is `info` by default; 202, at most 60 a minute (429) |
+| `GET /v1/logs/streams?project=&kind=` | `logs:read` | the streams, with the hour of their oldest line and their size on disk |
+| `GET /v1/logs/read?project=&kind=&name=&since=&until=&contains=` | `logs:read` | the lines of one stream (`name` is the service, `_` for the access log), NDJSON `{"t": <unix ns>, "l": "…"}`, oldest first; `since` and `until` in unix nanoseconds |
+| `GET /v1/logs/follow?kind=` | `logs:read` | every new line of that kind, of every project, as NDJSON `{"project", "name", "line"}` while the call is open; a follower that falls 4096 lines behind gets `{"project", "missed": <time>}` instead, and reads that project back from then |
+| `POST /v1/logs/append?project=&kind=analytics&name=` | `logs:write` | NDJSON lines into a project's analytics stream; 204 |
 | `POST /v1/fetch` | `sites:read` | `{"url": "https://<domain>/<path>"}` for a domain a service of the server is deployed on: what its nginx answers to a GET (status, headers, body up to 64 MB, `X-Clowdr-Fetched: 1`), over loopback; redirects are not followed, the server's own certificate is not checked |
 
-In Go: `(&pluginsdk.Host{}).Notify(ctx, pluginsdk.Notification{…})`, `….Fetch(ctx, url)`.
+In Go: `(&pluginsdk.Host{}).Notify(ctx, pluginsdk.Notification{…})`, `….Fetch(ctx, url)`,
+`….LogStreams`, `….ReadLog`, `….FollowLog`, `….AppendLog`. `GET /v1/version` lists the plugins
+that run in `plugins`, to any token, so a CLI can tell whether a plugin serves its routes.
 
 ### Deploy hooks
 
