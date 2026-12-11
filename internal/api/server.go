@@ -286,8 +286,8 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.Name == "clowdr" {
-		writeErr(w, 400, "project name clowdr is reserved")
+	if spec.ReservedProject(req.Name) {
+		writeErr(w, 400, "project name "+req.Name+" is reserved")
 		return
 	}
 	// A domain pattern belongs to one project only.

@@ -387,6 +387,9 @@ func (p *Platform) validate() error {
 		if !spec.ValidName(name) {
 			return fmt.Errorf("projects: invalid name %q", name)
 		}
+		if spec.ReservedProject(name) {
+			return fmt.Errorf("projects: name %q is reserved", name)
+		}
 		for _, d := range pr.Domains {
 			if !spec.ValidDomain(d) {
 				return fmt.Errorf("projects.%s: invalid domain %q", name, d)

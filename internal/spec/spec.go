@@ -136,6 +136,10 @@ var (
 // Names end up in container names, nginx upstream names and URL paths.
 func ValidName(s string) bool { return nameRe.MatchString(s) }
 
+// ReservedProject reports whether a project may not take name s: "clowdr" names clowdrd's own
+// containers, and the registry keeps private plugin images under "plugin/".
+func ReservedProject(s string) bool { return s == "clowdr" || s == "plugin" }
+
 // NamesClash reports whether two project names could claim the same container names, which are
 // <project>-<service>-r<n>-<i> and <project>-<addon>: with projects a and a-b, a's service b-c
 // and a-b's service c would.

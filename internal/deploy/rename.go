@@ -287,8 +287,8 @@ func (e *Engine) checkRename(ctx context.Context, old, name string) ([]store.Ser
 	if !spec.ValidName(name) {
 		return fail("invalid project name %q", name)
 	}
-	if name == "clowdr" {
-		return fail("project name clowdr is reserved")
+	if spec.ReservedProject(name) {
+		return fail("project name %s is reserved", name)
 	}
 	if name == old {
 		return fail("the project is already called %s", name)
