@@ -23,6 +23,7 @@ import (
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/monitor"
 	"github.com/veksa/clowdr/internal/npm"
+	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/sdk"
@@ -48,6 +49,8 @@ type Server struct {
 	NPM *npm.Handler
 	// Analytics is product analytics (docs/analytics.md); nil answers its routes with 501.
 	Analytics *analytics.Manager
+	// Plugins is the server plugin host (docs/plugin-host.md); nil leaves its routes out.
+	Plugins *plugin.Host
 }
 
 type ctxKey struct{}
@@ -106,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	a("GET /v1/projects/{project}/events", s.events)
 	s.registerOps(a)
 	s.registerAnalytics(a, admin)
+	s.registerPlugins(mux, a, admin)
 
 	if s.Registry != nil {
 		mux.Handle("/v2/", s.Registry)
@@ -151,8 +155,8 @@ func (s *Server) logRequests(h http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		h.ServeHTTP(sw, r)
-		if (strings.HasPrefix(r.URL.Path, "/v2/") || strings.HasPrefix(r.URL.Path, "/npm/") || strings.HasPrefix(r.URL.Path, "/plugins/")) && sw.status < 400 {
-			return // registries are chatty; /npm/ and /plugins/ keep their own audit log
+		if (strings.HasPrefix(r.URL.Path, "/v2/") || strings.HasPrefix(r.URL.Path, "/npm/") || strings.HasPrefix(r.URL.Path, "/plugins/") || strings.HasPrefix(r.URL.Path, "/x/")) && sw.status < 400 {
+			return // registries are chatty; /npm/ and /plugins/ keep their own audit log, server plugins theirs
 		}
 		s.Log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.status, "dur", time.Since(start).Round(time.Millisecond))
 	})
@@ -253,6 +257,9 @@ func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Analytics != nil {
 		v.Features = append(v.Features, FeatureAnalytics)
+	}
+	if s.Plugins != nil {
+		v.Features = append(v.Features, FeaturePluginHost)
 	}
 	if info, err := s.Engine.Docker.Info(r.Context()); err == nil {
 		v.Docker = info.ServerVersion

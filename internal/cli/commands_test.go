@@ -460,3 +460,32 @@ func TestContextPinsSelfSignedCertificate(t *testing.T) {
 	}
 	h.ok("context", "add", "tls2", srv.URL, "--token", srv.AdminToken, "--fingerprint", fp)
 }
+
+func TestPluginCommands(t *testing.T) {
+	h := newHarness(t)
+	if _, _, err := h.run("plugin", "install", "ota"); err == nil || !strings.Contains(err.Error(), "--image or --push") {
+		t.Fatalf("install without an image: %v", err)
+	}
+	if _, _, err := h.run("plugin", "install", "ota", "--image", "x", "--memory", "lots"); err == nil || !strings.Contains(err.Error(), "bad --memory") {
+		t.Fatalf("bad memory: %v", err)
+	}
+	if _, _, err := h.run("plugin", "install", "ota", "--image", "x", "--env", "NOVALUE"); err == nil || !strings.Contains(err.Error(), "KEY=value") {
+		t.Fatalf("bad env: %v", err)
+	}
+	h.srv.Docker.AddImage("ghcr.io/acme/ota:1")
+	_, stderr, err := h.run("plugin", "install", "ota", "--image", "ghcr.io/acme/ota:1", "--grant", "http:public", "--env", "A=1")
+	if err == nil || !strings.Contains(err.Error(), "did not answer") || !strings.Contains(stderr, "install ota from ghcr.io/acme/ota:1") {
+		t.Fatalf("install of a plugin that never answers: %v %s", err, stderr)
+	}
+	if _, _, err := h.run("plugin", "install", "ota", "--image", "x", "--grant", "disk:all"); err == nil || !strings.Contains(err.Error(), "unknown capability") {
+		t.Fatalf("unknown grant: %v", err)
+	}
+	if out := h.ok("plugin", "ls"); !strings.HasPrefix(out, "PLUGIN") || strings.Contains(out, "ota") {
+		t.Fatalf("ls:\n%s", out)
+	}
+	for _, args := range [][]string{{"plugin", "rm", "ota"}, {"plugin", "restart", "ota"}, {"plugin", "logs", "ota"}} {
+		if _, _, err := h.run(args...); err == nil {
+			t.Errorf("%v of a plugin that is not installed", args)
+		}
+	}
+}

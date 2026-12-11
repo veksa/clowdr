@@ -26,6 +26,7 @@ import (
 	"github.com/veksa/clowdr/internal/monitor"
 	"github.com/veksa/clowdr/internal/notify"
 	"github.com/veksa/clowdr/internal/npm"
+	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
@@ -41,6 +42,8 @@ type Options struct {
 	TLSListen      string // used without a domain, e.g. ":7443"
 	Version        string
 	MinDockerMajor int
+	// PluginDev runs these plugins from a developer's socket instead of their containers.
+	PluginDev map[string]string
 }
 
 func Run(ctx context.Context, o Options, log *slog.Logger) error {
@@ -130,6 +133,10 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	if tg := plat.Notify.Telegram; tg.Token != "" && tg.ChatID != "" {
 		events.Alert = (&notify.Telegram{Token: tg.Token, ChatID: tg.ChatID, Log: log}).Send
 	}
+	// Server plugins (docs/plugin-host.md): containers of their own, started below once nginx
+	// runs; nothing else waits for them.
+	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev,
+		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} }}
 	// Route changes wake the certificate loop below.
 	kick := make(chan struct{}, 1)
 	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log, deploy.Hooks{
@@ -139,6 +146,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		MoveLogs: func(old, name string) {
 			am.RenameProject(old, name)
 			logStore.RenameProject(old, name)
+			plugins.ProjectRenamed(old, name)
 		},
 		DropLogs: func(project, service string) {
 			if service != "" {
@@ -147,8 +155,10 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 			}
 			logStore.RemoveProject(project)
 			am.RemoveProject(project)
+			plugins.ProjectRemoved(project)
 		},
-		LogConfig: fluentdLogConfig,
+		KeepImages: plugins.Images,
+		LogConfig:  fluentdLogConfig,
 		// Migrate output is masked by the engine and stored as replica 0 of its release.
 		MigrateLog: func(project, service string, release uint64, stderr bool, line string) {
 			logStore.Append(logs.Key{Project: project, Kind: logs.KindApp, Name: service}, logs.Line{T: time.Now().UnixNano(), R: release, E: stderr, L: line})
@@ -177,6 +187,10 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	}
 	go mon.Run(ctx)
 	go am.Run(ctx)
+	go func() {
+		plugins.Start(ctx)
+		plugins.Run(ctx)
+	}()
 
 	// nginx: make sure the container runs on the current config (checked reload if it already ran).
 	if err := eng.StartNginx(ctx); err != nil {
@@ -196,7 +210,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		return err
 	}
 
-	srv := &api.Server{Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Analytics: am}
+	srv := &api.Server{Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Analytics: am, Plugins: plugins}
 	reg := &registry.Handler{Store: regStore, Owners: st, Authorize: srv.RegistryAuthorize, Log: log,
 		OnTag: func(_ context.Context, repo, tag string, _ registry.Descriptor) {
 			eng.Pushed(registry.ImagePrefix + repo + ":" + tag)

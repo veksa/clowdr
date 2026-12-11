@@ -1140,6 +1140,15 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 		fmt.Fprintf(w, "%s\t%d\t%d\t%s / %s\n", p.Name, p.Services, p.Running, human(p.Reserved), quota)
 	}
 	w.Flush()
+	if len(st.Plugins) > 0 {
+		fmt.Fprintln(a.out)
+		a.printPlugins(st.Plugins)
+		for _, p := range st.Plugins {
+			if p.State == "down" {
+				fmt.Fprintf(a.out, "plugin %s is down: its routes answer 503 (clowctl plugin logs %s, clowctl plugin restart %s)\n", p.Name, p.Name, p.Name)
+			}
+		}
+	}
 }
 
 func (a *app) versionCmd() *cobra.Command {

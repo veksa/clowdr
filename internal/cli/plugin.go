@@ -1,0 +1,243 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/veksa/clowdr/internal/api"
+	"github.com/veksa/clowdr/internal/config"
+	"github.com/veksa/clowdr/internal/plugin"
+	"github.com/veksa/clowdr/internal/registry"
+)
+
+// pluginCmd manages server plugins (docs/plugin-host.md). Not to be confused with `plugins`,
+// the Claude Code marketplace of the npm registry.
+func (a *app) pluginCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "plugin", Short: "Server plugins: install, list, remove (admin)"}
+	cmd.AddCommand(a.pluginInstallCmd(), a.pluginLsCmd(), a.pluginRmCmd(), a.pluginRestartCmd(), a.pluginLogsCmd())
+	return cmd
+}
+
+func (a *app) pluginTarget(ctx context.Context) (*target, error) {
+	t, err := a.target(false)
+	if err != nil {
+		return nil, err
+	}
+	var v api.Version
+	if err := t.client.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
+		return nil, err
+	}
+	for _, f := range v.Features {
+		if f == api.FeaturePluginHost {
+			return t, nil
+		}
+	}
+	return nil, errors.New("this server has no plugin host (needs a newer clowdrd: clowdr self-update on the server)")
+}
+
+func (a *app) pluginInstallCmd() *cobra.Command {
+	var image, push, memory string
+	var grants, env []string
+	cmd := &cobra.Command{
+		Use:   "install <name> (--image <ref> | --push <local image>)",
+		Short: "Install a plugin, or upgrade an installed one",
+		Long: `Install a plugin, or upgrade an installed one.
+
+--image takes any reference the server can pull (pin a digest: ghcr.io/acme/ota@sha256:…).
+--push sends a local image to the server's own registry first: a private plugin never leaves
+your machine and the server.
+
+The plugin starts, answers its manifest, and is refused if it asks for a capability that was
+not granted (` + strings.Join(plugin.Capabilities, ", ") + `).`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			name := args[0]
+			if (image == "") == (push == "") {
+				return errors.New("give one of --image or --push")
+			}
+			mem, err := config.ParseBytes(memory)
+			if err != nil || mem <= 0 {
+				return fmt.Errorf("bad --memory %q", memory)
+			}
+			req := api.PluginRequest{Name: name, Image: image, Grants: grants, Memory: mem, Env: map[string]string{}}
+			for _, kv := range env {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok || k == "" {
+					return fmt.Errorf("bad --env %q: want KEY=value", kv)
+				}
+				req.Env[k] = v
+			}
+			t, err := a.pluginTarget(ctx)
+			if err != nil {
+				return err
+			}
+			if push != "" {
+				if req.Image, err = a.pushPluginImage(ctx, t, name, push); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintf(a.err, "→ install %s from %s\n", name, req.Image)
+			var m plugin.Manifest
+			if err := t.client.Do(ctx, "POST", "/v1/plugins", req, &m); err != nil {
+				return err
+			}
+			if a.json() {
+				return a.printJSON(m)
+			}
+			fmt.Fprintf(a.out, "%s %s installed (%s)\n", m.Name, m.Version, strings.Join(m.Capabilities, ", "))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&image, "image", "", "image the server pulls")
+	f.StringVar(&push, "push", "", "local image to push to the server's registry")
+	f.StringSliceVar(&grants, "grant", nil, "capabilities the plugin may use, comma-separated")
+	f.StringVar(&memory, "memory", "32m", "memory limit of the plugin's container")
+	f.StringArrayVar(&env, "env", nil, "KEY=value for the plugin's environment (repeatable)")
+	return cmd
+}
+
+// pushPluginImage pushes a local image as plugin/<name>:i-<id> and returns the reference the
+// server knows it by.
+func (a *app) pushPluginImage(ctx context.Context, t *target, name, local string) (string, error) {
+	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "-f", "{{.Id}}", local).Output()
+	if err != nil {
+		return "", fmt.Errorf("image %s is not built locally", local)
+	}
+	id := strings.TrimPrefix(strings.TrimSpace(string(out)), "sha256:")
+	if len(id) < 12 {
+		return "", fmt.Errorf("image %s has no id", local)
+	}
+	tag := "i-" + id[:12]
+	repo := plugin.ImageRepo + "/" + name + ":" + tag
+	ref := t.client.Host() + "/" + repo
+	if err := run(ctx, nil, "docker", "tag", local, ref); err != nil {
+		return "", err
+	}
+	defer exec.Command("docker", "image", "rm", ref).Run()
+	fmt.Fprintf(a.err, "→ push %s\n", ref)
+	if err := pushImage(ctx, ref, t.client.Host(), plugin.ImageRepo, t.client.Token); err != nil {
+		return "", fmt.Errorf("push %s: %w", local, err)
+	}
+	return registry.ImagePrefix + repo, nil
+}
+
+func (a *app) pluginLsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "ls",
+		Short: "List plugins",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			t, err := a.pluginTarget(cmd.Context())
+			if err != nil {
+				return err
+			}
+			var ls []plugin.Status
+			if err := t.client.Do(cmd.Context(), "GET", "/v1/plugins", nil, &ls); err != nil {
+				return err
+			}
+			if a.json() {
+				return a.printJSON(ls)
+			}
+			a.printPlugins(ls)
+			return nil
+		},
+	}
+}
+
+func (a *app) printPlugins(ls []plugin.Status) {
+	w := a.table("PLUGIN", "VERSION", "STATE", "MEMORY", "CAPABILITIES", "IMAGE")
+	for _, p := range ls {
+		state := p.State
+		if p.Restarts > 0 {
+			state += fmt.Sprintf(" (%d restarts)", p.Restarts)
+		}
+		mem := "-"
+		if p.Memory > 0 {
+			mem = config.FormatBytes(p.Memory)
+		}
+		caps := strings.Join(p.Capabilities, ",")
+		if caps == "" {
+			caps = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Version, state, mem, caps, p.Image)
+	}
+	w.Flush()
+}
+
+func (a *app) pluginRmCmd() *cobra.Command {
+	var purge bool
+	cmd := &cobra.Command{
+		Use:   "rm <name>",
+		Short: "Remove a plugin (its data stays unless --purge)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			t, err := a.pluginTarget(cmd.Context())
+			if err != nil {
+				return err
+			}
+			path := "/v1/plugins/" + args[0]
+			if purge {
+				if !confirm("remove plugin " + args[0] + " and delete its data?") {
+					return errors.New("cancelled")
+				}
+				path += "?purge=1"
+			}
+			return t.client.Do(cmd.Context(), "DELETE", path, nil, nil)
+		},
+	}
+	cmd.Flags().BoolVar(&purge, "purge", false, "delete the plugin's data volume too")
+	return cmd
+}
+
+func (a *app) pluginRestartCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "restart <name>",
+		Short: "Start a plugin's container again",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			t, err := a.pluginTarget(cmd.Context())
+			if err != nil {
+				return err
+			}
+			return t.client.Do(cmd.Context(), "POST", "/v1/plugins/"+args[0]+"/restart", nil, nil)
+		},
+	}
+}
+
+func (a *app) pluginLogsCmd() *cobra.Command {
+	var follow bool
+	var tail string
+	cmd := &cobra.Command{
+		Use:   "logs <name>",
+		Short: "Output of a plugin's container",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			t, err := a.pluginTarget(cmd.Context())
+			if err != nil {
+				return err
+			}
+			path := "/v1/plugins/" + args[0] + "/logs?tail=" + tail
+			if follow {
+				path += "&follow=1"
+			}
+			rc, err := t.client.Raw(cmd.Context(), "GET", path)
+			if err != nil {
+				return err
+			}
+			defer rc.Close()
+			_, err = io.Copy(a.out, rc)
+			return err
+		},
+	}
+	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep streaming")
+	cmd.Flags().StringVar(&tail, "tail", "100", "lines from the end, or all")
+	return cmd
+}

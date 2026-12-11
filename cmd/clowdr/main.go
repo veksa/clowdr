@@ -40,6 +40,17 @@ func runDaemon(args []string) int {
 	fs.StringVar(&o.Containerd, "containerd", "/run/containerd/containerd.sock", "containerd socket used by docker")
 	fs.StringVar(&o.TLSListen, "tls-listen", ":7443", "HTTPS listen address when no domain is configured")
 	fs.StringVar(&o.RegistryDir, "registry-dir", "", "development: keep pushed blobs in a directory instead of containerd")
+	fs.Func("plugin-dev", "development: run plugin `name=/path/to.sock` from a socket instead of its container (repeatable)", func(v string) error {
+		name, sock, ok := strings.Cut(v, "=")
+		if !ok || name == "" || !filepath.IsAbs(sock) {
+			return fmt.Errorf("want name=/absolute/path.sock")
+		}
+		if o.PluginDev == nil {
+			o.PluginDev = map[string]string{}
+		}
+		o.PluginDev[name] = sock
+		return nil
+	})
 	debug := fs.Bool("debug", false, "debug logging")
 	showVersion := fs.Bool("version", false, "print version")
 	defaultConfig := fs.Bool("default-config", false, "print the default platform config (install.sh)")

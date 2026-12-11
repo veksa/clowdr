@@ -102,6 +102,8 @@ type Hooks struct {
 	DropLogs func(project, service string)
 	// MigrateLog stores a (masked) output line of a migrate run in the service's log.
 	MigrateLog func(project, service string, release uint64, stderr bool, line string)
+	// KeepImages lists images GC leaves alone besides those of releases: the server plugins'.
+	KeepImages func() []string
 }
 
 // HTTPProber probes health URLs over HTTP, as the engine does by default.

@@ -295,6 +295,11 @@ func (e *Engine) GC(ctx context.Context) (GCResult, error) {
 	}
 	keepC := map[string]bool{}
 	keepI := map[string]bool{}
+	if e.hooks.KeepImages != nil {
+		for _, img := range e.hooks.KeepImages() {
+			keepI[img] = true
+		}
+	}
 	// A deploy in flight records its containers only once they all started: keep every
 	// container labelled with a deploying release.
 	deploying := map[string]bool{}

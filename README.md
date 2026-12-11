@@ -242,6 +242,20 @@ to another: two packages a token reads that have ever been plugins of one name a
 for that token, so no scope can replace another's plugin. Publish rules,
 the marketplace name, the zip format and access: [docs/plugins.md](docs/plugins.md).
 
+## Server plugins
+
+A feature not everybody needs runs as a plugin: an image the admin installs, which clowdrd runs as
+a locked-down container (no network unless granted, read-only, its own memory limit) and passes
+the requests of its routes and the project events it asked for. Public plugins come from any
+registry; a private one is pushed to the server's own registry and never leaves it.
+
+```sh
+clowctl plugin install ota --push ota-plugin --grant http:public,http:project --memory 24m
+clowctl plugin ls
+```
+
+Capabilities, the container, the protocol and how to develop one: [docs/plugin-host.md](docs/plugin-host.md).
+
 ## How a deploy works
 
 1. `build` and `docker build --platform linux/amd64` run on your machine.

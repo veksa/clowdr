@@ -781,3 +781,17 @@ func TestRemoveDropsServiceLogs(t *testing.T) {
 		t.Fatalf("dropped logs %v", dropped)
 	}
 }
+
+func TestGCKeepsPluginImages(t *testing.T) {
+	f := newFixture(t)
+	f.e.hooks.KeepImages = func() []string { return []string{"clowdr.local/plugin/ota:1"} }
+	f.d.AddImage("clowdr.local/plugin/ota:1")
+	f.d.AddImage("clowdr.local/plugin/ota:0")
+	res, err := f.e.GC(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Images, []string{"clowdr.local/plugin/ota:0"}) || !f.d.Local["clowdr.local/plugin/ota:1"] {
+		t.Fatalf("images %v", res.Images)
+	}
+}

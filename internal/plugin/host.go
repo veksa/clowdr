@@ -1,0 +1,516 @@
+package plugin
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/veksa/clowdr/internal/runtime"
+	"github.com/veksa/clowdr/internal/spec"
+	"github.com/veksa/clowdr/internal/store"
+)
+
+// Docker is what the host needs of the container runtime.
+type Docker interface {
+	ImageInspect(ctx context.Context, ref string) (runtime.ImageInspect, error)
+	ImagePull(ctx context.Context, ref string) error
+	ContainerCreate(ctx context.Context, c runtime.ContainerConfig) (string, error)
+	ContainerStart(ctx context.Context, id string) error
+	ContainerStop(ctx context.Context, id string, grace time.Duration) error
+	ContainerRemove(ctx context.Context, id string) error
+	ContainerInspect(ctx context.Context, id string) (runtime.ContainerInspect, error)
+	ContainerLogs(ctx context.Context, id string, follow bool, tail string, since time.Time) (io.ReadCloser, error)
+	VolumeEnsure(ctx context.Context, name string, labels map[string]string) error
+	VolumeRemove(ctx context.Context, name string) error
+}
+
+// Store is what the host keeps: the installed plugins, and the projects it tells them about.
+type Store interface {
+	Plugin(name string) (store.Plugin, error)
+	Plugins() ([]store.Plugin, error)
+	PutPlugin(p store.Plugin) error
+	DeletePlugin(name string) error
+	Projects() ([]store.Project, error)
+}
+
+// Limits are the per-container limits of platform.yml.
+type Limits struct {
+	Pids int64
+	CPUs float64
+}
+
+const (
+	// DefaultRunDir holds one folder per plugin with its socket, mounted at /run/clowdr.
+	DefaultRunDir = "/run/clowdr-plugins"
+	// socketName is the socket a plugin serves on, inside its folder.
+	socketName = "plugin.sock"
+	// socketInside is where the plugin finds its folder.
+	socketInside = "/run/clowdr"
+	// dataInside is where a plugin's volume is mounted.
+	dataInside = "/data"
+	// startWait is how long a started plugin has to answer its manifest.
+	startWait = 30 * time.Second
+	// stopGrace is how long a plugin has to exit after SIGTERM.
+	stopGrace = 10 * time.Second
+	// RolePlugin is the container role of a plugin.
+	RolePlugin = "plugin"
+)
+
+// ContainerName is the container of plugin name.
+func ContainerName(name string) string { return "clowdr-plugin-" + name }
+
+// VolumeName is the data volume of plugin name.
+func VolumeName(name string) string { return "clowdr-plugin-" + name }
+
+// ImageRepo is the repository of the server's registry that holds private plugin images:
+// clowdr.local/plugin/<name>. No project can be called "plugin".
+const ImageRepo = "plugin"
+
+// Host installs, runs and removes plugins, and passes them their requests and events.
+type Host struct {
+	Docker Docker
+	Store  Store
+	Log    *slog.Logger
+	// RunDir holds the plugins' sockets; DefaultRunDir when empty.
+	RunDir string
+	// Limits returns the container limits of platform.yml; nil = none.
+	Limits func() Limits
+	// Dev maps a plugin name to a socket a developer runs it on (clowdrd --plugin-dev): no
+	// container, every capability granted.
+	Dev map[string]string
+	// Wait is how long a started plugin has to answer; startWait when zero (tests shorten it).
+	Wait time.Duration
+
+	mu      sync.Mutex
+	running map[string]*instance
+	// installing serialises installs and removals: one at a time on a small server.
+	installing sync.Mutex
+}
+
+// instance is a plugin that answered its manifest.
+type instance struct {
+	manifest Manifest
+	socket   string
+	client   *http.Client
+}
+
+func (h *Host) runDir() string {
+	if h.RunDir != "" {
+		return h.RunDir
+	}
+	return DefaultRunDir
+}
+
+func (h *Host) socket(name string) string {
+	if s, ok := h.Dev[name]; ok {
+		return s
+	}
+	return filepath.Join(h.runDir(), name, socketName)
+}
+
+func (h *Host) wait() time.Duration {
+	if h.Wait > 0 {
+		return h.Wait
+	}
+	return startWait
+}
+
+// Install installs plugin p.Name from p.Image, or replaces the installed one, and returns its
+// manifest. The plugin must start and answer within the wait, with a manifest of the same name
+// that asks for no capability beyond p.Grants; otherwise the old version (if any) is started
+// again and nothing is saved.
+func (h *Host) Install(ctx context.Context, p store.Plugin) (Manifest, error) {
+	if !spec.ValidName(p.Name) {
+		return Manifest{}, fmt.Errorf("invalid plugin name %q", p.Name)
+	}
+	if _, dev := h.Dev[p.Name]; dev {
+		return Manifest{}, fmt.Errorf("plugin %s runs from a developer socket (--plugin-dev): restart clowdrd without it first", p.Name)
+	}
+	if err := CheckGrants(p.Grants); err != nil {
+		return Manifest{}, err
+	}
+	if p.Memory <= 0 {
+		return Manifest{}, errors.New("a plugin needs a memory limit")
+	}
+	h.installing.Lock()
+	defer h.installing.Unlock()
+
+	img, err := h.image(ctx, p.Image)
+	if err != nil {
+		return Manifest{}, err
+	}
+	p.ImageID = img.ID
+	old, oldErr := h.Store.Plugin(p.Name)
+	now := time.Now()
+	p.Installed, p.Updated = now, now
+	if oldErr == nil {
+		p.Installed = old.Installed
+	}
+	if err := h.remove(ctx, p.Name); err != nil {
+		return Manifest{}, err
+	}
+	m, err := h.start(ctx, p)
+	if err != nil {
+		h.remove(ctx, p.Name)
+		if oldErr == nil {
+			if _, rerr := h.start(ctx, old); rerr != nil {
+				h.log().Error("plugin: the previous version did not start again either", "plugin", p.Name, "err", rerr)
+			}
+		}
+		return Manifest{}, err
+	}
+	p.Version = m.Version
+	if err := h.Store.PutPlugin(p); err != nil {
+		return Manifest{}, err
+	}
+	h.Sync(ctx, p.Name)
+	return m, nil
+}
+
+// image finds ref locally or pulls it.
+func (h *Host) image(ctx context.Context, ref string) (runtime.ImageInspect, error) {
+	if ref == "" {
+		return runtime.ImageInspect{}, errors.New("no image")
+	}
+	if img, err := h.Docker.ImageInspect(ctx, ref); err == nil {
+		return img, nil
+	}
+	if err := h.Docker.ImagePull(ctx, ref); err != nil {
+		return runtime.ImageInspect{}, fmt.Errorf("pull %s: %w", ref, err)
+	}
+	return h.Docker.ImageInspect(ctx, ref)
+}
+
+// start creates and starts the container of p and waits for its manifest.
+func (h *Host) start(ctx context.Context, p store.Plugin) (Manifest, error) {
+	dir := filepath.Join(h.runDir(), p.Name)
+	if err := os.MkdirAll(h.runDir(), 0o711); err != nil {
+		return Manifest{}, err
+	}
+	// The plugin runs as whatever user its image says: it must be able to create its socket.
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return Manifest{}, err
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		return Manifest{}, err
+	}
+	os.Remove(filepath.Join(dir, socketName))
+	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: p.Name}
+	if err := h.Docker.VolumeEnsure(ctx, VolumeName(p.Name), labels); err != nil {
+		return Manifest{}, err
+	}
+	env := []string{
+		"CLOWDR_PLUGIN=" + p.Name,
+		"CLOWDR_SOCKET=" + socketInside + "/" + socketName,
+		"CLOWDR_DATA=" + dataInside,
+	}
+	keys := make([]string, 0, len(p.Env))
+	for k := range p.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+p.Env[k])
+	}
+	cfgLabels := map[string]string{runtime.LabelMemory: fmt.Sprint(p.Memory)}
+	for k, v := range labels {
+		cfgLabels[k] = v
+	}
+	network := "none"
+	if hasGrant(p.Grants, CapEgress) {
+		network = "bridge"
+	}
+	var lim Limits
+	if h.Limits != nil {
+		lim = h.Limits()
+	}
+	id, err := h.Docker.ContainerCreate(ctx, runtime.ContainerConfig{
+		Name:    ContainerName(p.Name),
+		Image:   p.ImageID,
+		Env:     env,
+		Labels:  cfgLabels,
+		Memory:  p.Memory,
+		Restart: "unless-stopped",
+		Network: network,
+		Mounts: []runtime.Mount{
+			{Type: "bind", Source: dir, Target: socketInside},
+			{Type: "volume", Source: VolumeName(p.Name), Target: dataInside},
+		},
+		ReadOnly: true,
+		Tmpfs:    map[string]string{"/tmp": "size=16m"},
+		Pids:     lim.Pids,
+		NanoCPUs: int64(lim.CPUs * 1e9),
+		Hardened: true,
+	})
+	if err != nil {
+		return Manifest{}, fmt.Errorf("create plugin container: %w", err)
+	}
+	if err := h.Docker.ContainerStart(ctx, id); err != nil {
+		return Manifest{}, fmt.Errorf("start plugin container: %w", err)
+	}
+	return h.connect(ctx, p.Name, p.Grants)
+}
+
+// connect waits for the plugin's manifest on its socket and checks it.
+func (h *Host) connect(ctx context.Context, name string, grants []string) (Manifest, error) {
+	sock := h.socket(name)
+	in := &instance{socket: sock, client: unixClient(sock)}
+	deadline := time.Now().Add(h.wait())
+	var last error
+	for {
+		m, err := in.fetchManifest(ctx)
+		if err == nil {
+			if err := m.Check(name, grants); err != nil {
+				return Manifest{}, err
+			}
+			in.manifest = m
+			h.mu.Lock()
+			if h.running == nil {
+				h.running = map[string]*instance{}
+			}
+			h.running[name] = in
+			h.mu.Unlock()
+			return m, nil
+		}
+		last = err
+		if time.Now().After(deadline) {
+			return Manifest{}, fmt.Errorf("plugin %s did not answer on its socket within %s: %w (clowctl plugin logs %s)", name, h.wait(), last, name)
+		}
+		select {
+		case <-ctx.Done():
+			return Manifest{}, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func (in *instance) fetchManifest(ctx context.Context) (Manifest, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://plugin/_clowdr/manifest", nil)
+	resp, err := in.client.Do(req)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return Manifest{}, fmt.Errorf("manifest: %s", resp.Status)
+	}
+	var m Manifest
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
+		return Manifest{}, fmt.Errorf("manifest: %w", err)
+	}
+	return m, nil
+}
+
+func unixClient(sock string) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		},
+		MaxIdleConns:    4,
+		IdleConnTimeout: time.Minute,
+	}}
+}
+
+// remove stops and removes the container of name, if there is one, and forgets the instance.
+func (h *Host) remove(ctx context.Context, name string) error {
+	h.mu.Lock()
+	delete(h.running, name)
+	h.mu.Unlock()
+	c := ContainerName(name)
+	if _, err := h.Docker.ContainerInspect(ctx, c); errors.Is(err, runtime.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	h.Docker.ContainerStop(ctx, c, stopGrace)
+	if err := h.Docker.ContainerRemove(ctx, c); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// Uninstall removes plugin name; purge removes its data volume too.
+func (h *Host) Uninstall(ctx context.Context, name string, purge bool) error {
+	h.installing.Lock()
+	defer h.installing.Unlock()
+	if _, err := h.Store.Plugin(name); err != nil {
+		return err
+	}
+	if err := h.remove(ctx, name); err != nil {
+		return err
+	}
+	if err := h.Store.DeletePlugin(name); err != nil {
+		return err
+	}
+	os.RemoveAll(filepath.Join(h.runDir(), name))
+	if purge {
+		if err := h.Docker.VolumeRemove(ctx, VolumeName(name)); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			return fmt.Errorf("remove the data volume: %w", err)
+		}
+	}
+	return nil
+}
+
+// Restart starts the container of an installed plugin again.
+func (h *Host) Restart(ctx context.Context, name string) (Manifest, error) {
+	h.installing.Lock()
+	defer h.installing.Unlock()
+	p, err := h.Store.Plugin(name)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := h.remove(ctx, name); err != nil {
+		return Manifest{}, err
+	}
+	m, err := h.start(ctx, p)
+	if err != nil {
+		return Manifest{}, err
+	}
+	h.Sync(ctx, name)
+	return m, nil
+}
+
+// Start brings up every installed plugin and the developer ones, at clowdrd start. A plugin that
+// fails is logged and left down: the rest of clowdrd does not depend on it.
+func (h *Host) Start(ctx context.Context) {
+	ps, err := h.Store.Plugins()
+	if err != nil {
+		h.log().Error("plugins", "err", err)
+	}
+	for _, p := range ps {
+		if _, dev := h.Dev[p.Name]; dev {
+			continue
+		}
+		if err := h.ensure(ctx, p); err != nil {
+			h.log().Error("plugin did not start", "plugin", p.Name, "err", err)
+			continue
+		}
+		h.Sync(ctx, p.Name)
+	}
+	for name := range h.Dev {
+		if _, err := h.connect(ctx, name, Capabilities); err != nil {
+			h.log().Error("developer plugin did not answer", "plugin", name, "socket", h.Dev[name], "err", err)
+			continue
+		}
+		h.log().Info("developer plugin", "plugin", name, "socket", h.Dev[name])
+		h.Sync(ctx, name)
+	}
+}
+
+// ensure starts the container of p unless it already runs its image, then connects.
+func (h *Host) ensure(ctx context.Context, p store.Plugin) error {
+	ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name))
+	if err == nil && ci.Config.Image == p.ImageID {
+		if !ci.State.Running {
+			if err := h.Docker.ContainerStart(ctx, ContainerName(p.Name)); err != nil {
+				return err
+			}
+		}
+		_, err = h.connect(ctx, p.Name, p.Grants)
+		return err
+	}
+	if err := h.remove(ctx, p.Name); err != nil {
+		return err
+	}
+	_, err = h.start(ctx, p)
+	return err
+}
+
+// Images are the images of the installed plugins, which GC keeps.
+func (h *Host) Images() []string {
+	ps, _ := h.Store.Plugins()
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.Image, p.ImageID)
+	}
+	return out
+}
+
+// Status is what `clowctl plugin ls` shows of one plugin.
+type Status struct {
+	Name         string    `json:"name"`
+	Version      string    `json:"version,omitempty"`
+	Image        string    `json:"image,omitempty"`
+	Grants       []string  `json:"grants,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	Memory       int64     `json:"memory,omitempty"`
+	State        string    `json:"state"` // running | down | dev
+	Restarts     int       `json:"restarts,omitempty"`
+	Updated      time.Time `json:"updated,omitzero"`
+}
+
+// List returns the status of every plugin, installed and developer ones.
+func (h *Host) List(ctx context.Context) ([]Status, error) {
+	ps, err := h.Store.Plugins()
+	if err != nil {
+		return nil, err
+	}
+	out := []Status{}
+	for _, p := range ps {
+		if _, dev := h.Dev[p.Name]; dev {
+			continue
+		}
+		st := Status{Name: p.Name, Version: p.Version, Image: p.Image, Grants: p.Grants, Memory: p.Memory, Updated: p.Updated, State: "down"}
+		if ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name)); err == nil {
+			st.Restarts = ci.RestartCount
+			if ci.State.Running && !ci.State.Restarting && h.instance(p.Name) != nil {
+				st.State = "running"
+			}
+		}
+		if in := h.instance(p.Name); in != nil {
+			st.Capabilities = in.manifest.Capabilities
+		}
+		out = append(out, st)
+	}
+	for name, sock := range h.Dev {
+		st := Status{Name: name, Image: sock, State: "down"}
+		if in := h.instance(name); in != nil {
+			st.State, st.Version, st.Capabilities = "dev", in.manifest.Version, in.manifest.Capabilities
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Logs returns the output of the plugin's container.
+func (h *Host) Logs(ctx context.Context, name string, follow bool, tail string) (io.ReadCloser, error) {
+	if _, err := h.Store.Plugin(name); err != nil {
+		return nil, err
+	}
+	return h.Docker.ContainerLogs(ctx, ContainerName(name), follow, tail, time.Time{})
+}
+
+func (h *Host) instance(name string) *instance {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.running[name]
+}
+
+func (h *Host) log() *slog.Logger {
+	if h.Log != nil {
+		return h.Log
+	}
+	return slog.Default()
+}
+
+func hasGrant(grants []string, c string) bool {
+	for _, g := range grants {
+		if g == c {
+			return true
+		}
+	}
+	return false
+}

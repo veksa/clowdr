@@ -9,8 +9,10 @@ import (
 	stdlog "log"
 	"log/slog"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/veksa/clowdr/internal/analytics"
 	"github.com/veksa/clowdr/internal/api"
@@ -22,6 +24,7 @@ import (
 	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/monitor"
 	"github.com/veksa/clowdr/internal/npm"
+	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/store"
 )
@@ -93,6 +96,13 @@ func start(t testing.TB, tls bool) *Server {
 	}
 	s.NPM = &npm.Handler{Store: st, Dir: filepath.Join(dir, "npm"), Log: log,
 		Config: func() config.NPMConf { return plat.NPM }}
+	// Plugins never answer in-memory docker: installs fail fast.
+	run, err := os.MkdirTemp("", "cp") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(run) })
+	s.Plugins = &plugin.Host{Docker: d, Store: st, Log: log, RunDir: run, Wait: 100 * time.Millisecond}
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.Config.ErrorLog = stdlog.New(io.Discard, "", 0) // rejected TLS handshakes are expected in tests
 	if tls {

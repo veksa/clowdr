@@ -1,0 +1,126 @@
+# Server plugins
+
+A server plugin adds a feature to clowdrd without being part of it: an image the admin
+installs, run by clowdrd as a container, that serves HTTP on a unix socket. clowdrd passes it the
+requests of its routes and the project events it asked for. A server that installs no plugin pays
+nothing for them. Not to be confused with [Claude Code plugins](plugins.md), which the npm
+registry serves.
+
+It needs clowdrd 0.10.0 or newer (`plugin-host` in `clowctl version`'s features).
+
+## Install
+
+```sh
+# a public plugin: any image the server can pull; pin a digest
+clowctl plugin install ota --image ghcr.io/acme/ota@sha256:… \
+  --grant http:public,http:project,events:projects --memory 24m
+
+# a private plugin: a local image goes to the server's own registry, nowhere else
+docker build -t ota-plugin plugins/ota
+clowctl plugin install ota --push ota-plugin --grant http:public,http:project,events:projects
+
+clowctl plugin ls                 # version, state, memory, capabilities
+clowctl plugin logs ota -f
+clowctl plugin restart ota
+clowctl plugin rm ota             # the data volume stays; --purge deletes it
+```
+
+Installing again upgrades. The new container starts and must answer its manifest within 30 s with
+the name it was installed under and no capability beyond the grants; otherwise it is removed, the
+previous version starts again, and nothing is saved. The upgrade itself has a gap of a few seconds:
+the old container stops before the new one starts, since both serve on the same socket.
+
+A private image is pushed as `plugin/<name>:i-<image id>` and runs as
+`clowdr.local/plugin/<name>:…`; no project may be called `plugin`. GC keeps the image of every
+installed plugin and removes the others an hour after their push.
+
+Every command is for the admin token.
+
+## Capabilities
+
+| Capability | What the plugin gets |
+|---|---|
+| `http:public` | `https://deploy.<domain>/x/<plugin>/…`, any method, no token |
+| `http:project` | `/v1/projects/<project>/x/<plugin>/…` with a token of that project or an admin token |
+| `http:admin` | `/v1/x/<plugin>/…` with an admin token |
+| `events:projects` | the list of projects, and their renames and removals |
+| `net:egress` | a network with a way out; without it the container has only its loopback |
+
+## The container
+
+| | |
+|---|---|
+| name, volume | `clowdr-plugin-<name>` |
+| socket | `/run/clowdr/plugin.sock` (`$CLOWDR_SOCKET`); the plugin creates it |
+| data | `/data` (`$CLOWDR_DATA`), a volume that survives upgrades |
+| root file system | read-only; `/tmp` is a 16 MB tmpfs |
+| limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no `NET_RAW`, `no-new-privileges` |
+| network | none, or Docker's bridge with `net:egress` |
+| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_DATA`, and every `--env` |
+| restart | `unless-stopped`; clowdrd starts installed plugins when it starts, after nginx |
+
+The memory limit counts against the server like a service's: a deploy that would not fit beside
+the plugins is refused. On the host, the socket folder is `/run/clowdr-plugins/<name>`.
+
+## Protocol (API 1)
+
+The plugin is an HTTP/1.1 server on its socket.
+
+`GET /_clowdr/manifest`:
+
+```json
+{ "name": "ota", "version": "1.4.0", "api": 1, "description": "…",
+  "capabilities": ["http:public", "http:project", "events:projects"] }
+```
+
+`POST /_clowdr/events` (with `events:projects`), answered with any 2xx; an event that fails is
+tried three times and then dropped:
+
+```json
+{ "kind": "projects", "projects": ["blog", "shop"] }
+{ "kind": "project.renamed", "project": "shop", "to": "store" }
+{ "kind": "project.removed", "project": "store" }
+```
+
+`projects` comes when the plugin starts and every hour after: a plugin that missed a removal drops
+the data of every project the list no longer has.
+
+Requests of its routes arrive under a prefix of their kind, so a public request never reaches a
+handler of another kind:
+
+| Outside | The plugin sees |
+|---|---|
+| `/x/ota/manifest?x=1` | `/public/manifest?x=1` |
+| `/v1/projects/shop/x/ota/updates` | `/projects/shop/updates` |
+| `/v1/x/ota/stats` | `/admin/stats` |
+
+and these headers, which clowdrd sets after dropping any `X-Clowdr-*` the client sent:
+
+| Header | |
+|---|---|
+| `X-Clowdr-Route` | `public`, `project` or `admin` |
+| `X-Clowdr-Project` | the project of a project route |
+| `X-Clowdr-Env` | the env of the project token; empty for an admin token |
+| `X-Clowdr-Admin` | `1` when an admin token made the request |
+| `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` | the client, the host it asked for, `https` |
+| `X-Forwarded-Prefix` | the path in front of the plugin's own: `/x/ota`; with `X-Forwarded-Host` it builds the absolute URLs the plugin hands out |
+
+A project or admin request reaches the plugin without its `Authorization` and `Cookie` headers:
+clowdrd checked the token, the plugin never sees it. A public request keeps them. Responses
+stream through unbuffered; a plugin that does not answer makes it a 502, one that is down a 503.
+
+## Develop a plugin
+
+Run the plugin on your machine and point a local clowdrd (`test/stand/stand.sh`) at its socket:
+
+```sh
+clowdrd --plugin-dev ota=/tmp/ota.sock …
+```
+
+A developer plugin has every capability, no container and no record; `clowctl plugin ls` shows
+it as `dev`, and `install` refuses its name until clowdrd restarts without the flag.
+
+## Cost
+
+clowdrd itself: one record per plugin and one hourly event; nothing for a server without plugins.
+Each plugin is its own process with the memory it is given: a Go plugin idles at 6–10 MB.

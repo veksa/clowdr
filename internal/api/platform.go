@@ -12,6 +12,7 @@ import (
 	"github.com/veksa/clowdr/internal/deploy"
 	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/monitor"
+	"github.com/veksa/clowdr/internal/plugin"
 )
 
 // PlatformStatus is the server overview for `clowctl platform status`.
@@ -23,6 +24,8 @@ type PlatformStatus struct {
 	Nginx    NginxStatus     `json:"nginx"`
 	Certs    []CertStatus    `json:"certs,omitempty"`
 	Projects []ProjectStatus `json:"projects"`
+	// Plugins are the server plugins; absent from a server without the plugin host.
+	Plugins []plugin.Status `json:"plugins,omitempty"`
 }
 
 type NginxStatus struct {
@@ -70,6 +73,13 @@ func (s *Server) platformStatus(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+
+	if s.Plugins != nil {
+		if st.Plugins, err = s.Plugins.List(ctx); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 
 	st.Nginx.State = "missing"

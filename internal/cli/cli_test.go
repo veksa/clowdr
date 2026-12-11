@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/veksa/clowdr/internal/api"
+	"github.com/veksa/clowdr/internal/plugin"
 )
 
 func setup(t *testing.T) (dir string, a *app) {
@@ -118,5 +119,22 @@ func TestPlatformStatusFlagsADegradedNginx(t *testing.T) {
 		if !strings.Contains(got, flag) {
 			t.Errorf("missing %q:\n%s", flag, got)
 		}
+	}
+}
+
+func TestPlatformStatusFlagsADownPlugin(t *testing.T) {
+	var out bytes.Buffer
+	(&app{out: &out}).printPlatformStatus(api.PlatformStatus{Version: "test", Nginx: api.NginxStatus{State: "running"}, Plugins: []plugin.Status{
+		{Name: "ota", Version: "1.0.0", State: "running", Memory: 32 << 20, Capabilities: []string{plugin.CapPublic}},
+		{Name: "mail", State: "down", Restarts: 3},
+	}})
+	got := out.String()
+	for _, want := range []string{"ota     1.0.0    running", "http:public", "down (3 restarts)", "plugin mail is down"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "plugin ota is down") {
+		t.Errorf("running plugin flagged:\n%s", got)
 	}
 }
