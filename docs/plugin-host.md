@@ -2,8 +2,10 @@
 
 A server plugin adds a feature to clowdrd without being part of it: an image the admin
 installs, run by clowdrd as a container, that serves HTTP on a unix socket. clowdrd passes it the
-requests of its routes and the project events it asked for. A server that installs no plugin pays
-nothing for them. Not to be confused with [Claude Code plugins](plugins.md), which the npm
+requests of its routes and the events it asked for, and it calls clowdrd back through the host
+API. Everything a plugin does goes through these hooks, the same for every plugin: clowdrd knows
+no plugin by name, so anyone can write one (a report to email, alerts to WhatsApp, their own
+analytics). A server that installs no plugin pays nothing for them. Not to be confused with [Claude Code plugins](plugins.md), which the npm
 registry serves.
 
 It needs clowdrd 0.10.0 or newer (`plugin-host` in `clowctl version`'s features).
@@ -11,14 +13,24 @@ It needs clowdrd 0.10.0 or newer (`plugin-host` in `clowctl version`'s features)
 ## Install
 
 clowdr's own plugins are installed by name; the server picks the image released with its version
-(`ghcr.io/veksa/clowdr-<name>:v<version>`) and upgrades it whenever clowdrd is upgraded:
+(`ghcr.io/veksa/clowdr-<name>:v<version>`), grants what its manifest asks for, and upgrades it
+whenever clowdrd is upgraded:
 
 | Official plugin | What it does |
 |---|---|
-| [`telegram`](plugins/telegram.md) | sends the server's alerts to a Telegram chat |
+| [`telegram`](plugins/telegram.md) | delivers notifications (the server's alerts among them) to a Telegram chat |
 
 ```sh
 clowctl plugin install telegram --env TELEGRAM_TOKEN=<bot token> --env TELEGRAM_CHAT_ID=<chat>
+```
+
+Plugins can also be declared in `platform.yml`; clowdrd installs them at start, and again when
+their image or env changes there. `clowctl platform status` warns about one that did not install:
+
+```yaml
+install:
+  telegram: { env: { TELEGRAM_TOKEN: "…", TELEGRAM_CHAT_ID: "…" } }
+  ota: { image: ghcr.io/acme/ota@sha256:…, grants: [http:public, http:project], memory: 32m }
 ```
 
 Any other plugin comes from an image:
@@ -57,7 +69,8 @@ Every command is for the admin token.
 | `http:project` | `/v1/projects/<project>/x/<plugin>/…` with a token of that project or an admin token |
 | `http:admin` | `/v1/x/<plugin>/…` with an admin token |
 | `events:projects` | the list of projects, and their renames and removals |
-| `events:alerts` | the server's alerts: warnings and errors (crash, OOM, restart loop, failing health check, 5xx, disk, memory, nginx), deploys and recoveries; the same one at most every ten minutes |
+| `notify:deliver` | the notifications to deliver: the server's alerts (crash, OOM, restart loop, failing health check, 5xx, disk, memory, nginx, deploys, recoveries; the same one at most every ten minutes) and what plugins send |
+| `notify:send` | sending notifications through the host API, to whatever plugins deliver them |
 | `net:egress` | a network with a way out; without it the container has only its loopback |
 
 ## The container
@@ -70,7 +83,8 @@ Every command is for the admin token.
 | root file system | read-only; `/tmp` is a 16 MB tmpfs |
 | limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no `NET_RAW`, `no-new-privileges` |
 | network | none, or Docker's bridge with `net:egress` |
-| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_DATA`, and every `--env` |
+| host API | `/run/clowdr/host.sock` (`$CLOWDR_HOST`), served by clowdrd |
+| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, and every `--env` |
 | restart | `unless-stopped`; clowdrd starts installed plugins when it starts, after nginx |
 
 The memory limit counts against the server like a service's: a deploy that would not fit beside
@@ -84,8 +98,13 @@ The plugin is an HTTP/1.1 server on its socket.
 
 ```json
 { "name": "ota", "version": "1.4.0", "api": 1, "description": "…",
-  "capabilities": ["http:public", "http:project", "events:projects"] }
+  "capabilities": ["http:public", "http:project", "events:projects"], "memory": 33554432 }
 ```
+
+The same JSON in the image's label `io.clowdr.plugin.manifest` lets clowdrd know what a plugin asks
+for before running it: an install without `--memory` takes its `memory`, and an official plugin
+is granted its `capabilities`. A Go plugin prints it when run with the argument `manifest`
+(`docker build --label "io.clowdr.plugin.manifest=$(go run . manifest)"`).
 
 `POST /_clowdr/events` (with `events:projects`), answered with any 2xx; an event that fails is
 tried three times and then dropped:
@@ -99,16 +118,33 @@ tried three times and then dropped:
 `projects` comes when the plugin starts and every hour after: a plugin that missed a removal drops
 the data of every project the list no longer has.
 
-With `events:alerts`, the alerts come the same way, each as it happens (at most 32 on their way at
-once; more are dropped and logged):
+### Notifications
+
+clowdrd has one notification bus. Into it go the server's alerts and what plugins with
+`notify:send` post to the host API; out of it every notification goes to each plugin with
+`notify:deliver`, as an event (at most 32 on their way at once; more are dropped and logged):
 
 ```json
-{ "kind": "alert", "alert": { "time": "2026-12-11T10:00:00Z", "project": "shop", "service": "api",
-  "kind": "crash", "severity": "error", "message": "exited with code 1", "detail": "<last log lines>" } }
+{ "kind": "notify", "notify": { "time": "2026-12-11T10:00:00Z", "project": "shop", "service": "api",
+  "source": "clowdrd", "kind": "crash", "severity": "error", "title": "", "text": "exited with code 1",
+  "detail": "<last log lines>" } }
 ```
 
-`project` is `_platform` for the server itself (disk, memory, nginx). `clowctl platform status` says
-which plugins send alerts, and warns when none does.
+`source` is `clowdrd` for an alert of the server, else the plugin that sent it; `project` is
+`_platform` for the server itself (disk, memory, nginx). A plugin that sends does not know which
+ones deliver: a report plugin writes once, and Telegram, email or WhatsApp plugins each deliver
+it. `clowctl platform status` says which plugins deliver, and warns when none does.
+
+### Host API
+
+clowdrd serves an HTTP API to each plugin on `$CLOWDR_HOST`, a socket of that plugin alone: a call
+on it is the plugin's, and what it may call follows its grants (403 otherwise).
+
+| Call | Capability | |
+|---|---|---|
+| `POST /v1/notify` | `notify:send` | a notification as above, without `source`, which clowdrd sets; `text` or `title` is required, `severity` is `info` by default; 202, at most 60 a minute (429) |
+
+In Go: `(&pluginsdk.Host{}).Notify(ctx, pluginsdk.Notification{…})`.
 
 Requests of its routes arrive under a prefix of their kind, so a public request never reaches a
 handler of another kind:
