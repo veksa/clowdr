@@ -364,4 +364,40 @@ if [ -z "$NEW" ]; then
 	docker volume inspect clowdr-plugin-hello >/dev/null 2>&1 && fail "--purge kept the data volume"
 fi
 
+# The official telegram plugin, built from the working tree as the release builds it: installed
+# by clowdrd itself for platform.yml notify.telegram (the setting from before the plugin), then by
+# hand against a stand-in for the Bot API, where a deploy's alert has to arrive.
+if [ -z "$NEW" ]; then
+	step "the telegram plugin sends the alerts"
+	(cd "$SRC" && sh plugins/build.sh telegram stand-dev) >/dev/null
+	cd "$W/shop"
+	sed -i '/^    routes:$/d; /_hello\//d' deploy.yml # its plugin is gone
+	printf 'notify:\n  telegram: { token: "123:stand", chat_id: "42" }\n' >>/etc/clowdr/platform.yml
+	systemctl restart clowdrd
+	telegram_running() { admin plugin ls | grep -q '^telegram .*running'; }
+	within 90 telegram_running || fail "notify.telegram did not install the telegram plugin: $(admin plugin ls)"
+	admin platform status | grep -q "alerts: sent by telegram" || fail "status: $(admin platform status | tail -3)"
+	sed -i '/^notify:$/,/^  telegram:/d' /etc/clowdr/platform.yml
+	systemctl restart clowdrd # platform.yml is read at start
+	within 60 is_version stand-dev || fail "clowdrd is not back"
+	gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+	rm -f "$W/telegram.log"
+	node -e '
+		require("http").createServer((req, res) => {
+			let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+				const f = new URLSearchParams(b);
+				require("fs").appendFileSync(process.argv[1], `${req.url} ${f.get("chat_id")} ${f.get("text")}\n`);
+				res.end("{\"ok\":true}");
+			});
+		}).listen(11599, "0.0.0.0");' "$W/telegram.log" &
+	TG_PID=$!
+	admin plugin install telegram --env TELEGRAM_TOKEN=123:stand --env TELEGRAM_CHAT_ID=42 --env "TELEGRAM_API=http://$gw:11599"
+	release v9 --allow-outdated
+	tg_got() { grep -q '^/bot123:stand/sendMessage 42 ✅ shop/web' "$W/telegram.log"; }
+	within 30 tg_got || fail "no deploy alert reached Telegram: $(cat "$W/telegram.log" 2>/dev/null)"
+	kill "$TG_PID"
+	admin plugin rm telegram --purge <<<y
+	admin platform status | grep -q "alerts: none are sent" || fail "status after the removal: $(admin platform status | tail -3)"
+fi
+
 step "stand scenario passed"
