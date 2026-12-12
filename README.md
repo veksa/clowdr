@@ -259,7 +259,7 @@ checks its signature, builds its image on the server and upgrades it with clowdr
 |---|---|
 | `npm` | the private npm registry and the Claude Code marketplace (`npm:` in `platform.yml` installs it) |
 | `analytics` | product analytics (`analytics:` installs it) |
-| `telegram` | the server's alerts and other plugins' notifications to a Telegram chat; without a plugin that delivers them, alerts show only in `platform status` |
+| `telegram` | the server's alerts and other plugins' notifications to a Telegram chat; without a plugin that delivers them, alerts show only in `clowctl events` |
 | `indexnow` | submits a site's pages to IndexNow after each deploy |
 
 Public plugins come from any registry; a private one is pushed to the server's own registry and

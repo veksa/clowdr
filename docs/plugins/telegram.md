@@ -12,8 +12,9 @@ clowctl platform status     # alerts and notifications: delivered by telegram
 ```
 
 A message reads `🔥 shop/api: exited with code 1`, then the last lines of the container's log after
-a blank line; `⚠️` marks a warning, `✅` a deploy or a recovery, and `📣` what a plugin sends,
-with its title in front of its text.
+a blank line; `⚠️` marks a warning, `✅` a deploy or a recovery, and `📣` the news another plugin
+sends (a report); its warnings and errors take the marks above. A plugin's title goes in front of
+its text.
 
 | Variable | |
 |---|---|

@@ -1067,7 +1067,7 @@ func (a *app) platformCmd() *cobra.Command {
 	})
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
-		Short: "Server overview: versions, nginx, memory and disk, certificates, projects",
+		Short: "Server overview: versions, nginx, memory and disk, certificates, projects, plugins",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			t, err := a.target(false)
 			if err != nil {

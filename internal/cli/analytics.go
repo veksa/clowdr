@@ -524,7 +524,7 @@ func (a *app) printCheck(rep *analytics.CheckReport) {
 func (a *app) anSecretCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secret",
-		Short: "Secrets of the archive and the Telegram digest, kept by clowdrd (never in deploy.yml)",
+		Short: "Secrets of the archive and the Telegram digest, kept by the analytics plugin (never in deploy.yml)",
 	}
 	set := &cobra.Command{
 		Use:   "set <name>",
