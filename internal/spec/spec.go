@@ -41,7 +41,7 @@ type Service struct {
 	// It is written into nginx config: ValidIndexNowKey keeps that safe.
 	IndexNowKey string `json:"indexnow_key,omitempty"`
 	// Plugins are the service's plugins.<plugin> blocks of deploy.yml, as JSON, for the deploy
-	// hooks of those plugins (docs/plugin-host.md); clowdrd does not read them.
+	// hooks of those plugins (docs/plugin-dev.md); clowdrd does not read them.
 	Plugins map[string]json.RawMessage `json:"plugins,omitempty"`
 }
 
@@ -108,7 +108,7 @@ type Health struct {
 type Route struct {
 	Path    string `json:"path"`
 	Service string `json:"service,omitempty"` // another service of the same project
-	// Plugin passes the route to a server plugin's public routes (docs/plugin-host.md), on the
+	// Plugin passes the route to a server plugin's public routes (docs/plugin-dev.md), on the
 	// service's own domains.
 	Plugin string `json:"plugin,omitempty"`
 	// Exact makes a plugin route one path instead of a folder (a deploy hook's key file).

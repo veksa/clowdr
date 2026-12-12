@@ -1,4 +1,4 @@
-// A minimal server plugin (docs/plugin-host.md): GET /hello on its public routes, POST /notes
+// A minimal server plugin (docs/plugin-dev.md): GET /hello on its public routes, POST /notes
 // on its project routes, which it keeps per project in its data volume, drops when the project
 // goes, and announces through the notification bus to whatever plugin delivers notifications.
 //

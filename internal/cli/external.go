@@ -19,7 +19,7 @@ import (
 
 // External commands: `clowctl ota publish` runs `clowctl-ota publish` from PATH when clowctl has
 // no command ota, the way git runs git-<name>. A plugin ships its client side so; clowctl hands
-// it the server and token it would use itself (docs/plugin-host.md).
+// it the server and token it would use itself (docs/plugin-dev.md).
 const externalPrefix = "clowctl-"
 
 // Environment an external command gets, besides clowctl's own.

@@ -66,7 +66,7 @@ type Service struct {
 	Uses       []string            `yaml:"uses"`
 	ExposeTo   []string            `yaml:"expose_to"`
 	Migrate    *Migrate            `yaml:"migrate"`
-	// Plugins are blocks for the deploy hooks of server plugins (docs/plugin-host.md): clowctl
+	// Plugins are blocks for the deploy hooks of server plugins (docs/plugin-dev.md): clowctl
 	// reads only their envs, the plugin the rest.
 	Plugins map[string]map[string]any `yaml:"plugins"`
 	// IndexNow is the older form of plugins.indexnow (docs/plugins/indexnow.md).

@@ -1,5 +1,5 @@
 // Package pluginsdk is the protocol between clowdrd and a server plugin, and a small server for
-// writing one in Go (docs/plugin-host.md). It uses the standard library only.
+// writing one in Go (docs/plugin-dev.md). It uses the standard library only.
 package pluginsdk
 
 import "time"

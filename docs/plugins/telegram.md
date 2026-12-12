@@ -1,7 +1,7 @@
 # The telegram plugin
 
 An official plugin (`plugins/telegram`): it delivers the notifications of the server's
-[notification bus](../plugin-host.md#notifications) to a Telegram chat — the server's alerts
+[notification bus](../plugin-dev.md#notifications) to a Telegram chat — the server's alerts
 (warnings and errors, deploys, recoveries; clowdrd drops a repeat of the same one for ten minutes)
 and what other plugins send, such as a report. It is an ordinary plugin with `notify:deliver`: an
 email or WhatsApp plugin is written the same way.

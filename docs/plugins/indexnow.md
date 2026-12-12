@@ -4,7 +4,7 @@
 so they crawl them now instead of on their next visit. Bing, Yandex, Seznam and Naver read it;
 Google does not. The official `indexnow` plugin (`plugins/indexnow`) submits every URL of a
 service's sitemap once a release of it is live, after `clowctl deploy` and `clowctl rollback`.
-It is an ordinary plugin on the [deploy hooks](../plugin-host.md#deploy-hooks).
+It is an ordinary plugin on the [deploy hooks](../plugin-dev.md#deploy-hooks).
 
 ```sh
 clowctl plugin install indexnow     # once per server
@@ -81,7 +81,7 @@ clowctl indexnow web /posts/new-post -e prod  # only these pages
 clowctl indexnow -e prod                      # the only service with an indexnow block
 ```
 
-`clowctl indexnow` runs in the plugin ([commands](../plugin-host.md#commands)), with the block
+`clowctl indexnow` runs in the plugin ([commands](../plugin-dev.md#commands)), with the block
 of the service as deployed, and exits with 1 when the submission did not go through.
 `--no-hooks` on `deploy` and `rollback` skips the submission (`--no-indexnow` still works);
 `apply` never submits.
