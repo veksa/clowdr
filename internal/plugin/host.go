@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/veksa/clowdr/internal/release"
@@ -615,16 +616,51 @@ func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir 
 	if _, err := h.Docker.ContainerInspect(ctx, ContainerName(name)); err == nil {
 		h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace)
 	}
+	if err := h.dropLinks(v.Mountpoint); err != nil {
+		return err
+	}
 	if err := fn(v.Mountpoint); err != nil {
 		return err
 	}
+	return giveAway(v.Mountpoint, uid, gid)
+}
+
+// dropLinks removes the symbolic links in a plugin's volume before clowdrd writes to it as root:
+// one the plugin left would send a write outside. The data Seed is for has none of its own.
+func (h *Host) dropLinks(dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		h.log().Warn("plugin volume: a link removed before a move", "path", path)
+		return os.Remove(path)
+	})
+}
+
+// giveAway gives what is in dir to uid:gid. A file with other hard links (one clowdrd's own
+// data shares) stays root's, only readable, so the plugin cannot change the original through it:
+// the plugins replace a file, never write into it.
+func giveAway(dir string, uid, gid int) error {
 	if os.Geteuid() != 0 {
 		return nil // only root gives files away; clowdrd runs as root, its tests do not
 	}
-	return filepath.WalkDir(v.Mountpoint, func(path string, _ fs.DirEntry, err error) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		if d.Type().IsRegular() && linked(path) {
+			return os.Chmod(path, 0o644)
+		}
 		return os.Lchown(path, uid, gid)
 	})
+}
+
+// linked tells whether the regular file at path has other hard links.
+func linked(path string) bool {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && uint64(st.Nlink) > 1
 }
