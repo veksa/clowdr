@@ -47,6 +47,9 @@ type Server struct {
 	Warnings func() []string
 	// Plugins is the server plugin host (docs/plugin-host.md); nil leaves its routes out.
 	Plugins *plugin.Host
+	// MovePending reports whether data of an older clowdrd is still to move into official
+	// plugin name: clowdrd installs that one itself, with the data. nil is never.
+	MovePending func(name string) bool
 }
 
 type ctxKey struct{}

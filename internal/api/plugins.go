@@ -162,6 +162,11 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	if s.MovePending != nil && s.MovePending(req.Name) {
+		// installed now, it would start with data of its own, and the move never goes over that
+		writeErr(w, http.StatusConflict, fmt.Sprintf("data of an older clowdrd is still to move into the %s plugin, and clowdrd installs it with that data: clowctl platform status says why it has not yet (it tries again within minutes, and at a restart of clowdrd)", req.Name))
+		return
+	}
 	p := store.Plugin{Name: req.Name, Image: req.Image, Grants: req.Grants, Memory: req.Memory, Reserve: req.Reserve, Env: req.Env}
 	if req.Image == "" {
 		p = s.Plugins.Official(p)

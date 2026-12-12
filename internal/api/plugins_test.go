@@ -127,6 +127,12 @@ func TestPluginRoutes(t *testing.T) {
 	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "mine"}, nil); !errors.As(err, &se) || se.Status != 400 || !strings.Contains(se.Error(), "official plugin mine (clowdr.local/plugin-mine:") {
 		t.Fatalf("install of an unknown name without an image: %v", err)
 	}
+	// data of an older clowdrd still to move into it: clowdrd installs that plugin itself
+	e.api.MovePending = func(name string) bool { return name == "npm" }
+	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "npm"}, nil); !errors.As(err, &se) || se.Status != 409 || !strings.Contains(se.Error(), "still to move") {
+		t.Fatalf("install while its data is to move: %v", err)
+	}
+	e.api.MovePending = nil
 	var ps PlatformStatus
 	if err := admin.Do(ctx, "GET", "/v1/platform/status", nil, &ps); err != nil || ps.Deliverers == nil || len(ps.Deliverers) != 0 {
 		t.Fatalf("deliverers %+v %v", ps.Deliverers, err)

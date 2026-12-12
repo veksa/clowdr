@@ -218,7 +218,8 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		return err
 	}
 
-	srv := &api.Server{Warnings: warnings.all, Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Plugins: plugins}
+	srv := &api.Server{Warnings: warnings.all, Store: st, Engine: eng, Log: log, Version: o.Version, RegistryKind: regKind, Logs: logStore, Events: events, StateDir: o.StateDir, Plugins: plugins,
+		MovePending: func(name string) bool { return movePending(st, o.StateDir, started, name) }}
 	reg := &registry.Handler{Store: regStore, Owners: st, Authorize: srv.RegistryAuthorize, Log: log,
 		OnTag: func(_ context.Context, repo, tag string, _ registry.Descriptor) {
 			eng.Pushed(registry.ImagePrefix + repo + ":" + tag)

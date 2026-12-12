@@ -94,6 +94,21 @@ func changedSinceMove(st *store.Store) []string {
 	return []string{"the npm registry in clowdrd's own state changed after it moved into the npm plugin: an older clowdrd ran since, and what was published to it then is not in the plugin. Publish those versions again, or, when the plugin took nothing new since, clowctl plugin rm npm --purge and restart clowdrd to move the registry again (docs/plugin-host.md, rolling back)"}
 }
 
+// movePending reports whether data of an older clowdrd is still to move into plugin name.
+func movePending(st *store.Store, stateDir string, started time.Time, name string) bool {
+	for _, m := range moves(st, stateDir, started) {
+		if m.plugin != name {
+			continue
+		}
+		if moved, err := st.Moved(name); err != nil || moved != "" {
+			return false
+		}
+		what, err := m.pending()
+		return err == nil && what != ""
+	}
+	return false
+}
+
 // moveToPlugin returns an error when there was something to move and it did not all go.
 func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) error {
 	moved, err := st.Moved(m.plugin)

@@ -160,6 +160,9 @@ func TestMoveToPlugins(t *testing.T) {
 	if err := st.AddNPMAudit(store.NPMAudit{Action: "publish", Package: "@shop/tool"}); err != nil {
 		t.Fatal(err)
 	}
+	if movePending(st, root, started, "npm") != true || movePending(st, root, started, "telegram") {
+		t.Fatal("pending moves")
+	}
 	// the image never answers here: the data is in place, the move is not marked done
 	ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log)
 	if len(ws) != 2 || !strings.Contains(ws[0], "npm plugin") || !strings.Contains(ws[1], "analytics plugin") {
@@ -187,6 +190,9 @@ func TestMoveToPlugins(t *testing.T) {
 	since, _ := st.MovingSince("analytics", started)
 	st.MarkMoved("analytics", since.Format(time.RFC3339))
 	os.Remove(db)
+	if movePending(st, root, started, "npm") || movePending(st, root, started, "analytics") {
+		t.Fatal("a move done is pending")
+	}
 	if ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
 		t.Fatal(ws)
 	}
