@@ -97,12 +97,12 @@ func (h *Host) toVersion(ctx context.Context, p store.Plugin) (pluginsdk.Manifes
 	// what the new version asks for comes with its image; an image without it keeps the grants
 	// and memory of the old one
 	next := h.Official(store.Plugin{Name: p.Name, Env: p.Env})
+	next.Memory, next.Reserve = h.adminMemory(ctx, p)
 	if img, err := h.image(ctx, next.Image); err == nil {
 		if _, ok := imageManifest(img); !ok {
 			next.Grants, next.Memory, next.Reserve = p.Grants, p.Memory, p.Reserve
 		}
 	}
-	next.Memory, next.Reserve = h.adminMemory(ctx, p)
 	m, err := h.Install(ctx, next)
 	if err != nil {
 		return m, err
