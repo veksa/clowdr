@@ -117,6 +117,17 @@ type Host struct {
 	// TempDir is where official plugins' binaries are downloaded to build their images: on the
 	// disk, not /tmp (often a small tmpfs, or noexec), and only root's. The system's when empty.
 	TempDir string
+	// Alert tells the admin what went wrong with a plugin while nobody was asking (clowctl
+	// events, and a notification): one that did not start, upgrade with clowdrd, or install as
+	// platform.yml declares it. nil drops it; the log has it all the same.
+	Alert func(ctx context.Context, text string)
+	// Domain is the server's domain, for pluginsdk.EnvDomain.
+	Domain func() string
+	// SitesHTTP and SitesHTTPS are where nginx listens, for the host API's fetch; "" is
+	// 127.0.0.1:80 and :443.
+	SitesHTTP, SitesHTTPS string
+	// Streams are the projects' log streams, for logs:read and logs:write; nil answers 501.
+	Streams Streams
 
 	mu      sync.Mutex
 	running map[string]*instance
@@ -134,17 +145,6 @@ type Host struct {
 	draining map[string]bool
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
-	// Alert tells the admin what went wrong with a plugin while nobody was asking (clowctl
-	// events, and a notification): one that did not start, upgrade with clowdrd, or install as
-	// platform.yml declares it. nil drops it; the log has it all the same.
-	Alert func(ctx context.Context, text string)
-	// Domain is the server's domain, for pluginsdk.EnvDomain.
-	Domain func() string
-	// SitesHTTP and SitesHTTPS are where nginx listens, for the host API's fetch; "" is
-	// 127.0.0.1:80 and :443.
-	SitesHTTP, SitesHTTPS string
-	// Streams are the projects' log streams, for logs:read and logs:write; nil answers 501.
-	Streams Streams
 	// hosts are the host APIs of the plugins, by name.
 	hosts map[string]*hostAPI
 	// followers are the open follow calls of the host API (logs.go).
