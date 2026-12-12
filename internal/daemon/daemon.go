@@ -182,6 +182,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		}
 	}
 	warnings := &startWarnings{}
+	warnings.set("changed", changedSinceMove(st))
 	go mon.Run(ctx)
 	go func() {
 		plugins.Start(ctx)

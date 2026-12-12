@@ -79,14 +79,37 @@ func moveToPlugins(ctx context.Context, st *store.Store, stateDir string, starte
 	return warnings
 }
 
+// changedSinceMove warns of a registry that changed in clowdrd's own state after it moved into
+// the npm plugin: an older clowdrd ran since (a rollback) and took publishes the plugin never
+// gets, as a move is done once. Analytics need no such check: the plugin reads back the streams
+// from where it stopped.
+func changedSinceMove(st *store.Store) []string {
+	moved, err := st.Moved("npm")
+	if err != nil || moved == "" {
+		return nil
+	}
+	if now, err := st.NPMDigest(); err != nil || now == "" || now == moved {
+		return nil
+	}
+	return []string{"the npm registry in clowdrd's own state changed after it moved into the npm plugin: an older clowdrd ran since, and what was published to it then is not in the plugin. Publish those versions again, or, when the plugin took nothing new since, clowctl plugin rm npm --purge and restart clowdrd to move the registry again (docs/plugin-host.md, rolling back)"}
+}
+
 // moveToPlugin returns an error when there was something to move and it did not all go.
 func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) error {
-	if moved, err := st.Moved(m.plugin); err != nil || moved != "" {
+	moved, err := st.Moved(m.plugin)
+	if err != nil {
 		return err
 	}
 	what, err := m.pending()
 	if err != nil || what == "" {
 		return err
+	}
+	if moved != "" {
+		// moved once: again only when it changed since (an older clowdrd ran) and the plugin
+		// was removed with its data to take it over
+		if _, err := st.Plugin(m.plugin); err == nil || what == moved {
+			return nil
+		}
 	}
 	log.Info("moving data of an older clowdrd into its plugin", "plugin", m.plugin)
 	seeded, err := plugins.Seed(ctx, m.plugin, plugin.OfficialUser, plugin.OfficialUser, m.seed)

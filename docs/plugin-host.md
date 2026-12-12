@@ -164,3 +164,8 @@ clowdrd 0.9.x has no plugins. Before installing it again:
   (`clowdr-plugin-<name>`) for the next upgrade, which finds the data in them.
 - 0.9.x serves the npm registry and analytics from its own copy, as it was at the upgrade: what
   was published or indexed since is in the plugins' volumes only, and comes back with them.
+- Back on 0.10, the plugins serve their volumes again. The analytics plugin reads back the records
+  0.9.x took from the streams. What was published to the registry under 0.9.x stays in clowdrd's
+  own state: `clowctl platform status` says so, and those versions are published again (or, when
+  the plugin took nothing new, `clowctl plugin rm npm --purge` and a restart of clowdrd move the
+  whole registry again).

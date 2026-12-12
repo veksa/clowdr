@@ -184,13 +184,40 @@ func TestMoveToPlugins(t *testing.T) {
 	}
 	digest, _ := st.NPMDigest()
 	st.MarkMoved("npm", digest)
-	st.MarkMoved("analytics", "x")
+	since, _ := st.MovingSince("analytics", started)
+	st.MarkMoved("analytics", since.Format(time.RFC3339))
 	os.Remove(db)
 	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
 		t.Fatal(ws)
 	}
 	if _, err := os.Stat(db); err == nil {
 		t.Fatal("moved again")
+	}
+	if ws := changedSinceMove(st); len(ws) != 0 {
+		t.Fatal(ws)
+	}
+
+	// an older clowdrd ran again (a rollback) and took a publish: platform status says so, and
+	// while the plugin is installed its own data stays
+	if err := st.AddNPMAudit(store.NPMAudit{Action: "publish", Package: "@shop/other"}); err != nil {
+		t.Fatal(err)
+	}
+	if ws := changedSinceMove(st); len(ws) != 1 || !strings.Contains(ws[0], "plugin rm npm --purge") {
+		t.Fatalf("changed since the move: %v", ws)
+	}
+	st.PutPlugin(store.Plugin{Name: "npm", Official: true, Memory: 1 << 20})
+	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
+		t.Fatal(ws)
+	}
+	if _, err := os.Stat(db); err == nil {
+		t.Fatal("moved over the installed plugin's data")
+	}
+	// removed with its data, the plugin gets the whole registry again
+	st.DeletePlugin("npm")
+	os.RemoveAll(filepath.Join(d.VolumeRoot, plugin.VolumeName("npm")))
+	moveToPlugins(ctx, st, root, started, plugins, plat, log)
+	if _, err := os.Stat(db); err != nil {
+		t.Fatal("not moved again after the plugin was removed with its data:", err)
 	}
 }
 
