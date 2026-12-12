@@ -212,8 +212,16 @@ func TestMoveToPlugins(t *testing.T) {
 	if _, err := os.Stat(db); err == nil {
 		t.Fatal("moved over the installed plugin's data")
 	}
-	// removed with its data, the plugin gets the whole registry again
+	// removed without its data: the volume holds the earlier move, so nothing moves, the
+	// plugin is not installed again behind the admin's back and the warning stays
 	st.DeletePlugin("npm")
+	if ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
+		t.Fatal(ws)
+	}
+	if _, err := st.Plugin("npm"); err == nil || len(changedSinceMove(st)) != 1 {
+		t.Fatalf("after a removal without its data: %v, %v", err, changedSinceMove(st))
+	}
+	// removed with its data, the plugin gets the whole registry again
 	os.RemoveAll(filepath.Join(d.VolumeRoot, plugin.VolumeName("npm")))
 	moveToPlugins(ctx, st, root, started, plugins, plat, log)
 	if _, err := os.Stat(db); err != nil {

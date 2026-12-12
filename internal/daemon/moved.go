@@ -119,6 +119,12 @@ func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.
 	if err != nil {
 		return err
 	}
+	if moved != "" && !seeded {
+		// removed without its data: its volume still holds the earlier move, which a new move
+		// cannot go over. Neither installed again nor marked: changedSinceMove keeps saying so.
+		log.Warn("the plugin's volume holds the earlier move: remove the plugin with its data (--purge) to move again", "plugin", m.plugin)
+		return nil
+	}
 	if _, err := st.Plugin(m.plugin); err == nil {
 		// one filled at an earlier start has served it since: nothing to restart for
 		if seeded {

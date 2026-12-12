@@ -182,7 +182,6 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		}
 	}
 	warnings := &startWarnings{}
-	warnings.set("changed", changedSinceMove(st))
 	go mon.Run(ctx)
 	go func() {
 		plugins.Start(ctx)
@@ -488,6 +487,7 @@ func (w *startWarnings) all() []string {
 func settle(ctx context.Context, st *store.Store, stateDir string, started time.Time, plugins *plugin.Host, plat *config.Platform, log *slog.Logger, warnings *startWarnings) (retry bool) {
 	ws, failed := moveToPlugins(ctx, st, stateDir, started, plugins, plat, log)
 	warnings.set("moves", ws)
+	warnings.set("changed", changedSinceMove(st))
 	return installDeclared(ctx, plugins, plat, log, failed) > 0 || len(ws) > 0
 }
 
