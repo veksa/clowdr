@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,5 +90,31 @@ func TestNoSleepDuringAnInstall(t *testing.T) {
 	h.sleepIdle(ctx)
 	if !h.asleep("reg") {
 		t.Fatal("did not sleep after it")
+	}
+}
+
+// TestAPluginThatDoesNotWake: a call to a sleeping plugin whose container no longer starts is a
+// 503 that says so, and the plugin stays asleep for the next call to try again.
+func TestAPluginThatDoesNotWake(t *testing.T) {
+	h, d, _ := newHost(t)
+	d.image("reg:1", pluginsdk.Manifest{Name: "reg", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic}, OnDemand: true})
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "reg", Image: "reg:1", Grants: []string{pluginsdk.CapPublic}, Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	in := h.instance("reg")
+	in.mu.Lock()
+	in.used = time.Now().Add(-2 * idleAfter)
+	in.mu.Unlock()
+	h.sleepIdle(ctx)
+	delete(d.images, "reg:1") // its image no longer serves
+	h.Wait = 100 * time.Millisecond
+	w := httptest.NewRecorder()
+	h.Serve(w, httptest.NewRequest("GET", "/x/reg/a", nil), Call{Plugin: "reg", Kind: pluginsdk.RoutePublic, Prefix: "/x/reg"})
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "did not wake") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if !h.asleep("reg") {
+		t.Fatal("a plugin that did not wake is taken for awake")
 	}
 }

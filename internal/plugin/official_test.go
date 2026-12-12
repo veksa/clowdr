@@ -412,3 +412,22 @@ func TestNotificationsWaitForTheirDeliverer(t *testing.T) {
 	}
 	waitFor(t, func() bool { return len(notifications(tg)) == 1 })
 }
+
+// TestNotificationsAreRateLimited: a plugin sends at most notifyPerMinute a minute.
+func TestNotificationsAreRateLimited(t *testing.T) {
+	h, d, _ := newHost(t)
+	d.image("reports:1", pluginsdk.Manifest{Name: "reports", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapNotifySend}})
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "reports", Image: "reports:1", Grants: []string{pluginsdk.CapNotifySend}, Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	host := &pluginsdk.Host{Socket: filepath.Join(h.RunDir, "reports", hostSocketName)}
+	var err error
+	n := 0
+	for ; n <= notifyPerMinute && err == nil; n++ {
+		err = host.Notify(ctx, pluginsdk.Notification{Text: "x"})
+	}
+	if n != notifyPerMinute+1 || err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatalf("refused after %d: %v", n, err)
+	}
+}
