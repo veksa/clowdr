@@ -220,7 +220,10 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 	if err != nil {
 		return back(err)
 	}
-	p.Version = m.Version
+	p.Version, p.Mounts = m.Version, nil
+	if has(m, pluginsdk.CapMounts) {
+		p.Mounts = m.Mounts
+	}
 	if err := h.Store.PutPlugin(p); err != nil {
 		return back(fmt.Errorf("save the plugin: %w", err))
 	}

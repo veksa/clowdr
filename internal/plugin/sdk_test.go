@@ -148,3 +148,26 @@ func TestSDKPluginBehindTheHost(t *testing.T) {
 		return len(events) == 2 && events[0].Kind == pluginsdk.EventProjects && events[1].Kind == pluginsdk.EventProjectRemoved
 	})
 }
+
+// TestMountOfAPluginThatIsDown: /npm/ of an installed registry that is down answers 503, which
+// a client retries, not 404, which it takes for a package that does not exist.
+func TestMountOfAPluginThatIsDown(t *testing.T) {
+	h, d, _ := newHost(t)
+	d.image("reg:1", pluginsdk.Manifest{Name: "reg", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic, pluginsdk.CapMounts}, Mounts: []string{"/reg/"}})
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "reg", Image: "reg:1", Grants: []string{pluginsdk.CapPublic, pluginsdk.CapMounts}, Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	delete(h.running, "reg") // it crashed, or clowdrd has not brought it up yet
+	h.mu.Unlock()
+	n, ok := h.Mount("/reg/@a%2fb")
+	if !ok || n != "reg" {
+		t.Fatalf("mount of a plugin that is down: %q %v", n, ok)
+	}
+	w := httptest.NewRecorder()
+	h.Serve(w, httptest.NewRequest("GET", "/reg/@a%2fb", nil), Call{Plugin: n, Kind: pluginsdk.RoutePublic})
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}

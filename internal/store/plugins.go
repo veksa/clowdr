@@ -36,8 +36,10 @@ type Plugin struct {
 	Env     map[string]string `json:"env,omitempty"`
 	// Official marks one of clowdr's own plugins, whose image follows the version of clowdrd.
 	Official bool `json:"official,omitempty"`
-	// Version is the plugin's own version, from its manifest at install.
+	// Version is the plugin's own version, from its manifest at install; Mounts the folders of
+	// the deploy host it serves (http:mounts), so a request there finds it while it is down.
 	Version   string    `json:"version,omitempty"`
+	Mounts    []string  `json:"mounts,omitempty"`
 	Installed time.Time `json:"installed"`
 	Updated   time.Time `json:"updated"`
 }

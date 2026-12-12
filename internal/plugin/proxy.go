@@ -34,21 +34,29 @@ type Call struct {
 	Principal string
 }
 
-// Mount finds the running plugin that serves the folder path is in (pluginsdk.CapMounts).
+// Mount finds the plugin that serves the folder path is in (pluginsdk.CapMounts): a running one,
+// or an installed one that is down, which Serve answers with a 503 (an npm client takes a 404
+// for a package that does not exist).
 func (h *Host) Mount(path string) (name string, ok bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for n, in := range h.running {
-		if !has(in.manifest, pluginsdk.CapMounts) {
-			continue
+		if has(in.manifest, pluginsdk.CapMounts) && underAny(path, in.manifest.Mounts) {
+			h.mu.Unlock()
+			return n, true
 		}
-		for _, m := range in.manifest.Mounts {
-			if strings.HasPrefix(path, m) {
-				return n, true
-			}
+	}
+	h.mu.Unlock()
+	ps, _ := h.Store.Plugins()
+	for _, p := range ps {
+		if underAny(path, p.Mounts) {
+			return p.Name, true
 		}
 	}
 	return "", false
+}
+
+func underAny(path string, folders []string) bool {
+	return slices.ContainsFunc(folders, func(f string) bool { return strings.HasPrefix(path, f) })
 }
 
 // checkMountsFree refuses mounts another running plugin serves.
