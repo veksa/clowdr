@@ -241,16 +241,16 @@ fi
 # the same answers through clowctl and the headers helper it writes for Claude Code
 admin npm login --scope plugins:read --scope @e2e --name e2e-plugins
 TOKENS+=("$(home_token)")
-OUT="$(admin plugins ls 2>&1)" || fail "clowctl plugins ls: $OUT"
-grep -q '^greeter@clowdr-clowdr-test  *1\.0\.0' <<<"$OUT" || fail "clowctl plugins ls: $OUT"
-admin plugins setup
+OUT="$(admin npm marketplace ls 2>&1)" || fail "clowctl npm marketplace ls: $OUT"
+grep -q '^greeter@clowdr-clowdr-test  *1\.0\.0' <<<"$OUT" || fail "clowctl npm marketplace ls: $OUT"
+admin npm marketplace setup
 SETTINGS="$HOME/.claude/settings.json"
 jq -e --arg u "$MARKET" '.extraKnownMarketplaces["clowdr-clowdr-test"] | .autoUpdate == true and .source.source == "url" and .source.url == $u' \
 	"$SETTINGS" >/dev/null || fail "settings.json: $(cat "$SETTINGS")"
 HELPER="$(jq -r '.extraKnownMarketplaces["clowdr-clowdr-test"].source.headersHelper' "$SETTINGS")"
 AUTH="$(cd "$HOME/.claude" && sh -c "$HELPER" | jq -r .Authorization)"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: $AUTH" "$ZIP")" = 200 ] || fail "the headers helper's token cannot download the zip"
-echo "  ok  marketplace, zip and sha256 through nginx; clowctl plugins setup and its headers helper"
+echo "  ok  marketplace, zip and sha256 through nginx; clowctl npm marketplace setup and its headers helper"
 
 # refusals: a token without plugins:read, or without rights on the package, gets the 404 of a
 # package that does not exist; no token or another kind of token gets 401

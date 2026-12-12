@@ -4,7 +4,7 @@
 #   install the last release and deploy the example project; upgrade to a build of the working
 #   tree and check that releases, tokens, images and the site survive; npm login, publish and
 #   install with yarn 4 and npm; a full clowctl deploy with the package check; token rotation;
-#   a Claude Code plugin: publish, clowctl plugins setup, its headers helper, the zip and its
+#   a Claude Code plugin: publish, clowctl npm marketplace setup, its headers helper, the zip and its
 #   digest; roll back to the release and upgrade again; a server plugin.
 set -euo pipefail
 
@@ -351,9 +351,9 @@ EOF
 	echo '{"name": "greeter", "version": "1.0.0", "description": "Greets"}' >"$P/pkg/.claude-plugin/plugin.json"
 	echo 'Say hello.' >"$P/pkg/commands/hello.md"
 	(cd "$P/pkg" && plug clowctl --context stand npm publish) || fail "the plugin publish"
-	OUT="$(plug clowctl --context stand plugins ls 2>&1)" || fail "clowctl plugins ls: $OUT"
-	grep -q '^greeter@clowdr-127-0-0-1-sslip-io  *1\.0\.0' <<<"$OUT" || fail "clowctl plugins ls: $OUT"
-	plug clowctl --context stand plugins setup
+	OUT="$(plug clowctl --context stand npm marketplace ls 2>&1)" || fail "clowctl npm marketplace ls: $OUT"
+	grep -q '^greeter@clowdr-127-0-0-1-sslip-io  *1\.0\.0' <<<"$OUT" || fail "clowctl npm marketplace ls: $OUT"
+	plug clowctl --context stand npm marketplace setup
 	SETTINGS="$P/claude/settings.json"
 	MARKET="$(jq -r '.extraKnownMarketplaces | keys | join(" ")' "$SETTINGS")"
 	[ "$MARKET" = clowdr-127-0-0-1-sslip-io ] || fail "settings.json: $(cat "$SETTINGS")"
@@ -362,7 +362,7 @@ EOF
 		fail "settings.json: $(cat "$SETTINGS")"
 	# clowctl is a link to clowdrd: the helper must run the link, or it would start a server
 	HELPER="$(jq -r '.extraKnownMarketplaces["clowdr-127-0-0-1-sslip-io"].source.headersHelper' "$SETTINGS")"
-	case "$HELPER" in "/usr/local/bin/clowctl plugins headers "*) ;; *) fail "the headers helper is $HELPER" ;; esac
+	case "$HELPER" in "/usr/local/bin/clowctl npm marketplace headers "*) ;; *) fail "the headers helper is $HELPER" ;; esac
 	PLUGIN_AUTH="$(cd / && plug sh -c "$HELPER" | jq -r .Authorization)"
 	plugin_served "$P/marketplace.json"
 fi
