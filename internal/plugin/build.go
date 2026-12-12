@@ -31,12 +31,12 @@ import (
 // A clowdrd built from a working tree (a version that is not a release) takes the binaries from
 // BinDir instead (a stand builds them there).
 
-// OfficialRepo names the images clowdrd builds of its official plugins; they never leave the
+// officialRepo names the images clowdrd builds of its official plugins; they never leave the
 // server.
-const OfficialRepo = "clowdr.local/plugin-"
+const officialRepo = "clowdr.local/plugin-"
 
-// DefaultBinDir is where a clowdrd that is not a release finds its official plugins' binaries.
-const DefaultBinDir = "/usr/local/lib/clowdr/plugins"
+// defaultBinDir is where a clowdrd that is not a release finds its official plugins' binaries.
+const defaultBinDir = "/usr/local/lib/clowdr/plugins"
 
 // binaryInside is where the image has the plugin.
 const binaryInside = "/plugin"
@@ -44,8 +44,8 @@ const binaryInside = "/plugin"
 // OfficialUser is the user an official plugin runs as (nobody).
 const OfficialUser = 65534
 
-// LabelBinary is the label with the sha256 of the binary an official image was built from.
-const LabelBinary = "io.clowdr.binary"
+// labelBinary is the label with the sha256 of the binary an official image was built from.
+const labelBinary = "io.clowdr.binary"
 
 // buildOS is the system clowdrd was built for (tests pretend it is linux).
 var buildOS = goruntime.GOOS
@@ -59,7 +59,7 @@ func (h *Host) binDir() string {
 	if h.BinDir != "" {
 		return h.BinDir
 	}
-	return DefaultBinDir
+	return defaultBinDir
 }
 
 func (h *Host) released() bool { return releaseRe.MatchString(h.Version) }
@@ -83,7 +83,7 @@ func (h *Host) officialTag(name string) string {
 
 // official is the name of the official plugin image ref is of, if it is one.
 func official(ref string) (string, bool) {
-	rest, ok := strings.CutPrefix(ref, OfficialRepo)
+	rest, ok := strings.CutPrefix(ref, officialRepo)
 	if !ok {
 		return "", false
 	}
@@ -260,7 +260,7 @@ func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path, sum strin
 			"Entrypoint": []string{binaryInside},
 			"Labels": map[string]string{
 				pluginsdk.LabelManifest:            string(mj),
-				LabelBinary:                        sum,
+				labelBinary:                        sum,
 				"org.opencontainers.image.source":  "https://github.com/veksa/clowdr",
 				"org.opencontainers.image.version": m.Version,
 			},

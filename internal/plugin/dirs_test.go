@@ -41,13 +41,13 @@ func TestPluginFoldersReplaceWhatAPluginLeft(t *testing.T) {
 	}
 
 	// a container without the layout label is made again
-	c := d.ByName[ContainerName("ota")]
+	c := d.ByName[containerName("ota")]
 	delete(c.Config.Labels, labelLayout)
 	p, _ := h.Store.Plugin("ota")
 	if err := h.ensure(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	if d.ByName[ContainerName("ota")].Config.Labels[labelLayout] != layout {
+	if d.ByName[containerName("ota")].Config.Labels[labelLayout] != layout {
 		t.Fatal("an old container was kept")
 	}
 }

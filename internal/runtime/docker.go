@@ -38,9 +38,16 @@ const (
 	LabelMemory = "clowdr.memory"
 )
 
-// RoleMigrate is the role of a one-off migrate container: it runs to an exit and reports its
-// result itself, so its exits are not crashes.
-const RoleMigrate = "migrate"
+// The roles of clowdr's containers (LabelRole).
+const (
+	RoleService = "service"
+	RoleAddon   = "addon"
+	RoleNginx   = "nginx"
+	RolePlugin  = "plugin"
+	// RoleMigrate is the role of a one-off migrate container: it runs to an exit and reports
+	// its result itself, so its exits are not crashes.
+	RoleMigrate = "migrate"
+)
 
 var ErrNotFound = errors.New("not found")
 

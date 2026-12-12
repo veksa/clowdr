@@ -19,12 +19,12 @@ import (
 
 var releaseRe = regexp.MustCompile(`^\d+\.\d+\.\d+`)
 
-// OfficialImage is the image of official plugin name with tag.
-func OfficialImage(name, tag string) string { return OfficialRepo + name + ":" + tag }
+// officialImage is the image of official plugin name with tag.
+func officialImage(name, tag string) string { return officialRepo + name + ":" + tag }
 
 // Official makes p an install of the official plugin of its name, for this clowdrd.
 func (h *Host) Official(p store.Plugin) store.Plugin {
-	p.Image = OfficialImage(p.Name, h.officialTag(p.Name))
+	p.Image = officialImage(p.Name, h.officialTag(p.Name))
 	p.Official = true
 	return p
 }
@@ -61,7 +61,7 @@ func fillFromImage(p store.Plugin, img runtime.ImageInspect) store.Plugin {
 
 // outdated reports whether official plugin p runs another version than this clowdrd's.
 func (h *Host) outdated(p store.Plugin) bool {
-	return p.Official && h.Version != "" && p.Image != OfficialImage(p.Name, h.officialTag(p.Name))
+	return p.Official && h.Version != "" && p.Image != officialImage(p.Name, h.officialTag(p.Name))
 }
 
 // followVersion upgrades the installed official plugins to the images of this clowdrd, at its

@@ -46,7 +46,7 @@ func (h *Host) use(ctx context.Context, name string) (in *instance, done func(),
 
 // wake starts the container of a sleeping plugin and waits for its manifest; in.mu is held.
 func (h *Host) wake(ctx context.Context, name string, in *instance) error {
-	if err := h.Docker.ContainerStart(ctx, ContainerName(name)); err != nil {
+	if err := h.Docker.ContainerStart(ctx, containerName(name)); err != nil {
 		return fmt.Errorf("plugin %s did not wake: %w", name, err)
 	}
 	if _, err := h.waitManifest(ctx, in, "did not wake", name); err != nil {
@@ -82,7 +82,7 @@ func (h *Host) sleepIdle(ctx context.Context) {
 				}
 				in.problems = ps
 			}
-			if err := h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace); err != nil {
+			if err := h.Docker.ContainerStop(ctx, containerName(name), stopGrace); err != nil {
 				h.log().Warn("plugin: stop an idle plugin", "plugin", name, "err", err)
 			} else {
 				in.asleep = true

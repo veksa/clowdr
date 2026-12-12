@@ -308,7 +308,7 @@ func (e *Engine) createNginx(ctx context.Context, image string) (string, error) 
 		Name:    NginxContainer,
 		Image:   image,
 		Cmd:     []string{"nginx", "-c", ingress.MainConf, "-g", "daemon off;"},
-		Labels:  map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: "nginx"},
+		Labels:  map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: runtime.RoleNginx},
 		Restart: "always",
 		Mounts: []runtime.Mount{
 			{Type: "bind", Source: ingress.ConfDir, Target: ingress.ConfDir, ReadOnly: true},
@@ -360,7 +360,7 @@ func (e *Engine) EnsureAddon(ctx context.Context, project, addon string, progres
 		}
 	}
 	labels := map[string]string{
-		runtime.LabelManaged: "1", runtime.LabelProject: project, runtime.LabelRole: "addon",
+		runtime.LabelManaged: "1", runtime.LabelProject: project, runtime.LabelRole: runtime.RoleAddon,
 		runtime.LabelAddon: addon, runtime.LabelMemory: fmt.Sprint(int64(a.Memory)),
 	}
 	var mounts []runtime.Mount

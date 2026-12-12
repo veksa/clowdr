@@ -30,7 +30,7 @@ var deliverManifest = pluginsdk.Manifest{Name: "telegram", Version: "1", API: pl
 
 // officialImage makes the image of official plugin name at version, with its manifest label.
 func (d *docker) officialImage(name, version string, m pluginsdk.Manifest) *fakePlugin {
-	ref := OfficialImage(name, "v"+version)
+	ref := officialImage(name, "v"+version)
 	b, _ := json.Marshal(m)
 	d.ImageLabels[ref] = map[string]string{pluginsdk.LabelManifest: string(b)}
 	return d.image(ref, m)
@@ -150,19 +150,19 @@ func TestOfficialPluginsComeWithWhatTheyAskFor(t *testing.T) {
 	d.officialImage("telegram", "0.11.0", deliverManifest)
 	h2 := &Host{Docker: d, Store: st, RunDir: h.RunDir, Wait: time.Second, Version: "0.11.0"}
 	h2.Start(ctx)
-	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "v0.11.0") || p.Env["TELEGRAM_CHAT_ID"] != "1" {
+	if p, _ := st.Plugin("telegram"); p.Image != officialImage("telegram", "v0.11.0") || p.Env["TELEGRAM_CHAT_ID"] != "1" {
 		t.Fatalf("not upgraded: %+v", p)
 	}
-	if !slices.Contains(d.Removed, OfficialImage("telegram", "v0.10.0")) {
+	if !slices.Contains(d.Removed, officialImage("telegram", "v0.10.0")) {
 		t.Fatalf("the image of 0.10.0 stays: %v", d.Removed)
 	}
 
 	// 0.12.0 has an image that never answers: the plugin stays on 0.11.0 and runs
-	d.AddImage(OfficialImage("telegram", "v0.12.0"))
+	d.AddImage(officialImage("telegram", "v0.12.0"))
 	h3 := &Host{Docker: d, Store: st, RunDir: h.RunDir, Wait: 300 * time.Millisecond, Version: "0.12.0"}
 	h3.Start(ctx)
 	ls, _ := h3.List(ctx)
-	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "v0.11.0") || len(ls) != 1 || ls[0].State != "running" {
+	if p, _ := st.Plugin("telegram"); p.Image != officialImage("telegram", "v0.11.0") || len(ls) != 1 || ls[0].State != "running" {
 		t.Fatalf("after a failed upgrade: %+v %+v", p, ls)
 	}
 	if !ls[0].Outdated {
@@ -221,7 +221,7 @@ func TestReserveCountsAgainstTheServer(t *testing.T) {
 	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
 		t.Fatal(err)
 	}
-	c := d.ByName[ContainerName("telegram")].Config
+	c := d.ByName[containerName("telegram")].Config
 	if c.Memory != 16<<20 || c.MemoryReservation != 4<<20 || c.Labels[runtime.LabelMemory] != "4194304" {
 		t.Fatalf("memory %d, reservation %d, counted %s", c.Memory, c.MemoryReservation, c.Labels[runtime.LabelMemory])
 	}
@@ -231,7 +231,7 @@ func TestReserveCountsAgainstTheServer(t *testing.T) {
 	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram", Memory: 64 << 20})); err != nil {
 		t.Fatal(err)
 	}
-	if c := d.ByName[ContainerName("telegram")].Config; c.MemoryReservation != 0 || c.Labels[runtime.LabelMemory] != "67108864" {
+	if c := d.ByName[containerName("telegram")].Config; c.MemoryReservation != 0 || c.Labels[runtime.LabelMemory] != "67108864" {
 		t.Fatalf("the admin's memory: reservation %d, counted %s", c.MemoryReservation, c.Labels[runtime.LabelMemory])
 	}
 	if p, _ := st.Plugin("telegram"); p.Counted() != 64<<20 {
@@ -274,7 +274,7 @@ func TestOfficialImageIsBuiltFromTheRelease(t *testing.T) {
 	h, d, st := newHost(t)
 	h.Version = "0.10.0"
 	h.Releases = releaseServer(t, []byte("the telegram plugin"))
-	ref := OfficialImage("telegram", "v0.10.0")
+	ref := officialImage("telegram", "v0.10.0")
 	d.images[ref] = &fakePlugin{manifest: m} // what the container serves once it is built
 	ctx := context.Background()
 	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
@@ -284,7 +284,7 @@ func TestOfficialImageIsBuiltFromTheRelease(t *testing.T) {
 		t.Fatalf("the manifest came from %q", ran)
 	}
 	sum := sha256.Sum256([]byte("the telegram plugin"))
-	if ep := d.Entrypoints[ref]; strings.Join(ep, " ") != "/plugin" || d.Users[ref] != "65534:65534" || d.ImageLabels[ref][LabelBinary] != hex.EncodeToString(sum[:]) {
+	if ep := d.Entrypoints[ref]; strings.Join(ep, " ") != "/plugin" || d.Users[ref] != "65534:65534" || d.ImageLabels[ref][labelBinary] != hex.EncodeToString(sum[:]) {
 		t.Fatalf("entrypoint %v, user %q, labels %v", ep, d.Users[ref], d.ImageLabels[ref])
 	}
 	if p, _ := st.Plugin("telegram"); p.Memory != 16<<20 || p.Reserve != 4<<20 || strings.Join(p.Grants, ",") != "notify:deliver,net:egress" {
@@ -335,7 +335,7 @@ func TestOfficialImageOfAWorkingTree(t *testing.T) {
 		t.Fatalf("without a binary: %v", err)
 	}
 	os.WriteFile(filepath.Join(h.BinDir, binaryName("telegram")), []byte("a build"), 0o755)
-	ref := OfficialImage("telegram", "stand-dev-2bd9a07eddf2")
+	ref := officialImage("telegram", "stand-dev-2bd9a07eddf2")
 	d.images[ref] = &fakePlugin{manifest: deliverManifest}
 	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
 		t.Fatal(err)

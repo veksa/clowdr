@@ -315,15 +315,15 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 	a := ev.Actor.Attributes
 	name, id := a["name"], ev.Actor.ID
 	project, service, role := a[runtime.LabelProject], a[runtime.LabelService], a[runtime.LabelRole]
-	if role == "addon" {
+	if role == runtime.RoleAddon {
 		service = a[runtime.LabelAddon]
 	}
-	if role == "plugin" {
+	if role == runtime.RolePlugin {
 		// a server plugin is the server's own: its crash, OOM kill or restart loop is an alert
 		// of the server; clowdrd putting it to sleep or replacing it is a stop on purpose
 		project, service = logs.Platform, "plugin "+a[runtime.LabelPlugin]
 	}
-	if role == "nginx" {
+	if role == runtime.RoleNginx {
 		if (ev.Action == "die" || ev.Action == "destroy") && m.stoppedOnPurpose(id, name) {
 			return // recreated by clowdrd (a new nginx image)
 		}
@@ -344,7 +344,7 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 		return
 	}
 	switch role {
-	case "service", "addon", "plugin":
+	case runtime.RoleService, runtime.RoleAddon, runtime.RolePlugin:
 	default:
 		// One-off containers (runtime.RoleMigrate) report their own result: an exit, even an
 		// OOM kill, is the run's outcome, not a crash, and the same name starting again on each
@@ -382,20 +382,20 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 				Message: fmt.Sprintf("%s keeps crashing: restarted %d times in %s", name, n-1, m.RestartWindow)}, m.tail(project, service, a))
 		}
 	case "die":
-		if role == "service" && !m.isCurrent(project, service, name) {
+		if role == runtime.RoleService && !m.isCurrent(project, service, name) {
 			return // drained, replaced, failed deploy or stopped on purpose
 		}
 		if m.stoppedOnPurpose(id, name) {
 			// clowdrd stopped it: a stop-first switch, a drain, a rollback, a stop, a rename or
 			// an addon change. The release may still be current at that moment.
-			if role == "service" && m.Logs != nil {
+			if role == runtime.RoleService && m.Logs != nil {
 				m.Logs.Flush(logs.Key{Project: project, Kind: logs.KindApp, Name: service})
 			}
 			return
 		}
 		if m.inLoop(name) {
 			// Already reported as a restart loop; keep the logs, skip the noise.
-			if role == "service" && m.Logs != nil {
+			if role == runtime.RoleService && m.Logs != nil {
 				m.Logs.Flush(logs.Key{Project: project, Kind: logs.KindApp, Name: service})
 			}
 			return
@@ -411,7 +411,7 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 			prev.timer.Stop()
 			prev.emit(false)
 		}
-		if role == "service" && m.Logs != nil {
+		if role == runtime.RoleService && m.Logs != nil {
 			m.Logs.Flush(logs.Key{Project: project, Kind: logs.KindApp, Name: service})
 		}
 		emit := func(oom bool) {

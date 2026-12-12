@@ -419,7 +419,7 @@ func (e *Engine) copyVolume(ctx context.Context, old, name, from, to string, pro
 		Cmd:   []string{"sleep", "86400"},
 		// As a service container, so `clowctl gc` removes one left by a clowdrd that died here.
 		Labels: map[string]string{
-			runtime.LabelManaged: "1", runtime.LabelProject: name, runtime.LabelRole: "service", runtime.LabelService: "rename-copy",
+			runtime.LabelManaged: "1", runtime.LabelProject: name, runtime.LabelRole: runtime.RoleService, runtime.LabelService: "rename-copy",
 		},
 		Restart: "no",
 		Network: "none",

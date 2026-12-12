@@ -148,14 +148,14 @@ func TestInstallRunsTheImageLockedDown(t *testing.T) {
 	if m.Version != "1.0.0" {
 		t.Fatalf("manifest %+v", m)
 	}
-	c := d.ByName[ContainerName("ota")].Config
+	c := d.ByName[containerName("ota")].Config
 	if c.Log == nil || c.Log.Config["max-size"] == "" {
 		t.Fatalf("the plugin's log is not rotated: %+v", c.Log)
 	}
 	if c.Network != "none" || !c.ReadOnly || !c.Hardened || !c.DropAllCaps || c.Memory != 32<<20 || c.Pids != 100 || c.NanoCPUs != 5e8 {
 		t.Fatalf("container not locked down: %+v", c)
 	}
-	if c.Labels[runtime.LabelMemory] != "33554432" || c.Labels[runtime.LabelRole] != RolePlugin {
+	if c.Labels[runtime.LabelMemory] != "33554432" || c.Labels[runtime.LabelRole] != runtime.RolePlugin {
 		t.Fatalf("labels %v", c.Labels)
 	}
 	if len(c.Mounts) < 2 || !c.Mounts[0].ReadOnly || c.Mounts[0].Target != "/run/clowdr" || c.Mounts[1].ReadOnly || c.Mounts[1].Target != "/run/clowdr/sock" {
@@ -179,7 +179,7 @@ func TestEgressGrantGivesANetwork(t *testing.T) {
 	if _, err := h.Install(context.Background(), store.Plugin{Name: "mail", Image: "mail:1", Grants: []string{pluginsdk.CapEgress}, Memory: 16 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	if n := d.ByName[ContainerName("mail")].Config.Network; n != "bridge" {
+	if n := d.ByName[containerName("mail")].Config.Network; n != "bridge" {
 		t.Fatalf("network %q", n)
 	}
 }
@@ -191,7 +191,7 @@ func TestInstallRefusesWhatWasNotGranted(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "http:project, events:projects, which were not granted") {
 		t.Fatalf("err %v", err)
 	}
-	if _, ok := d.ByName[ContainerName("ota")]; ok {
+	if _, ok := d.ByName[containerName("ota")]; ok {
 		t.Fatal("refused plugin left running")
 	}
 	if _, err := st.Plugin("ota"); err == nil {
@@ -220,7 +220,7 @@ func TestFailedUpgradeStartsThePreviousVersion(t *testing.T) {
 	if _, err := h.Install(ctx, store.Plugin{Name: "ota", Image: "ota:broken", Grants: otaManifest.Capabilities, Memory: 1 << 20}); err == nil || !strings.Contains(err.Error(), "did not answer") {
 		t.Fatalf("err %v", err)
 	}
-	if img := d.ByName[ContainerName("ota")].Config.Image; img != "ota:1" {
+	if img := d.ByName[containerName("ota")].Config.Image; img != "ota:1" {
 		t.Fatalf("running %s", img)
 	}
 	if p, _ := st.Plugin("ota"); p.Image != "ota:1" {
@@ -312,7 +312,7 @@ func TestStartBringsInstalledPluginsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// clowdrd restarts; the container was stopped meanwhile.
-	d.ContainerStop(context.Background(), ContainerName("ota"), 0)
+	d.ContainerStop(context.Background(), containerName("ota"), 0)
 	h2 := &Host{Docker: d, Store: st, RunDir: h.RunDir, Wait: time.Second}
 	h2.Start(context.Background())
 	ls, err := h2.List(context.Background())
@@ -348,7 +348,7 @@ func TestManifestCheck(t *testing.T) {
 			t.Errorf("%+v: %v", c.m, err)
 		}
 	}
-	if err := CheckGrants([]string{"root"}); err == nil {
+	if err := checkGrants([]string{"root"}); err == nil {
 		t.Error("unknown grant passed")
 	}
 }

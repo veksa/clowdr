@@ -79,19 +79,17 @@ const (
 	startWait = 30 * time.Second
 	// stopGrace is how long a plugin has to exit after SIGTERM.
 	stopGrace = 10 * time.Second
-	// RolePlugin is the container role of a plugin.
-	RolePlugin = "plugin"
 )
 
-// ContainerName is the container of plugin name.
-func ContainerName(name string) string { return "clowdr-plugin-" + name }
+// containerName is the container of plugin name.
+func containerName(name string) string { return "clowdr-plugin-" + name }
 
 // VolumeName is the data volume of plugin name.
 func VolumeName(name string) string { return "clowdr-plugin-" + name }
 
 // pluginLabels mark the container and the volume of plugin name.
 func pluginLabels(name string) map[string]string {
-	return map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: name}
+	return map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: runtime.RolePlugin, runtime.LabelPlugin: name}
 }
 
 // ImageRepo is the repository of the server's registry that holds private plugin images:
@@ -118,7 +116,7 @@ type Host struct {
 	// releases when zero (build.go).
 	Releases release.Source
 	// BinDir holds the official plugins' binaries of a clowdrd that is not a release;
-	// DefaultBinDir when empty.
+	// defaultBinDir when empty.
 	BinDir string
 	// TempDir is where official plugins' binaries are downloaded to build their images: on the
 	// disk, not /tmp (often a small tmpfs, or noexec), and only root's. The system's when empty.
@@ -201,7 +199,7 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 		return pluginsdk.Manifest{}, err
 	}
 	p = fillFromImage(p, img)
-	if err := CheckGrants(p.Grants); err != nil {
+	if err := checkGrants(p.Grants); err != nil {
 		return pluginsdk.Manifest{}, err
 	}
 	if p.Memory <= 0 {
@@ -319,7 +317,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		lim = h.Limits()
 	}
 	id, err := h.Docker.ContainerCreate(ctx, runtime.ContainerConfig{
-		Name:              ContainerName(p.Name),
+		Name:              containerName(p.Name),
 		Image:             p.ImageID,
 		Env:               env,
 		Labels:            cfgLabels,
@@ -444,7 +442,7 @@ func (h *Host) remove(ctx context.Context, name string) error {
 	delete(h.running, name)
 	h.mu.Unlock()
 	h.closeHost(name)
-	c := ContainerName(name)
+	c := containerName(name)
 	if _, err := h.Docker.ContainerInspect(ctx, c); errors.Is(err, runtime.ErrNotFound) {
 		return nil
 	} else if err != nil {
@@ -535,7 +533,7 @@ func (h *Host) Start(ctx context.Context) {
 
 // ensure starts the container of p unless it already runs its image, then connects.
 func (h *Host) ensure(ctx context.Context, p store.Plugin) error {
-	ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name))
+	ci, err := h.Docker.ContainerInspect(ctx, containerName(p.Name))
 	if err == nil && ci.Config.Image == p.ImageID && ci.Config.Labels[labelLayout] == layout {
 		if _, _, err := h.pluginDirs(p.Name); err != nil {
 			return err
@@ -544,7 +542,7 @@ func (h *Host) ensure(ctx context.Context, p store.Plugin) error {
 			return err
 		}
 		if !ci.State.Running {
-			if err := h.Docker.ContainerStart(ctx, ContainerName(p.Name)); err != nil {
+			if err := h.Docker.ContainerStart(ctx, containerName(p.Name)); err != nil {
 				return err
 			}
 		}
@@ -596,7 +594,7 @@ func (h *Host) List(ctx context.Context) ([]Status, error) {
 			continue
 		}
 		st := Status{Name: p.Name, Version: p.Version, Image: p.Image, Grants: p.Grants, Memory: p.Memory, Reserve: p.Counted(), Updated: p.Updated, State: "down", Outdated: h.outdated(p)}
-		if ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name)); err == nil {
+		if ci, err := h.Docker.ContainerInspect(ctx, containerName(p.Name)); err == nil {
 			st.Restarts = ci.RestartCount
 			if ci.State.Running && !ci.State.Restarting && h.instance(p.Name) != nil {
 				st.State = "running"
@@ -625,7 +623,7 @@ func (h *Host) Logs(ctx context.Context, name string, follow bool, tail string) 
 	if _, err := h.Store.Plugin(name); err != nil {
 		return nil, err
 	}
-	return h.Docker.ContainerLogs(ctx, ContainerName(name), follow, tail, time.Time{})
+	return h.Docker.ContainerLogs(ctx, containerName(name), follow, tail, time.Time{})
 }
 
 // Installed lists the installed plugins, running, sleeping or down (one that is down answers
@@ -726,8 +724,8 @@ func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir 
 	h.mu.Lock()
 	delete(h.running, name)
 	h.mu.Unlock()
-	if _, err := h.Docker.ContainerInspect(ctx, ContainerName(name)); err == nil {
-		h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace)
+	if _, err := h.Docker.ContainerInspect(ctx, containerName(name)); err == nil {
+		h.Docker.ContainerStop(ctx, containerName(name), stopGrace)
 	}
 	seeding := filepath.Join(v.Mountpoint, seedingFile)
 	if err := os.WriteFile(seeding, nil, 0o644); err != nil {

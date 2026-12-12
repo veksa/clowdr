@@ -837,7 +837,7 @@ func (e *Engine) startContainer(ctx context.Context, project string, s spec.Serv
 		runtime.LabelService: s.Name,
 		runtime.LabelRelease: fmt.Sprint(release),
 		runtime.LabelReplica: fmt.Sprint(replica),
-		runtime.LabelRole:    "service",
+		runtime.LabelRole:    runtime.RoleService,
 		runtime.LabelMemory:  fmt.Sprint(s.Memory),
 	}
 	var mounts []runtime.Mount

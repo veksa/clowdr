@@ -44,7 +44,7 @@ func TestOnDemandPluginSleepsAndWakes(t *testing.T) {
 	in.used = time.Now().Add(-2 * idleAfter)
 	in.mu.Unlock()
 	h.sleepIdle(ctx)
-	if state() != "sleeping" || d.ByName[ContainerName("reg")].Running {
+	if state() != "sleeping" || d.ByName[containerName("reg")].Running {
 		t.Fatalf("an idle plugin did not sleep: %s", state())
 	}
 	if rs := h.Installed(); len(rs) != 1 {

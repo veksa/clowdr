@@ -84,7 +84,7 @@ func TestUpgradeOfAnOfficialPlugin(t *testing.T) {
 	if _, err := h.Upgrade(ctx, "telegram", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "v0.11.0") {
+	if p, _ := st.Plugin("telegram"); p.Image != officialImage("telegram", "v0.11.0") {
 		t.Fatalf("not moved: %+v", p)
 	}
 }
@@ -135,7 +135,7 @@ func TestInstallOutlivesItsCaller(t *testing.T) {
 	if _, err := h.Install(ctx, store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: otaManifest.Capabilities, Memory: 24 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := st.Plugin("ota"); err != nil || p.Version != "1.0.0" || !d.ByName[ContainerName("ota")].Running {
+	if p, err := st.Plugin("ota"); err != nil || p.Version != "1.0.0" || !d.ByName[containerName("ota")].Running {
 		t.Fatalf("%+v %v", p, err)
 	}
 }

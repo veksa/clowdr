@@ -63,8 +63,8 @@ func checkMount(m string) error {
 	return nil
 }
 
-// CheckGrants refuses a capability clowdrd does not know.
-func CheckGrants(grants []string) error {
+// checkGrants refuses a capability clowdrd does not know.
+func checkGrants(grants []string) error {
 	for _, g := range grants {
 		if !slices.Contains(pluginsdk.Capabilities, g) {
 			return fmt.Errorf("unknown capability %q (known: %s)", g, strings.Join(pluginsdk.Capabilities, ", "))
