@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -507,32 +508,49 @@ func declared(name string, c config.InstallConf) (store.Plugin, error) {
 // not installed as declared, and returns how many failed. One that fails is logged; platform
 // status lists it as missing.
 func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) (failed int) {
-	decl := plat.DeclaredPlugins()
-	// An official plugin platform.yml configures (npm, analytics) that is installed without an
-	// install: entry gets platform.yml's config too, so a change there reaches it.
-	if ps, err := plugins.Store.Plugins(); err == nil {
-		for _, p := range ps {
-			c, ok := plat.OfficialConfig(p.Name)
-			if _, isDecl := decl[p.Name]; ok && p.Official && !isDecl {
-				c.Env = maps.Clone(p.Env)
-				delete(c.Env, pluginsdk.EnvConfig)
-				if c.Memory == 0 {
-					c.Memory = config.Bytes(p.Memory)
-				}
-				decl[p.Name] = c
-			}
-		}
+	installed, err := plugins.Store.Plugins()
+	if err != nil {
+		log.Error("plugins declared in platform.yml", "err", err)
+		return 1
 	}
-	for name, c := range decl {
-		p, err := declared(name, c)
-		if err != nil {
-			log.Error("plugin declared in platform.yml", "plugin", name, "err", err)
-			continue // the same next time: platform.yml must change
-		}
+	ps, errs := wantedPlugins(plat, installed)
+	for name, err := range errs {
+		log.Error("plugin declared in platform.yml", "plugin", name, "err", err) // the same next time: platform.yml must change
+	}
+	for _, p := range ps {
 		if err := plugins.Ensure(ctx, p); err != nil {
-			log.Error("plugin declared in platform.yml did not install", "plugin", name, "err", err)
+			log.Error("plugin declared in platform.yml did not install", "plugin", p.Name, "err", err)
 			failed++
 		}
 	}
 	return failed
+}
+
+// wantedPlugins are the plugins platform.yml declares, as they should be installed, by name,
+// and the declarations that cannot be. An official plugin platform.yml configures (npm,
+// analytics) that is installed without an install: entry gets platform.yml's config too, so a
+// change there reaches it; it keeps its other environment and its memory.
+func wantedPlugins(plat *config.Platform, installed []store.Plugin) (ps []store.Plugin, errs map[string]error) {
+	decl := plat.DeclaredPlugins()
+	for _, p := range installed {
+		c, ok := plat.OfficialConfig(p.Name)
+		if _, entry := plat.Install[p.Name]; ok && p.Official && !entry {
+			c.Env = maps.Clone(p.Env)
+			delete(c.Env, pluginsdk.EnvConfig)
+			if c.Memory == 0 {
+				c.Memory = config.Bytes(p.Memory)
+			}
+			decl[p.Name] = c
+		}
+	}
+	errs = map[string]error{}
+	for _, name := range slices.Sorted(maps.Keys(decl)) {
+		p, err := declared(name, decl[name])
+		if err != nil {
+			errs[name] = err
+			continue
+		}
+		ps = append(ps, p)
+	}
+	return ps, errs
 }
