@@ -150,7 +150,10 @@ func (h *Host) officialBinary(ctx context.Context, name string) (string, func(),
 	if _, ok := sums.Of(file); !ok {
 		return "", nil, fmt.Errorf("there is no official plugin %s: release %s has no %s", name, tag, file)
 	}
-	dir, err := os.MkdirTemp("", "clowdr-plugin-")
+	if err := os.MkdirAll(h.tempDir(), 0o700); err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp(h.tempDir(), tempPrefix)
 	if err != nil {
 		return "", nil, err
 	}
@@ -163,10 +166,6 @@ func (h *Host) officialBinary(ctx context.Context, name string) (string, func(),
 			err = cerr
 		}
 	}
-	// the manifest is read as nobody, who has to reach the binary
-	if err == nil {
-		err = os.Chmod(dir, 0o755)
-	}
 	if err != nil {
 		done()
 		return "", nil, fmt.Errorf("plugin %s of release %s: %w", name, tag, err)
@@ -174,12 +173,45 @@ func (h *Host) officialBinary(ctx context.Context, name string) (string, func(),
 	return path, done, nil
 }
 
+// tempPrefix starts the folders officialBinary makes in TempDir.
+const tempPrefix = "plugin-"
+
+func (h *Host) tempDir() string {
+	if h.TempDir != "" {
+		return h.TempDir
+	}
+	return os.TempDir()
+}
+
+// cleanTemp removes what a build that clowdrd did not finish (it stopped) left in TempDir.
+func (h *Host) cleanTemp() {
+	if h.TempDir == "" {
+		return
+	}
+	es, _ := os.ReadDir(h.TempDir)
+	for _, e := range es {
+		if strings.HasPrefix(e.Name(), tempPrefix) {
+			os.RemoveAll(filepath.Join(h.TempDir, e.Name()))
+		}
+	}
+}
+
 // readManifest runs the plugin's binary with the argument "manifest", as nobody when clowdrd
-// is root, with nothing of clowdrd's environment.
+// is root, with nothing of clowdrd's environment. On Linux it runs the file clowdrd opened,
+// through /proc/self/fd: nobody need not reach the folder it is in.
 var readManifest = func(ctx context.Context, path string) (pluginsdk.Manifest, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "manifest")
+	if goruntime.GOOS == "linux" {
+		f, err := os.Open(path)
+		if err != nil {
+			return pluginsdk.Manifest{}, err
+		}
+		defer f.Close()
+		cmd.ExtraFiles = []*os.File{f} // fd 3 in the child
+		cmd.Path = "/proc/self/fd/3"
+	}
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	if os.Geteuid() == 0 {

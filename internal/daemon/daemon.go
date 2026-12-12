@@ -117,7 +117,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	// Server plugins (docs/plugin-host.md): containers of their own, started below once nginx
 	// runs; nothing else waits for them. Those that follow a kind of lines (the analytics
 	// plugin) get them as they are stored.
-	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version,
+	plugins := &plugin.Host{Docker: docker, Store: st, Log: log, Dev: o.PluginDev, Version: o.Version, TempDir: filepath.Join(o.StateDir, "tmp"),
 		Limits: func() plugin.Limits { return plugin.Limits{Pids: current.Limits.Pids, CPUs: current.Limits.CPUs} },
 		Domain: func() string { return current.Domain }}
 	onLine := func(k logs.Key, l logs.Line) {

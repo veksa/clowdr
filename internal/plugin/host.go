@@ -113,6 +113,9 @@ type Host struct {
 	// BinDir holds the official plugins' binaries of a clowdrd that is not a release;
 	// DefaultBinDir when empty.
 	BinDir string
+	// TempDir is where official plugins' binaries are downloaded to build their images: on the
+	// disk, not /tmp (often a small tmpfs, or noexec), and only root's. The system's when empty.
+	TempDir string
 
 	mu      sync.Mutex
 	running map[string]*instance
@@ -468,6 +471,7 @@ func (h *Host) Start(ctx context.Context) {
 	if err != nil {
 		h.log().Error("plugins", "err", err)
 	}
+	h.cleanTemp()
 	defer h.followVersion(ctx, ps)
 	for _, p := range ps {
 		if _, dev := h.Dev[p.Name]; dev {

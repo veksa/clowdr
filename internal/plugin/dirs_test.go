@@ -166,3 +166,29 @@ func TestGiveAwayKeepsSharedFilesRoots(t *testing.T) {
 		t.Fatalf("a file of its own: uid %d", st.Uid)
 	}
 }
+
+// TestManifestOfABinaryNobodyCannotReach: clowdrd downloads into a folder only root reaches and
+// runs the binary as nobody through the file it opened.
+func TestManifestOfABinaryNobodyCannotReach(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("needs root on linux")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "only-root")
+	os.Mkdir(dir, 0o700)
+	bin := filepath.Join(dir, "clowdr-plugin-telegram")
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m, err := readManifest(context.Background(), bin)
+	if err != nil || m.Name != "telegram" {
+		t.Fatalf("%+v %v", m, err)
+	}
+}
