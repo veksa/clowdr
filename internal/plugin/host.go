@@ -62,12 +62,14 @@ type Limits struct {
 }
 
 const (
-	// DefaultRunDir holds one folder per plugin with its socket, mounted at /run/clowdr.
+	// DefaultRunDir holds one folder per plugin (dirs.go), only root's.
 	DefaultRunDir = "/run/clowdr-plugins"
-	// socketName is the socket a plugin serves on, inside its folder.
+	// socketName is the socket a plugin serves on, in the folder it may write.
 	socketName = "plugin.sock"
-	// socketInside is where the plugin finds its folder.
+	// socketInside is where the plugin finds its folder, read-only, with the host API's socket;
+	// sockInside, in it, is the folder it writes its own socket to.
 	socketInside = "/run/clowdr"
+	sockInside   = socketInside + "/" + sockDirName
 	// dataInside is where a plugin's volume is mounted.
 	dataInside = "/data"
 	// startWait is how long a started plugin has to answer its manifest.
@@ -156,7 +158,7 @@ func (h *Host) socket(name string) string {
 	if s, ok := h.Dev[name]; ok {
 		return s
 	}
-	return filepath.Join(h.runDir(), name, socketName)
+	return filepath.Join(h.runDir(), name, sockDirName, socketName)
 }
 
 func (h *Host) wait() time.Duration {
@@ -237,18 +239,12 @@ func (h *Host) image(ctx context.Context, ref string) (runtime.ImageInspect, err
 
 // start creates and starts the container of p and waits for its manifest.
 func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, error) {
-	dir := filepath.Join(h.runDir(), p.Name)
-	if err := os.MkdirAll(h.runDir(), 0o711); err != nil {
+	dir, sockDir, err := h.pluginDirs(p.Name)
+	if err != nil {
 		return pluginsdk.Manifest{}, err
 	}
-	// The plugin runs as whatever user its image says: it must be able to create its socket.
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		return pluginsdk.Manifest{}, err
-	}
-	if err := os.Chmod(dir, 0o777); err != nil {
-		return pluginsdk.Manifest{}, err
-	}
-	os.Remove(filepath.Join(dir, socketName))
+	os.Remove(filepath.Join(sockDir, socketName))
+	os.Remove(filepath.Join(dir, socketName)) // where an older clowdrd had it
 	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: p.Name}
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(p.Name), labels); err != nil {
 		return pluginsdk.Manifest{}, err
@@ -258,7 +254,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	}
 	env := []string{
 		pluginsdk.EnvPlugin + "=" + p.Name,
-		pluginsdk.EnvSocket + "=" + socketInside + "/" + socketName,
+		pluginsdk.EnvSocket + "=" + sockInside + "/" + socketName,
 		pluginsdk.EnvHost + "=" + socketInside + "/" + hostSocketName,
 		pluginsdk.EnvData + "=" + dataInside,
 	}
@@ -273,7 +269,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	for _, k := range keys {
 		env = append(env, k+"="+p.Env[k])
 	}
-	cfgLabels := map[string]string{runtime.LabelMemory: fmt.Sprint(p.Counted())}
+	cfgLabels := map[string]string{runtime.LabelMemory: fmt.Sprint(p.Counted()), labelLayout: layout}
 	for k, v := range labels {
 		cfgLabels[k] = v
 	}
@@ -295,7 +291,8 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		Restart:           "unless-stopped",
 		Network:           network,
 		Mounts: []runtime.Mount{
-			{Type: "bind", Source: dir, Target: socketInside},
+			{Type: "bind", Source: dir, Target: socketInside, ReadOnly: true},
+			{Type: "bind", Source: sockDir, Target: sockInside},
 			{Type: "volume", Source: VolumeName(p.Name), Target: dataInside},
 		},
 		ReadOnly: true,
@@ -371,7 +368,7 @@ func (in *instance) fetchManifest(ctx context.Context) (pluginsdk.Manifest, erro
 func unixClient(sock string) *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			return dialSocket(ctx, sock)
 		},
 		MaxIdleConns:    4,
 		IdleConnTimeout: time.Minute,
@@ -473,7 +470,10 @@ func (h *Host) Start(ctx context.Context) {
 // ensure starts the container of p unless it already runs its image, then connects.
 func (h *Host) ensure(ctx context.Context, p store.Plugin) error {
 	ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name))
-	if err == nil && ci.Config.Image == p.ImageID {
+	if err == nil && ci.Config.Image == p.ImageID && ci.Config.Labels[labelLayout] == layout {
+		if _, _, err := h.pluginDirs(p.Name); err != nil {
+			return err
+		}
 		if err := h.listenHost(p.Name, h.hostSocket(p.Name)); err != nil {
 			return err
 		}

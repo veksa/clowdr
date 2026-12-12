@@ -102,7 +102,7 @@ Every command is for the admin token.
 | | |
 |---|---|
 | name, volume | `clowdr-plugin-<name>` |
-| socket | `/run/clowdr/plugin.sock` (`$CLOWDR_SOCKET`); the plugin creates it |
+| socket | `/run/clowdr/sock/plugin.sock` (`$CLOWDR_SOCKET`); the plugin creates it, in the one folder of `/run/clowdr` it may write to |
 | data | `/data` (`$CLOWDR_DATA`), a volume that survives upgrades. Docker gives a new volume the owner of the image's `/data`: an image that runs as another user than root has `/data` owned by that user (`COPY --chown=65534:65534 data /data`) |
 | root file system | read-only; `/tmp` is a 16 MB tmpfs |
 | limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no `NET_RAW`, `no-new-privileges` |
@@ -126,7 +126,9 @@ second it takes to start. A stopped plugin counts nothing against the server; `c
 ls` shows it as `sleeping`. npm, telegram and indexnow are on demand; analytics, which follows
 the streams, is not. In Go: `pluginsdk.Plugin{OnDemand: true}`.
 
-On the host, the socket folder is `/run/clowdr-plugins/<name>`.
+On the host, the plugin's folder is `/run/clowdr-plugins/<name>`, in a folder only root reaches,
+so no local user talks to a plugin or acts as one. The plugin writes only to its `sock/`, and
+clowdrd connects to `plugin.sock` without following a link put there instead.
 
 ## Writing a plugin
 

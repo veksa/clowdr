@@ -86,7 +86,7 @@ func (d *docker) ContainerStart(ctx context.Context, id string) error {
 	}
 	var dir string
 	for _, m := range c.Config.Mounts {
-		if m.Target == socketInside {
+		if m.Target == sockInside {
 			dir = m.Source
 		}
 	}
@@ -154,7 +154,10 @@ func TestInstallRunsTheImageLockedDown(t *testing.T) {
 	if c.Labels[runtime.LabelMemory] != "33554432" || c.Labels[runtime.LabelRole] != RolePlugin {
 		t.Fatalf("labels %v", c.Labels)
 	}
-	if strings.Join(c.Env, " ") != "CLOWDR_PLUGIN=ota CLOWDR_SOCKET=/run/clowdr/plugin.sock CLOWDR_HOST=/run/clowdr/host.sock CLOWDR_DATA=/data A=1 B=2" {
+	if len(c.Mounts) < 2 || !c.Mounts[0].ReadOnly || c.Mounts[0].Target != "/run/clowdr" || c.Mounts[1].ReadOnly || c.Mounts[1].Target != "/run/clowdr/sock" {
+		t.Fatalf("the plugin may write to more than its socket folder: %+v", c.Mounts)
+	}
+	if strings.Join(c.Env, " ") != "CLOWDR_PLUGIN=ota CLOWDR_SOCKET=/run/clowdr/sock/plugin.sock CLOWDR_HOST=/run/clowdr/host.sock CLOWDR_DATA=/data A=1 B=2" {
 		t.Fatalf("env %v", c.Env)
 	}
 	p, err := st.Plugin("ota")
