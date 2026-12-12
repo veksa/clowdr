@@ -702,6 +702,18 @@ func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir 
 	if v.Mountpoint == "" {
 		return false, fmt.Errorf("volume %s has no folder on this host", VolumeName(name))
 	}
+	if _, err := os.Lstat(filepath.Join(v.Mountpoint, seededFile)); err == nil {
+		return false, nil // filled once: the plugin keeps running on it
+	}
+	// the plugin is stopped before its volume is looked at: it must not change what is checked
+	h.mu.Lock()
+	delete(h.running, name)
+	h.mu.Unlock()
+	if _, err := h.Docker.ContainerInspect(ctx, containerName(name)); err == nil {
+		if err := h.Docker.ContainerStop(ctx, containerName(name), stopGrace); err != nil {
+			return false, fmt.Errorf("stop plugin %s to fill its volume: %w", name, err)
+		}
+	}
 	es, err := os.ReadDir(v.Mountpoint)
 	if err != nil {
 		return false, err
@@ -722,17 +734,20 @@ func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir 
 	case len(names) > 0:
 		return false, fmt.Errorf("%w in volume %s", ErrOwnData, VolumeName(name))
 	}
-	h.mu.Lock()
-	delete(h.running, name)
-	h.mu.Unlock()
-	if _, err := h.Docker.ContainerInspect(ctx, containerName(name)); err == nil {
-		h.Docker.ContainerStop(ctx, containerName(name), stopGrace)
-	}
 	seeding := filepath.Join(v.Mountpoint, seedingFile)
 	if err := os.WriteFile(seeding, nil, 0o644); err != nil {
 		return false, err
 	}
 	if err := fn(v.Mountpoint); err != nil {
+		// what it wrote goes at once, not at the next try: a copy that filled the disk must
+		// not keep it full until then. The marker stays, so the next try starts over.
+		if es, rerr := os.ReadDir(v.Mountpoint); rerr == nil {
+			for _, e := range es {
+				if e.Name() != seedingFile {
+					os.RemoveAll(filepath.Join(v.Mountpoint, e.Name()))
+				}
+			}
+		}
 		return false, err
 	}
 	if err := giveAway(v.Mountpoint, uid, gid); err != nil {

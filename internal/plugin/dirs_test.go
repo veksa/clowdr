@@ -128,6 +128,19 @@ func TestSeedFillsAVolumeOnce(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(third, seedingFile)); err == nil {
 		t.Fatal("still marked as being filled")
 	}
+
+	// a fill that fails (a full disk) leaves nothing of it behind, only the mark to start over
+	fourth := filepath.Join(d.VolumeRoot, VolumeName("fourth"))
+	full := func(dir string) error {
+		write(dir)
+		return errors.New("no space left on device")
+	}
+	if _, err := h.Seed(ctx, "fourth", 65534, 65534, full); err == nil {
+		t.Fatal("a failed fill succeeded")
+	}
+	if es, _ := os.ReadDir(fourth); len(es) != 1 || es[0].Name() != seedingFile {
+		t.Fatalf("left after a failed fill: %v", es)
+	}
 }
 
 func TestLinkedTellsASharedFile(t *testing.T) {
