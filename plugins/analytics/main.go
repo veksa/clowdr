@@ -29,12 +29,7 @@ func main() {
 	lg := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	streams := &analytics.HostLogs{Host: &pluginsdk.Host{}, Log: lg}
 	m := &analytics.Manager{Dir: filepath.Join(pluginsdk.DataDir(), "analytics"), Log: lg, Logs: streams,
-		Retention: func() time.Duration {
-			if cfg.Retention > 0 {
-				return cfg.Retention.D()
-			}
-			return 35 * 24 * time.Hour
-		},
+		Retention: func() time.Duration { return cfg.Retention.D() }, // 0: the manager's default
 		RollupCache: func() int64 {
 			if cfg.RollupCache > 0 {
 				return int64(cfg.RollupCache)
@@ -45,7 +40,7 @@ func main() {
 	p := analytics.Plugin(m, version)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if len(os.Args) == 1 { // not "manifest", which needs no state
+	if !pluginsdk.PrintsManifest() {
 		if err := pluginsdk.Config(&cfg); err != nil {
 			log.Fatalf("%s: %v", pluginsdk.EnvConfig, err)
 		}

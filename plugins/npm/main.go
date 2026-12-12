@@ -33,7 +33,7 @@ func main() {
 	p := npm.Plugin(h, version)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if len(os.Args) == 1 { // not "manifest", which needs no state
+	if !pluginsdk.PrintsManifest() {
 		if err := pluginsdk.Config(&cfg); err != nil {
 			log.Fatalf("%s: %v", pluginsdk.EnvConfig, err)
 		}

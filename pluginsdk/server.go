@@ -154,8 +154,11 @@ func serveUnder(w http.ResponseWriter, r *http.Request, h http.Handler, prefix s
 // requests finish for up to 10 seconds. Run with the single argument "manifest", it prints the
 // manifest instead (a build puts it into the image's LabelManifest).
 func (p *Plugin) ListenAndServe(ctx context.Context) error {
-	if len(os.Args) == 2 && os.Args[1] == "manifest" {
+	if PrintsManifest() {
 		return json.NewEncoder(os.Stdout).Encode(p.Manifest())
+	}
+	if len(os.Args) > 1 {
+		return fmt.Errorf("unknown arguments %q: a plugin takes none, or manifest", os.Args[1:])
 	}
 	sock := os.Getenv(EnvSocket)
 	if sock == "" {
@@ -163,6 +166,10 @@ func (p *Plugin) ListenAndServe(ctx context.Context) error {
 	}
 	return p.Serve(ctx, sock)
 }
+
+// PrintsManifest tells whether the program was run to print its manifest (the argument
+// "manifest"), which needs none of the plugin's state or settings: open them only when not.
+func PrintsManifest() bool { return len(os.Args) == 2 && os.Args[1] == "manifest" }
 
 // Serve serves the plugin on the unix socket at path until ctx ends (clowdrd --plugin-dev
 // <name>=<path> during development).
