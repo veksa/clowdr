@@ -152,3 +152,15 @@ checks for room is its reserve, and nothing while it sleeps:
 Measured on Docker 29 (arm64), RSS of the container at rest. A woken plugin runs for 10 minutes
 after its last call. Each running container also has its containerd shim, a few MB outside the
 container.
+
+## Rolling back to 0.9.x
+
+clowdrd 0.9.x has no plugins. Before installing it again:
+
+- Take out of `platform.yml` what it refuses: `install:`, and `npm.marketplace` (write it as
+  `plugins:` again, which both read).
+- Its plugin containers keep running, unknown to it, and keep their memory: remove them with
+  `docker ps -q --filter label=clowdr.role=plugin | xargs -r docker rm -f`. Their volumes stay
+  (`clowdr-plugin-<name>`) for the next upgrade, which finds the data in them.
+- 0.9.x serves the npm registry and analytics from its own copy, as it was at the upgrade: what
+  was published or indexed since is in the plugins' volumes only, and comes back with them.
