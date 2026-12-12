@@ -22,12 +22,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 
+	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/pluginsdk"
 	// the image is the binary alone: the roots to check api.indexnow.org come with it
 	_ "golang.org/x/crypto/x509roots/fallback"
@@ -48,8 +48,6 @@ type config struct {
 	Host string `json:"host"`
 }
 
-var keyRe = regexp.MustCompile(`^[A-Za-z0-9-]{8,128}$`)
-
 // resolve resolves a service's block: where to submit. ok is false when the service has no domain
 // in this env, so there is nothing to submit.
 func resolve(s pluginsdk.Service) (Site, bool, error) {
@@ -62,7 +60,7 @@ func resolve(s pluginsdk.Service) (Site, bool, error) {
 	if c.Key == "" {
 		return Site{}, false, fmt.Errorf("key is required, for example %s (it is public, any random string will do)", newKey())
 	}
-	if !keyRe.MatchString(c.Key) {
+	if !spec.ValidIndexNowKey(c.Key) {
 		return Site{}, false, errors.New("key must be 8 to 128 letters, digits or '-'")
 	}
 	if c.Sitemap == "" {
@@ -170,7 +168,7 @@ func (k *keys) save() error {
 func (k *keys) serveKey(w http.ResponseWriter, r *http.Request) {
 	key, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".txt")
 	project := pluginsdk.Project(r)
-	if !ok || project == "" || !keyRe.MatchString(key) || !k.has(project, key) {
+	if !ok || project == "" || !spec.ValidIndexNowKey(key) || !k.has(project, key) {
 		http.NotFound(w, r)
 		return
 	}
