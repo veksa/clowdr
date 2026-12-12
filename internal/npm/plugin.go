@@ -13,7 +13,6 @@ const sweepEvery = 10 * time.Minute
 // Plugin is the npm plugin of version around h (plugins/npm): the registry and marketplace on
 // the mounts /npm/ and /plugins/, the token and audit routes as its admin routes.
 func Plugin(h *Handler, version string) *pluginsdk.Plugin {
-	BehindHost = true
 	return &pluginsdk.Plugin{Name: "npm", Version: version,
 		Description: "private npm registry at /npm/ and the Claude Code plugin marketplace at /plugins/",
 		Public:      h, Admin: h.AdminHandler(), Mounts: []string{"/npm/", "/plugins/"}, Memory: 192 << 20, Reserve: 16 << 20, OnDemand: true}

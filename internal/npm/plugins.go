@@ -760,7 +760,7 @@ func (h *Handler) domain() string {
 // server reached on another port than 443 (behind a port mapping) gets links that work there.
 // Without a domain, it is what the client used.
 func (c *call) pluginsBase() (base, host string) {
-	reqBase := BaseURL(c.r)
+	reqBase := baseURL(c.r)
 	reqHost := strings.TrimPrefix(strings.TrimPrefix(reqBase, "https://"), "http://")
 	d := c.h.domain()
 	if d == "" {

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/veksa/clowdr/internal/config"
-	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/store"
 )
 
@@ -323,61 +322,60 @@ func TestPublishAndInstall(t *testing.T) {
 	mustStatus(t, e.do("GET", "/npm/-/ping", pub, nil), 200)
 }
 
-// A peer that is not nginx or the host itself cannot choose the URLs in documents or the
-// address in the audit log.
-func TestForwardedHeadersOnlyFromTrustedPeers(t *testing.T) {
+// The URLs in documents and the address in the audit log come from the headers the plugin
+// host sets (it ignores a client's own, TestSDKPluginBehindTheHost); a host or scheme that
+// does not look like one is not written into a document.
+func TestForwardedHeadersFromTheHost(t *testing.T) {
 	r := httptest.NewRequest("GET", "/npm/@a/b", nil)
 	r.Host = "deploy.example.com"
-	r.Header.Set("X-Forwarded-Host", "evil.example")
-	r.Header.Set("X-Forwarded-Proto", "https")
-	r.Header.Set("X-Forwarded-For", "10.9.9.9")
-	r.RemoteAddr = "203.0.113.7:4444"
-	if got := BaseURL(r); got != "http://deploy.example.com" {
-		t.Fatal(got)
-	}
-	if got := ClientAddr(r); got != "203.0.113.7" {
-		t.Fatal(got)
-	}
-	// Through the socket but not from the deploy host's location (an ACME location, say):
-	// the headers are the client's own and are ignored.
 	r.RemoteAddr = "@"
-	if got := BaseURL(r); got != "http://deploy.example.com" {
+	if got := baseURL(r); got != "http://deploy.example.com" {
 		t.Fatal(got)
 	}
-	if got := ClientAddr(r); got != "local" {
+	if got := clientAddr(r); got != "local" {
 		t.Fatal(got)
 	}
-	r.Header.Set(ingress.ViaHeader, ingress.ViaDeployHost)
-	if got := BaseURL(r); got != "https://evil.example" {
+	r.Header.Set("X-Forwarded-Host", "registry.example.com")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.Header.Set("X-Forwarded-For", "203.0.113.7")
+	if got := baseURL(r); got != "https://registry.example.com" {
 		t.Fatal(got)
 	}
-	if got := ClientAddr(r); got != "10.9.9.9" {
+	if got := clientAddr(r); got != "203.0.113.7" {
+		t.Fatal(got)
+	}
+	r.Header.Set("X-Forwarded-Host", "evil.example/<script>")
+	r.Header.Set("X-Forwarded-Proto", "javascript")
+	r.Header.Set("X-Forwarded-For", "not an address")
+	if got := baseURL(r); got != "http://deploy.example.com" {
+		t.Fatal(got)
+	}
+	if got := clientAddr(r); got != "local" {
 		t.Fatal(got)
 	}
 }
 
-// Failed logins sent with someone else's address in X-Forwarded-For, through a route that is
-// not the deploy host's, count against the sender's own bucket, not the victim's.
-func TestForgedAddressCannotLockOutOthers(t *testing.T) {
+// Failed logins count against the address the host names, not one of the others.
+func TestFailedLoginsCountPerAddress(t *testing.T) {
 	e := newEnv(t)
 	good := e.token("ci", "npm:read:@acme/*")
-	serve := func(token string, marked bool) int {
+	serve := func(token, addr string) int {
 		r := httptest.NewRequest("GET", "/npm/-/whoami", nil)
 		r.RemoteAddr = "@"
-		r.Header.Set("X-Forwarded-For", "198.51.100.77")
-		if marked {
-			r.Header.Set(ingress.ViaHeader, ingress.ViaDeployHost)
-		}
+		r.Header.Set("X-Forwarded-For", addr)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		e.h.ServeHTTP(w, r)
 		return w.Code
 	}
 	for i := 0; i < failMax+5; i++ {
-		serve("clwn_bad_bad", false)
+		serve("clwn_bad_bad", "198.51.100.66")
 	}
-	if got := serve(good, true); got != 200 {
-		t.Fatalf("the victim's address was locked out by forged headers: %d", got)
+	if got := serve(good, "198.51.100.77"); got != 200 {
+		t.Fatalf("another address was locked out: %d", got)
+	}
+	if got := serve(good, "198.51.100.66"); got == 200 {
+		t.Fatal("the address that kept failing was not locked out")
 	}
 }
 

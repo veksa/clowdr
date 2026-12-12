@@ -27,8 +27,8 @@ import (
 
 	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/config"
-	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/store"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // Handler serves /npm/.
@@ -135,7 +135,7 @@ func unauthorized(w http.ResponseWriter) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	addr := ClientAddr(r)
+	addr := clientAddr(r)
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/npm/")
 	plugins := false
 	if !ok {
@@ -307,59 +307,28 @@ func (h *Handler) authenticate(r *http.Request) (store.NPMToken, error) {
 	return auth.CheckNPM(h.Store, tokenFromRequest(r), h.now())
 }
 
-// BehindHost is set when the registry runs in the npm plugin: every request comes from clowdrd,
-// which sets the X-Forwarded-* headers itself.
-var BehindHost bool
-
-// trustedPeer reports whether the request's X-Forwarded-* headers are believed: behind the
-// plugin host, or when nginx's deploy-host location passed it (it sets them itself), or it came
-// from the host itself over loopback. Anything else through the socket, or a direct TLS connection on
-// :7443, cannot choose its own URLs or address.
-func trustedPeer(r *http.Request) bool {
-	if BehindHost {
-		return true
+// clientAddr is the address of the client, which the plugin host sets (pluginsdk.ClientIP).
+func clientAddr(r *http.Request) string {
+	if a := pluginsdk.ClientIP(r); net.ParseIP(a) != nil {
+		return a
 	}
-	if ingress.FromAPISocket(r) {
-		return ingress.FromDeployHost(r)
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// ClientAddr is the address of the client: X-Forwarded-For from nginx (which has already
-// applied trusted_proxies with real_ip) or the TCP peer.
-func ClientAddr(r *http.Request) string {
-	if trustedPeer(r) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if a := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(a) != nil {
-				return a
-			}
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return "local"
-	}
-	return host
+	return "local"
 }
 
 var hostRe = regexp.MustCompile(`^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$`)
 
-// BaseURL is the scheme and host clients used to reach the server, for absolute tarball URLs.
-func BaseURL(r *http.Request) string {
+// baseURL is the scheme and host clients used to reach the server, for absolute tarball URLs:
+// what the plugin host forwards, checked, since it ends up in documents.
+func baseURL(r *http.Request) string {
 	proto, host := "http", r.Host
-	if r.TLS != nil {
-		proto = "https"
+	if p := r.Header.Get("X-Forwarded-Proto"); p == "http" || p == "https" {
+		proto = p
 	}
-	if trustedPeer(r) {
-		if p := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); p == "http" || p == "https" {
-			proto = p
-		}
-		if fh := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); hostRe.MatchString(fh) {
-			host = fh
-		}
+	if fh := r.Header.Get("X-Forwarded-Host"); hostRe.MatchString(fh) {
+		host = fh
 	}
 	if !hostRe.MatchString(host) {
 		host = "localhost"
@@ -382,7 +351,7 @@ func (c *call) document(name string) {
 		return
 	}
 	abbreviated := strings.Contains(c.r.Header.Get("Accept"), mtAbbreviated)
-	base := BaseURL(c.r) + "/npm/"
+	base := baseURL(c.r) + "/npm/"
 	tags := liveTags(p.DistTags, live)
 	latest := latestOf(tags, live)
 

@@ -127,6 +127,14 @@ func TestSDKPluginBehindTheHost(t *testing.T) {
 	if got := call(r, Call{Plugin: "ota", Kind: pluginsdk.RoutePublic, Prefix: "/x/ota"}); got != "/assets/a%2Fb https://deploy.example.com/x/ota  203.0.113.7" {
 		t.Fatalf("public: %q", got)
 	}
+	// headers a client sent itself, not through nginx's deploy host or a plugin route, do not
+	// reach the plugin: it sees the address and host the host saw
+	r.Header.Set("X-Forwarded-For", "198.51.100.77")
+	r.Header.Set("X-Forwarded-Host", "evil.example")
+	r.Header.Set("X-Forwarded-Proto", "http")
+	if got := call(r, Call{Plugin: "ota", Kind: pluginsdk.RoutePublic, Prefix: "/x/ota"}); got != "/assets/a%2Fb https://deploy.example.com/x/ota  203.0.113.7" {
+		t.Fatalf("forged forwarding headers: %q", got)
+	}
 	r = httptest.NewRequest("POST", "/v1/projects/shop/x/ota/publish", nil)
 	if got := call(r, Call{Plugin: "ota", Kind: pluginsdk.RouteProject, Prefix: "/v1/projects/shop/x/ota", Project: "shop", Env: "prod"}); got != "/publish shop prod" {
 		t.Fatalf("project: %q", got)
