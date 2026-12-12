@@ -25,9 +25,6 @@ import (
 // rollback to an older clowdrd still serves it as it was before the move; what either side
 // writes after the move stays on that side.
 
-// pluginUser is the user the official plugins' images run as.
-const pluginUser = 65534
-
 // move is one plugin's data of an older clowdrd.
 type move struct {
 	plugin string
@@ -92,7 +89,7 @@ func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.
 		return err
 	}
 	log.Info("moving data of an older clowdrd into its plugin", "plugin", m.plugin)
-	seeded, err := plugins.Seed(ctx, m.plugin, pluginUser, pluginUser, m.seed)
+	seeded, err := plugins.Seed(ctx, m.plugin, plugin.OfficialUser, plugin.OfficialUser, m.seed)
 	if errors.Is(err, plugin.ErrOwnData) {
 		return fmt.Errorf("%w: it ran before the data moved and was not overwritten; to serve the older data instead, clowctl plugin rm %s --purge and restart clowdrd", err, m.plugin)
 	}

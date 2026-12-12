@@ -41,8 +41,8 @@ const DefaultBinDir = "/usr/local/lib/clowdr/plugins"
 // binaryInside is where the image has the plugin.
 const binaryInside = "/plugin"
 
-// nobody is the user an official plugin runs as.
-const nobody = 65534
+// OfficialUser is the user an official plugin runs as (nobody).
+const OfficialUser = 65534
 
 // LabelBinary is the label with the sha256 of the binary an official image was built from.
 const LabelBinary = "io.clowdr.binary"
@@ -215,7 +215,7 @@ var readManifest = func(ctx context.Context, path string) (pluginsdk.Manifest, e
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	if os.Geteuid() == 0 {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: nobody, Gid: nobody}}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: OfficialUser, Gid: OfficialUser}}
 	}
 	out, err := cmd.Output()
 	if err != nil {
@@ -256,7 +256,7 @@ func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path, sum strin
 		"architecture": goruntime.GOARCH,
 		"os":           "linux",
 		"config": map[string]any{
-			"User":       fmt.Sprintf("%d:%d", nobody, nobody),
+			"User":       fmt.Sprintf("%d:%d", OfficialUser, OfficialUser),
 			"Entrypoint": []string{binaryInside},
 			"Labels": map[string]string{
 				pluginsdk.LabelManifest:            string(mj),
@@ -303,7 +303,7 @@ func writeLayer(w io.Writer, path string) (int64, error) {
 	}
 	cw := &counter{w: w}
 	tw := tar.NewWriter(cw)
-	if err := tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Uid: nobody, Gid: nobody, ModTime: epoch, Typeflag: tar.TypeDir}); err != nil {
+	if err := tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Uid: OfficialUser, Gid: OfficialUser, ModTime: epoch, Typeflag: tar.TypeDir}); err != nil {
 		return 0, err
 	}
 	if err := tw.WriteHeader(&tar.Header{Name: strings.TrimPrefix(binaryInside, "/"), Mode: 0o755, Size: fi.Size(), ModTime: epoch, Typeflag: tar.TypeReg}); err != nil {

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -97,10 +98,17 @@ type keys struct {
 	m    map[string][]string
 }
 
+// loadKeys reads the keys the plugin served; a file it cannot read is logged and started over
+// (each deploy writes its key again).
 func loadKeys(path string) *keys {
 	k := &keys{path: path, m: map[string][]string{}}
-	if b, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(b, &k.m)
+	b, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(b, &k.m)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("indexnow: %s: %v; the keys start over, each deploy writes its own again", path, err)
+		k.m = map[string][]string{}
 	}
 	return k
 }

@@ -312,9 +312,8 @@ func (h *Handler) authenticate(r *http.Request) (store.NPMToken, error) {
 var BehindHost bool
 
 // trustedPeer reports whether the request's X-Forwarded-* headers are believed: behind the
-// plugin host, or when
-// nginx's deploy-host location passed it (it sets them itself), or it came from the host
-// itself over loopback. Anything else through the socket, or a direct TLS connection on
+// plugin host, or when nginx's deploy-host location passed it (it sets them itself), or it came
+// from the host itself over loopback. Anything else through the socket, or a direct TLS connection on
 // :7443, cannot choose its own URLs or address.
 func trustedPeer(r *http.Request) bool {
 	if BehindHost {

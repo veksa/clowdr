@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -119,5 +120,17 @@ func TestHooks(t *testing.T) {
 	call.Args = nil
 	if code := p.cli(ctx, call, &stdout, &stderr); code != 1 {
 		t.Fatalf("a refused submission exits with %d", code)
+	}
+}
+
+func TestLoadKeysStartsOverFromACorruptFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys.json")
+	os.WriteFile(path, []byte("{not json"), 0o600)
+	k := loadKeys(path)
+	if err := k.add("shop", "abcdefgh"); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadKeys(path).m["shop"]; len(got) != 1 || got[0] != "abcdefgh" {
+		t.Fatalf("%v", got)
 	}
 }
