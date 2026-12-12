@@ -3,8 +3,10 @@ package pluginsdk
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -58,5 +60,40 @@ func TestServeNeedsANameAndASocket(t *testing.T) {
 	t.Setenv(EnvData, "")
 	if DataDir() != "/data" {
 		t.Fatal(DataDir())
+	}
+}
+
+func TestListenAndServeRefusesUnknownArguments(t *testing.T) {
+	args := os.Args
+	defer func() { os.Args = args }()
+	os.Args = []string{"plugin", "foo"}
+	p := &Plugin{Name: "x", Version: "1"}
+	if err := p.ListenAndServe(context.Background()); err == nil || !strings.Contains(err.Error(), "foo") {
+		t.Fatalf("%v", err)
+	}
+	if printsManifest() {
+		t.Fatal("foo is not manifest")
+	}
+}
+
+// TestRunPrintsTheManifestWithoutSetup: printing the manifest opens nothing (an image build runs
+// it with no data folder); a wrong argument stops before setup too.
+func TestRunPrintsTheManifestWithoutSetup(t *testing.T) {
+	args, stdout := os.Args, os.Stdout
+	defer func() { os.Args, os.Stdout = args, stdout }()
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	setup := func(context.Context) error { t.Error("setup ran"); return nil }
+	p := &Plugin{Name: "x", Version: "1"}
+	os.Args = []string{"plugin", "manifest"}
+	err := p.run(setup)
+	w.Close()
+	out, _ := io.ReadAll(r)
+	if err != nil || !strings.Contains(string(out), `"name":"x"`) {
+		t.Fatalf("%v %s", err, out)
+	}
+	os.Args = []string{"plugin", "serve"}
+	if err := p.run(setup); err == nil || !strings.Contains(err.Error(), "serve") {
+		t.Fatalf("%v", err)
 	}
 }

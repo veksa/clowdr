@@ -157,12 +157,17 @@ func serveUnder(w http.ResponseWriter, r *http.Request, h http.Handler, prefix s
 // requests finish for up to 10 seconds. Run with the single argument "manifest", it prints the
 // manifest instead (a build puts it into the image's LabelManifest).
 func (p *Plugin) ListenAndServe(ctx context.Context) error {
-	if PrintsManifest() {
-		return json.NewEncoder(os.Stdout).Encode(p.Manifest())
+	if printsManifest() {
+		return p.printManifest()
 	}
 	if err := checkArgs(); err != nil {
 		return err
 	}
+	return p.serveEnv(ctx)
+}
+
+// serveEnv serves on the socket clowdrd gives in the environment.
+func (p *Plugin) serveEnv(ctx context.Context) error {
 	sock := os.Getenv(EnvSocket)
 	if sock == "" {
 		return errors.New(EnvSocket + " is not set: clowdrd starts a plugin with it")
@@ -170,13 +175,15 @@ func (p *Plugin) ListenAndServe(ctx context.Context) error {
 	return p.Serve(ctx, sock)
 }
 
-// PrintsManifest tells whether the program was run to print its manifest (the argument
-// "manifest"), which needs none of the plugin's state or settings: open them only when not.
-func PrintsManifest() bool { return len(os.Args) == 2 && os.Args[1] == "manifest" }
+func (p *Plugin) printManifest() error { return json.NewEncoder(os.Stdout).Encode(p.Manifest()) }
+
+// printsManifest tells whether the program was run to print its manifest (the argument
+// "manifest"), which needs none of the plugin's state or settings.
+func printsManifest() bool { return len(os.Args) == 2 && os.Args[1] == "manifest" }
 
 // checkArgs refuses arguments a plugin does not take: none, or manifest.
 func checkArgs() error {
-	if len(os.Args) > 1 && !PrintsManifest() {
+	if len(os.Args) > 1 && !printsManifest() {
 		return fmt.Errorf("unknown arguments %q: a plugin takes none, or manifest", os.Args[1:])
 	}
 	return nil
@@ -187,19 +194,26 @@ func checkArgs() error {
 // with ctx. Then the plugin serves until SIGTERM or SIGINT, and Run returns once running
 // requests are done, for the caller to close what setup opened. An error ends the program.
 func (p *Plugin) Run(setup func(ctx context.Context) error) {
+	if err := p.run(setup); err != nil {
+		log.Fatalf("%s: %v", p.Name, err)
+	}
+}
+
+func (p *Plugin) run(setup func(ctx context.Context) error) error {
+	if printsManifest() {
+		return p.printManifest()
+	}
+	if err := checkArgs(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if err := checkArgs(); err != nil {
-		log.Fatalf("%s: %v", p.Name, err)
-	}
-	if setup != nil && !PrintsManifest() {
+	if setup != nil {
 		if err := setup(ctx); err != nil {
-			log.Fatalf("%s: %v", p.Name, err)
+			return err
 		}
 	}
-	if err := p.ListenAndServe(ctx); err != nil {
-		log.Fatalf("%s: %v", p.Name, err)
-	}
+	return p.serveEnv(ctx)
 }
 
 // Serve serves the plugin on the unix socket at path until ctx ends (clowdrd --plugin-dev
