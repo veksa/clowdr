@@ -102,6 +102,33 @@ func FuzzUnits(f *testing.F) {
 	})
 }
 
+// TestDeclaredPlugins: a server whose platform.yml says nothing of the plugins' features gets no
+// plugin; each section declares its official plugin.
+func TestDeclaredPlugins(t *testing.T) {
+	for _, c := range []struct{ yml, want string }{
+		{DefaultPlatform, ""},
+		{"", ""},
+		{"npm: {publish: true}", "npm"},
+		{"npm: {marketplace: {owner: Example Inc.}}", "npm"},
+		{"plugins: {owner: Example Inc.}", "npm"},
+		{"analytics: {rollup_cache: 128m}", "analytics"},
+		{`notify: {telegram: {token: "t", chat_id: "c"}}`, "telegram"},
+		{"install: {indexnow: {}}", "indexnow"},
+	} {
+		p, err := ParsePlatform([]byte(c.yml))
+		if err != nil {
+			t.Fatalf("%q: %v", c.yml, err)
+		}
+		var got []string
+		for name := range p.DeclaredPlugins() {
+			got = append(got, name)
+		}
+		if strings.Join(got, ",") != c.want {
+			t.Errorf("%q declares %v, want %q", c.yml, got, c.want)
+		}
+	}
+}
+
 func TestPlatformNPM(t *testing.T) {
 	p, err := ParsePlatform([]byte(DefaultPlatform))
 	if err != nil {

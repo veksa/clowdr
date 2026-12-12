@@ -44,6 +44,10 @@ type Platform struct {
 	// Plugins is the older name of npm.marketplace, read when that is not set.
 	Plugins   MarketplaceConf       `yaml:"plugins"`
 	Analytics PlatformAnalyticsConf `yaml:"analytics"`
+
+	// npmSet is whether the file sets anything of npm (or plugins): the defaults fill NPM in
+	// on every server, which declares the npm plugin only when the file does.
+	npmSet bool
 }
 
 // PlatformAnalyticsConf is the server's side of product analytics (docs/analytics.md).
@@ -265,7 +269,7 @@ func (p *Platform) DeclaredPlugins() map[string]InstallConf {
 	for name, c := range p.Install {
 		out[name] = c
 	}
-	if (p.NPM != NPMConf{}) {
+	if p.npmSet {
 		if _, ok := out["npm"]; !ok {
 			out["npm"], _ = p.OfficialConfig("npm")
 		}
@@ -399,6 +403,7 @@ func ParsePlatform(b []byte) (*Platform, error) {
 		}
 		p.NPM.Marketplace, p.Plugins = p.Plugins, MarketplaceConf{}
 	}
+	p.npmSet = p.NPM != NPMConf{}
 	p.defaults()
 	if err := p.validate(); err != nil {
 		return nil, err
