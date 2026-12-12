@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/veksa/clowdr/internal/logs"
 	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -58,7 +59,7 @@ func (h *Host) Notify(n pluginsdk.Notification) {
 		n.Severity = "info"
 	}
 	if n.Project == "" {
-		n.Project = "_platform"
+		n.Project = logs.Platform
 	}
 	h.mu.Lock()
 	if h.inFlight == nil {
@@ -90,7 +91,7 @@ const waitingMax = 32
 // goes nowhere, and the log says so.
 func (h *Host) hold(n pluginsdk.Notification) {
 	ps, _ := h.Store.Plugins()
-	if !slices.ContainsFunc(ps, func(p store.Plugin) bool { return hasGrant(p.Grants, pluginsdk.CapNotifyDeliver) }) {
+	if !slices.ContainsFunc(ps, func(p store.Plugin) bool { return slices.Contains(p.Grants, pluginsdk.CapNotifyDeliver) }) {
 		h.log().Info("notification not delivered: no plugin delivers notifications", "source", n.Source, "kind", n.Kind, "project", n.Project)
 		return
 	}
@@ -121,7 +122,7 @@ func (h *Host) broadcast(e pluginsdk.Event) {
 	// one that is down is queued here, in the order of the events
 	ps, _ := h.Store.Plugins()
 	for _, p := range ps {
-		if hasGrant(p.Grants, pluginsdk.CapProjects) && !slices.Contains(names, p.Name) {
+		if slices.Contains(p.Grants, pluginsdk.CapProjects) && !slices.Contains(names, p.Name) {
 			queue(p.Name)
 		}
 	}

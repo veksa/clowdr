@@ -81,7 +81,7 @@ func (h *Host) checkMountsFree(name string, mounts []string) error {
 // another; a clowdr token never reaches it. A route of a kind the plugin was not granted is
 // refused before a sleeping plugin is woken for it.
 func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
-	if p, err := h.Store.Plugin(c.Plugin); err == nil && !hasGrant(p.Grants, routeCaps[c.Kind]) {
+	if p, err := h.Store.Plugin(c.Plugin); err == nil && !slices.Contains(p.Grants, routeCaps[c.Kind]) {
 		http.Error(w, "plugin "+c.Plugin+" has no "+c.Kind+" routes", http.StatusNotFound)
 		return
 	}

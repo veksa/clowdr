@@ -118,7 +118,7 @@ func (a *hostAPI) allow(w http.ResponseWriter) bool {
 		a.window, a.sent = now, 0
 	}
 	if a.sent >= notifyPerMinute {
-		http.Error(w, "too many notifications: at most 60 a minute", http.StatusTooManyRequests)
+		http.Error(w, fmt.Sprintf("too many notifications: at most %d a minute", notifyPerMinute), http.StatusTooManyRequests)
 		return false
 	}
 	a.sent++

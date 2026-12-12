@@ -89,6 +89,11 @@ func ContainerName(name string) string { return "clowdr-plugin-" + name }
 // VolumeName is the data volume of plugin name.
 func VolumeName(name string) string { return "clowdr-plugin-" + name }
 
+// pluginLabels mark the container and the volume of plugin name.
+func pluginLabels(name string) map[string]string {
+	return map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: name}
+}
+
 // ImageRepo is the repository of the server's registry that holds private plugin images:
 // clowdr.local/plugin/<name>. No project can be called "plugin".
 const ImageRepo = "plugin"
@@ -270,7 +275,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	}
 	os.Remove(filepath.Join(sockDir, socketName))
 	os.Remove(filepath.Join(dir, socketName)) // where an older clowdrd had it
-	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: p.Name}
+	labels := pluginLabels(p.Name)
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(p.Name), labels); err != nil {
 		return pluginsdk.Manifest{}, err
 	}
@@ -304,7 +309,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		cfgLabels[k] = v
 	}
 	network := "none"
-	if hasGrant(p.Grants, pluginsdk.CapEgress) {
+	if slices.Contains(p.Grants, pluginsdk.CapEgress) {
 		network = "bridge"
 	}
 	var lim Limits
@@ -665,15 +670,6 @@ func (h *Host) log() *slog.Logger {
 	return slog.Default()
 }
 
-func hasGrant(grants []string, c string) bool {
-	for _, g := range grants {
-		if g == c {
-			return true
-		}
-	}
-	return false
-}
-
 // ErrOwnData is a plugin volume that holds data the plugin wrote itself, which Seed does not
 // overwrite.
 var ErrOwnData = errors.New("the plugin has data of its own")
@@ -694,7 +690,7 @@ const (
 func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir string) error) (seeded bool, err error) {
 	h.installing.Lock() // no install or restart of the plugin while its volume is filled
 	defer h.installing.Unlock()
-	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: name}
+	labels := pluginLabels(name)
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(name), labels); err != nil {
 		return false, err
 	}
