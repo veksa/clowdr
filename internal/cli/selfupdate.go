@@ -1,51 +1,21 @@
 package cli
 
 import (
-	"bufio"
+	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/veksa/clowdr/internal/release"
 )
-
-// releasesBase is where release assets live; CLOWDR_REPO points it at a fork.
-func releasesBase() string {
-	repo := os.Getenv("CLOWDR_REPO")
-	if repo == "" {
-		repo = "veksa/clowdr"
-	}
-	return "https://github.com/" + repo + "/releases"
-}
-
-// releaseKey verifies checksums.txt.sig of official releases: the release workflow signs
-// checksums.txt with the matching private key, kept in the repository's CI secrets. A fork
-// (CLOWDR_REPO) signs with its own key and sets CLOWDR_RELEASE_KEY to its public half.
-const releaseKey = "trLPx8MgJq3bXtfnnh2STD05iZqqL8msJ8UFlUJBbDU="
-
-func releasePublicKey() (ed25519.PublicKey, error) {
-	k := os.Getenv("CLOWDR_RELEASE_KEY")
-	if k == "" {
-		k = releaseKey
-	}
-	b, err := base64.StdEncoding.DecodeString(k)
-	if err != nil || len(b) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("bad release key %q (base64 of a 32-byte ed25519 public key)", k)
-	}
-	return b, nil
-}
 
 func (a *app) selfUpdateCmd() *cobra.Command {
 	var version string
@@ -66,13 +36,13 @@ running install.sh again on it; it keeps the state and restarts clowdrd, nginx k
 			}
 			if strings.HasPrefix(filepath.Base(exe), "clowdrd") {
 				// On the server clowctl is a symlink to the daemon binary.
-				return fmt.Errorf("%s is the server binary: update it with install.sh (curl -fsSL %s/latest/download/install.sh | sh)", exe, releasesBase())
+				return fmt.Errorf("%s is the server binary: update it with install.sh (curl -fsSL %s/latest/download/install.sh | sh)", exe, release.Base())
 			}
-			key, err := releasePublicKey()
+			src, err := release.Default(&http.Client{Timeout: 5 * time.Minute})
 			if err != nil {
 				return err
 			}
-			u := updater{base: releasesBase(), client: &http.Client{Timeout: 5 * time.Minute}, goos: goruntime.GOOS, goarch: goruntime.GOARCH, key: key}
+			u := updater{src: src, goos: goruntime.GOOS, goarch: goruntime.GOARCH}
 			v, err := u.update(cmd.Context(), exe, a.version, version)
 			switch {
 			case errors.Is(err, errUpToDate):
@@ -82,7 +52,7 @@ running install.sh again on it; it keeps the state and restarts clowdrd, nginx k
 				return err
 			}
 			fmt.Fprintf(a.out, "clowctl %s → %s\n", a.version, v)
-			fmt.Fprintf(a.out, "server: curl -fsSL %s/download/%s/install.sh | sh\n", u.base, v)
+			fmt.Fprintf(a.out, "server: curl -fsSL %s/download/%s/install.sh | sh\n", u.src.Base, v)
 			return nil
 		},
 	}
@@ -93,10 +63,8 @@ running install.sh again on it; it keeps the state and restarts clowdrd, nginx k
 var errUpToDate = errors.New("up to date")
 
 type updater struct {
-	base         string // https://github.com/<repo>/releases
-	client       *http.Client
+	src          release.Source
 	goos, goarch string
-	key          ed25519.PublicKey // checksums.txt must carry its signature
 }
 
 // update installs release `want` ("" = latest) over exe and returns the installed version.
@@ -104,7 +72,7 @@ func (u updater) update(ctx context.Context, exe, current, want string) (string,
 	// A binary renamed away by a previous update on Windows.
 	os.Remove(exe + ".old")
 	if want == "" {
-		latest, err := u.latest(ctx)
+		latest, err := u.src.Latest(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -113,38 +81,25 @@ func (u updater) update(ctx context.Context, exe, current, want string) (string,
 	if strings.TrimPrefix(want, "v") == strings.TrimPrefix(current, "v") {
 		return want, errUpToDate
 	}
-	dl := u.base + "/download/" + want + "/"
-	sums, err := u.get(ctx, dl+"checksums.txt")
+	sums, err := u.src.Sums(ctx, want)
 	if err != nil {
 		return "", err
 	}
-	sig, err := u.get(ctx, dl+"checksums.txt.sig")
-	if err != nil {
-		return "", fmt.Errorf("release %s is not signed: %w", want, err)
-	}
-	// The tag is signed with the checksums: an older release's files cannot pass for this one.
-	if !ed25519.Verify(u.key, append([]byte(want+"\n"), sums...), sig) {
-		return "", fmt.Errorf("release %s: checksums.txt signature does not match the release key", want)
-	}
-	name, sum := "", ""
+	name := ""
 	for _, n := range u.assetNames() {
-		if s, ok := findChecksum(sums, n); ok {
-			name, sum = n, s
+		if _, ok := sums.Of(n); ok {
+			name = n
 			break
 		}
 	}
 	if name == "" {
 		return "", fmt.Errorf("release %s has no clowctl for %s/%s", want, u.goos, u.goarch)
 	}
-	bin, err := u.get(ctx, dl+name)
-	if err != nil {
+	var bin bytes.Buffer
+	if err := u.src.Fetch(ctx, sums, name, &bin); err != nil {
 		return "", err
 	}
-	h := sha256.Sum256(bin)
-	if hex.EncodeToString(h[:]) != sum {
-		return "", fmt.Errorf("%s: sha256 does not match checksums.txt", name)
-	}
-	return want, replaceExecutable(exe, bin)
+	return want, replaceExecutable(exe, bin.Bytes())
 }
 
 func (u updater) assetNames() []string {
@@ -153,55 +108,6 @@ func (u updater) assetNames() []string {
 		return []string{n + ".exe", n}
 	}
 	return []string{n}
-}
-
-// latest resolves /releases/latest through its redirect to /releases/tag/<version>,
-// which needs no GitHub API token and has no API rate limit.
-func (u updater) latest(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", u.base+"/latest", nil)
-	if err != nil {
-		return "", err
-	}
-	c := *u.client
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := c.Do(req)
-	if err != nil {
-		return "", err
-	}
-	resp.Body.Close()
-	loc := resp.Header.Get("Location")
-	if resp.StatusCode/100 != 3 || !strings.Contains(loc, "/releases/tag/") {
-		return "", fmt.Errorf("latest release: unexpected response %s", resp.Status)
-	}
-	return path.Base(loc), nil
-}
-
-func (u updater) get(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := u.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
-	}
-	return io.ReadAll(resp.Body)
-}
-
-// findChecksum looks name up in a sha256sum-style file ("<hex>  <name>").
-func findChecksum(sums []byte, name string) (string, bool) {
-	sc := bufio.NewScanner(strings.NewReader(string(sums)))
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == name {
-			return strings.ToLower(f[0]), true
-		}
-	}
-	return "", false
 }
 
 // replaceExecutable writes bin next to exe and swaps it in. A running executable cannot be

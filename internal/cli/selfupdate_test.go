@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/veksa/clowdr/internal/release"
 )
 
 func TestSelfUpdate(t *testing.T) {
@@ -36,7 +38,7 @@ func TestSelfUpdate(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	u := updater{base: srv.URL + "/releases", client: srv.Client(), goos: "linux", goarch: "amd64", key: pub}
+	u := updater{src: release.Source{Base: srv.URL + "/releases", Client: srv.Client(), Key: pub}, goos: "linux", goarch: "amd64"}
 	exe := filepath.Join(t.TempDir(), "clowctl")
 	os.WriteFile(exe, []byte("old"), 0o755)
 
@@ -89,7 +91,7 @@ func TestSelfUpdateNeedsSignature(t *testing.T) {
 
 	// A release whose checksums match its binary is still refused unless the release key signed
 	// them for this tag: an older release's files, signed for that release, do not pass.
-	u := updater{base: srv.URL + "/releases", client: srv.Client(), goos: "linux", goarch: "amd64", key: pub}
+	u := updater{src: release.Source{Base: srv.URL + "/releases", Client: srv.Client(), Key: pub}, goos: "linux", goarch: "amd64"}
 	exe := filepath.Join(t.TempDir(), "clowctl")
 	for _, s := range [][]byte{
 		nil,
@@ -108,12 +110,3 @@ func TestSelfUpdateNeedsSignature(t *testing.T) {
 	}
 }
 
-func TestReleaseKey(t *testing.T) {
-	if _, err := releasePublicKey(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLOWDR_RELEASE_KEY", "nope")
-	if _, err := releasePublicKey(); err == nil {
-		t.Fatal("bad key accepted")
-	}
-}
