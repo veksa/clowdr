@@ -230,6 +230,11 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 				h.log().Error("plugin: the previous version did not start again either", "plugin", p.Name, "err", rerr)
 			}
 		}
+		// an official image that failed is built again from the release when it is tried
+		// again; kept, it would only take disk
+		if _, ok := official(p.Image); ok && (oldErr != nil || old.ImageID != p.ImageID) {
+			h.removeImage(ctx, p)
+		}
 		return pluginsdk.Manifest{}, err
 	}
 	m, err := h.start(ctx, p)

@@ -87,6 +87,21 @@ func TestUpgradeOfAnOfficialPlugin(t *testing.T) {
 	if p, _ := st.Plugin("telegram"); p.Image != officialImage("telegram", "v0.11.0") {
 		t.Fatalf("not moved: %+v", p)
 	}
+	// an upgrade that fails goes back to the old version and drops the new image
+	h.Version = "0.12.0"
+	broken := deliverManifest
+	broken.API = pluginsdk.API + 1
+	d.officialImage("telegram", "0.12.0", broken)
+	if _, err := h.Upgrade(ctx, "telegram", "", nil); err == nil {
+		t.Fatal("an image of another protocol was taken")
+	}
+	if p, _ := st.Plugin("telegram"); p.Image != officialImage("telegram", "v0.11.0") {
+		t.Fatalf("not back: %+v", p)
+	}
+	removed := d.Removed
+	if !slices.Contains(removed, officialImage("telegram", "v0.12.0")) || slices.Contains(removed, officialImage("telegram", "v0.11.0")) {
+		t.Fatalf("removed %v", removed)
+	}
 }
 
 // TestHistoryOfThePlugins records installs, upgrades, failures, restarts and removals with who
