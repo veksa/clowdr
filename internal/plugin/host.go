@@ -275,6 +275,9 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	if h.Domain != nil {
 		env = append(env, pluginsdk.EnvDomain+"="+h.Domain())
 	}
+	// a Go plugin collects garbage before it reaches its limit instead of being killed at it;
+	// its own --env GOMEMLIMIT goes after, and wins
+	env = append(env, fmt.Sprintf("GOMEMLIMIT=%dB", p.Memory*85/100))
 	keys := make([]string, 0, len(p.Env))
 	for k := range p.Env {
 		keys = append(keys, k)
@@ -314,6 +317,8 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		Pids:     lim.Pids,
 		NanoCPUs: int64(lim.CPUs * 1e9),
 		Hardened: true,
+		// the plugin's output (clowctl plugin logs) is rotated, never unbounded on the disk
+		Log: &runtime.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "5m", "max-file": "2"}},
 		// it serves on a socket and writes to its own volume: no capability needed
 		DropAllCaps: true,
 	})

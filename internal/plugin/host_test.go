@@ -149,7 +149,10 @@ func TestInstallRunsTheImageLockedDown(t *testing.T) {
 		t.Fatalf("manifest %+v", m)
 	}
 	c := d.ByName[ContainerName("ota")].Config
-	if c.Network != "none" || !c.ReadOnly || !c.Hardened || c.Memory != 32<<20 || c.Pids != 100 || c.NanoCPUs != 5e8 {
+	if c.Log == nil || c.Log.Config["max-size"] == "" {
+		t.Fatalf("the plugin's log is not rotated: %+v", c.Log)
+	}
+	if c.Network != "none" || !c.ReadOnly || !c.Hardened || !c.DropAllCaps || c.Memory != 32<<20 || c.Pids != 100 || c.NanoCPUs != 5e8 {
 		t.Fatalf("container not locked down: %+v", c)
 	}
 	if c.Labels[runtime.LabelMemory] != "33554432" || c.Labels[runtime.LabelRole] != RolePlugin {
@@ -158,7 +161,7 @@ func TestInstallRunsTheImageLockedDown(t *testing.T) {
 	if len(c.Mounts) < 2 || !c.Mounts[0].ReadOnly || c.Mounts[0].Target != "/run/clowdr" || c.Mounts[1].ReadOnly || c.Mounts[1].Target != "/run/clowdr/sock" {
 		t.Fatalf("the plugin may write to more than its socket folder: %+v", c.Mounts)
 	}
-	if strings.Join(c.Env, " ") != "CLOWDR_PLUGIN=ota CLOWDR_SOCKET=/run/clowdr/sock/plugin.sock CLOWDR_HOST=/run/clowdr/host.sock CLOWDR_DATA=/data A=1 B=2" {
+	if strings.Join(c.Env, " ") != "CLOWDR_PLUGIN=ota CLOWDR_SOCKET=/run/clowdr/sock/plugin.sock CLOWDR_HOST=/run/clowdr/host.sock CLOWDR_DATA=/data GOMEMLIMIT=28521267B A=1 B=2" {
 		t.Fatalf("env %v", c.Env)
 	}
 	p, err := st.Plugin("ota")

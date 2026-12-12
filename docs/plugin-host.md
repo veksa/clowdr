@@ -108,7 +108,8 @@ Every command is for the admin token.
 | limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no capabilities at all (even as root in the container it cannot `chown` or override file permissions), `no-new-privileges` |
 | network | none, or Docker's bridge with `net:egress` |
 | host API | `/run/clowdr/host.sock` (`$CLOWDR_HOST`), served by clowdrd |
-| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, `CLOWDR_DOMAIN` (the server's `domain`), `CLOWDR_CONFIG` (the `config` of `platform.yml`'s `install:`, JSON), and every `--env` |
+| environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, `CLOWDR_DOMAIN` (the server's `domain`), `CLOWDR_CONFIG` (the `config` of `platform.yml`'s `install:`, JSON), `GOMEMLIMIT` (85% of the limit, so a Go plugin collects garbage before the kernel kills it), and every `--env`, which wins |
+| output | `clowctl plugin logs`; Docker keeps two files of 5 MB |
 | restart | `unless-stopped`; clowdrd starts installed plugins when it starts, after nginx |
 
 A plugin has two amounts of memory: its limit (`memory`), which caps its peaks, and its reserve
