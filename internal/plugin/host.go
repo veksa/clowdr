@@ -235,6 +235,9 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 	if err := h.Store.PutPlugin(p); err != nil {
 		return back(fmt.Errorf("save the plugin: %w", err))
 	}
+	if oldErr == nil && old.ImageID != p.ImageID {
+		h.removeImage(ctx, old)
+	}
 	h.Sync(ctx, p.Name)
 	return m, nil
 }
@@ -448,7 +451,7 @@ func (h *Host) uninstall(ctx context.Context, name string, purge bool) error {
 	if err := h.Store.DeletePlugin(name); err != nil {
 		return err
 	}
-	h.removeOfficialImage(ctx, p.Image)
+	h.removeImage(ctx, p)
 	os.RemoveAll(filepath.Join(h.runDir(), name))
 	if purge {
 		if err := h.Docker.VolumeRemove(ctx, VolumeName(name)); err != nil && !errors.Is(err, runtime.ErrNotFound) {
@@ -660,6 +663,8 @@ const (
 // as the plugin has it since (seeded false), and one with data the plugin wrote without it is
 // ErrOwnData.
 func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir string) error) (seeded bool, err error) {
+	h.installing.Lock() // no install or restart of the plugin while its volume is filled
+	defer h.installing.Unlock()
 	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: name}
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(name), labels); err != nil {
 		return false, err

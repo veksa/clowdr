@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -110,7 +111,6 @@ func (h *Host) toVersion(ctx context.Context, p store.Plugin) (pluginsdk.Manifes
 	delete(h.failedTag, p.Name)
 	h.mu.Unlock()
 	h.log().Info("official plugin upgraded with clowdrd", "plugin", p.Name, "image", next.Image)
-	h.removeOfficialImage(ctx, p.Image)
 	return m, nil
 }
 
@@ -137,14 +137,16 @@ func (h *Host) adminMemory(ctx context.Context, p store.Plugin) (memory, reserve
 	return 0, 0
 }
 
-// removeOfficialImage removes an image clowdrd built of an official plugin, once nothing runs it:
-// a rollback builds it again.
-func (h *Host) removeOfficialImage(ctx context.Context, ref string) {
+// removeImage removes the image plugin p ran, once it runs another or none: it would stay on
+// the disk otherwise (an official one is built again by a rollback, another pulled again).
+// One that something else still uses stays.
+func (h *Host) removeImage(ctx context.Context, p store.Plugin) {
+	ref := p.Image
 	if _, ok := official(ref); !ok {
-		return
+		ref = cmp.Or(p.ImageID, p.Image)
 	}
 	if err := h.Docker.ImageRemove(ctx, ref); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-		h.log().Warn("plugin: remove an old image", "image", ref, "err", err)
+		h.log().Info("plugin: an old image stays", "image", ref, "err", err)
 	}
 }
 

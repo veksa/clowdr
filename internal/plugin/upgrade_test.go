@@ -40,6 +40,9 @@ func TestUpgradeKeepsWhatThePluginHas(t *testing.T) {
 	if err != nil || m.Version != "2.0.0" {
 		t.Fatalf("%+v %v", m, err)
 	}
+	if !slices.Contains(d.Removed, "ghcr.io/acme/ota:1") {
+		t.Fatalf("the image of 1.0 stays: %v", d.Removed)
+	}
 	p, _ := st.Plugin("ota")
 	if p.Image != "ghcr.io/acme/ota:2" || p.Memory != 24<<20 || p.Env["A"] != "1" || !slices.Contains(p.Grants, pluginsdk.CapEgress) || !slices.Contains(p.Grants, pluginsdk.CapPublic) {
 		t.Fatalf("kept %+v", p)
