@@ -121,3 +121,18 @@ func TestHistoryOfThePlugins(t *testing.T) {
 		t.Fatalf("history\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// TestInstallOutlivesItsCaller: a client that hangs up once the old container is gone must not
+// leave the plugin half installed.
+func TestInstallOutlivesItsCaller(t *testing.T) {
+	h, d, st := newHost(t)
+	d.image("ghcr.io/acme/ota:1", otaManifest)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := h.Install(ctx, store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: otaManifest.Capabilities, Memory: 24 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := st.Plugin("ota"); err != nil || p.Version != "1.0.0" || !d.ByName[ContainerName("ota")].Running {
+		t.Fatalf("%+v %v", p, err)
+	}
+}

@@ -197,11 +197,13 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 	if oldErr == nil {
 		p.Installed = old.Installed
 	}
+	// From here the old container is replaced: a caller that goes away (a client that hangs up)
+	// must not leave the plugin half installed, so the rest does not stop with ctx.
+	ctx = context.WithoutCancel(ctx)
 	if err := h.remove(ctx, p.Name); err != nil {
 		return pluginsdk.Manifest{}, err
 	}
-	m, err := h.start(ctx, p)
-	if err != nil {
+	back := func(err error) (pluginsdk.Manifest, error) {
 		h.remove(ctx, p.Name)
 		if oldErr == nil {
 			if _, rerr := h.start(ctx, old); rerr != nil {
@@ -210,9 +212,13 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 		}
 		return pluginsdk.Manifest{}, err
 	}
+	m, err := h.start(ctx, p)
+	if err != nil {
+		return back(err)
+	}
 	p.Version = m.Version
 	if err := h.Store.PutPlugin(p); err != nil {
-		return pluginsdk.Manifest{}, err
+		return back(fmt.Errorf("save the plugin: %w", err))
 	}
 	h.Sync(ctx, p.Name)
 	return m, nil

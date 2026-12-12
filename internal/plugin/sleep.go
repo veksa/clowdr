@@ -67,8 +67,14 @@ func (h *Host) wake(ctx context.Context, name string, in *instance) error {
 	}
 }
 
-// sleepIdle stops the on-demand plugins that had no call for idleAfter.
+// sleepIdle stops the on-demand plugins that had no call for idleAfter. It waits for no install,
+// upgrade, restart or removal: while one runs it leaves the plugins for the next round, as the
+// container of a name may be about to be another one.
 func (h *Host) sleepIdle(ctx context.Context) {
+	if !h.installing.TryLock() {
+		return
+	}
+	defer h.installing.Unlock()
 	h.mu.Lock()
 	ins := make(map[string]*instance, len(h.running))
 	for name, in := range h.running {

@@ -66,3 +66,28 @@ func TestOnDemandPluginSleepsAndWakes(t *testing.T) {
 		t.Fatalf("after the call: %s", state())
 	}
 }
+
+// TestNoSleepDuringAnInstall: while an install or removal runs, the container of a name may be
+// about to be another one; idle plugins wait for the next round.
+func TestNoSleepDuringAnInstall(t *testing.T) {
+	h, d, _ := newHost(t)
+	d.image("reg:1", pluginsdk.Manifest{Name: "reg", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic}, OnDemand: true})
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "reg", Image: "reg:1", Grants: []string{pluginsdk.CapPublic}, Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	in := h.instance("reg")
+	in.mu.Lock()
+	in.used = time.Now().Add(-2 * idleAfter)
+	in.mu.Unlock()
+	h.installing.Lock()
+	h.sleepIdle(ctx)
+	h.installing.Unlock()
+	if h.asleep("reg") {
+		t.Fatal("slept during an install")
+	}
+	h.sleepIdle(ctx)
+	if !h.asleep("reg") {
+		t.Fatal("did not sleep after it")
+	}
+}
