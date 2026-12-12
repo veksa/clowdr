@@ -348,47 +348,59 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 func (h *Host) connect(ctx context.Context, name string, grants []string) (pluginsdk.Manifest, error) {
 	sock := h.socket(name)
 	in := &instance{socket: sock, client: unixClient(sock), used: time.Now()}
+	m, err := h.waitManifest(ctx, in, "did not answer on its socket", name)
+	if err != nil {
+		return pluginsdk.Manifest{}, err
+	}
+	if err := checkManifest(m, name, grants); err != nil {
+		return pluginsdk.Manifest{}, err
+	}
+	if err := h.checkMountsFree(name, m.Mounts); err != nil {
+		return pluginsdk.Manifest{}, err
+	}
+	in.manifest = m
+	h.mu.Lock()
+	if h.running == nil {
+		h.running = map[string]*instance{}
+	}
+	h.running[name] = in
+	var waiting []pluginsdk.Notification
+	if has(m, pluginsdk.CapNotifyDeliver) {
+		waiting, h.waiting = h.waiting, nil
+	}
+	h.mu.Unlock()
+	for _, n := range waiting {
+		h.Notify(n)
+	}
+	if has(m, pluginsdk.CapProjects) {
+		go h.drainQueue(context.WithoutCancel(ctx), name)
+	}
+	return m, nil
+}
+
+// waitManifest asks a starting plugin for its manifest until it answers or h.wait() is up;
+// failed says what went wrong then.
+func (h *Host) waitManifest(ctx context.Context, in *instance, failed, name string) (pluginsdk.Manifest, error) {
 	deadline := time.Now().Add(h.wait())
-	var last error
 	for {
 		m, err := in.fetchManifest(ctx)
 		if err == nil {
-			if err := checkManifest(m, name, grants); err != nil {
-				return pluginsdk.Manifest{}, err
-			}
-			if err := h.checkMountsFree(name, m.Mounts); err != nil {
-				return pluginsdk.Manifest{}, err
-			}
-			in.manifest = m
-			h.mu.Lock()
-			if h.running == nil {
-				h.running = map[string]*instance{}
-			}
-			h.running[name] = in
-			var waiting []pluginsdk.Notification
-			if has(m, pluginsdk.CapNotifyDeliver) {
-				waiting, h.waiting = h.waiting, nil
-			}
-			h.mu.Unlock()
-			for _, n := range waiting {
-				h.Notify(n)
-			}
-			if has(m, pluginsdk.CapProjects) {
-				go h.drainQueue(context.WithoutCancel(ctx), name)
-			}
 			return m, nil
 		}
-		last = err
 		if time.Now().After(deadline) {
-			return pluginsdk.Manifest{}, fmt.Errorf("plugin %s did not answer on its socket within %s: %w (clowctl plugin logs %s)", name, h.wait(), last, name)
+			return pluginsdk.Manifest{}, fmt.Errorf("plugin %s %s within %s: %w (clowctl plugin logs %s)", name, failed, h.wait(), err, name)
 		}
 		select {
 		case <-ctx.Done():
 			return pluginsdk.Manifest{}, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(manifestPoll):
 		}
 	}
 }
+
+// manifestPoll is how often a starting plugin is asked for its manifest: a Go plugin is up in
+// tens of milliseconds, which a wake makes a caller wait for.
+const manifestPoll = 20 * time.Millisecond
 
 func (in *instance) fetchManifest(ctx context.Context) (pluginsdk.Manifest, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

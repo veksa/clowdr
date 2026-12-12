@@ -49,24 +49,13 @@ func (h *Host) wake(ctx context.Context, name string, in *instance) error {
 	if err := h.Docker.ContainerStart(ctx, ContainerName(name)); err != nil {
 		return fmt.Errorf("plugin %s did not wake: %w", name, err)
 	}
-	deadline := time.Now().Add(h.wait())
-	for {
-		_, err := in.fetchManifest(ctx)
-		if err == nil {
-			in.asleep = false
-			// the projects it was not told about while it slept
-			go h.Sync(context.WithoutCancel(ctx), name)
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("plugin %s did not wake within %s: %w (clowctl plugin logs %s)", name, h.wait(), err, name)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
+	if _, err := h.waitManifest(ctx, in, "did not wake", name); err != nil {
+		return err
 	}
+	in.asleep = false
+	// the projects it was not told about while it slept
+	go h.Sync(context.WithoutCancel(ctx), name)
+	return nil
 }
 
 // sleepIdle stops the on-demand plugins that had no call for idleAfter. It waits for no install,
