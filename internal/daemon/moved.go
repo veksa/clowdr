@@ -39,9 +39,11 @@ type move struct {
 }
 
 // moves are the data of an older clowdrd that plugins take over; started is when this clowdrd
-// started, before it collected any line.
+// started, before it collected any line. Analytics the plugin reads back from the first start
+// that tried to move them: since then no clowdrd indexed the records.
 func moves(st *store.Store, stateDir string, started time.Time) []move {
 	anDir := filepath.Join(stateDir, "analytics")
+	anSince := func() (time.Time, error) { return st.MovingSince("analytics", started) }
 	return []move{
 		{plugin: "npm", what: "the npm registry", pending: st.NPMDigest,
 			seed: func(dir string) error { return seedNPM(st, stateDir, dir) }},
@@ -51,9 +53,19 @@ func moves(st *store.Store, stateDir string, started time.Time) []move {
 				if errors.Is(err, fs.ErrNotExist) || err == nil && len(es) == 0 {
 					return "", nil
 				}
-				return started.UTC().Format(time.RFC3339), err
+				if err != nil {
+					return "", err
+				}
+				since, err := anSince()
+				return since.Format(time.RFC3339), err
 			},
-			seed: func(dir string) error { return seedAnalytics(anDir, filepath.Join(dir, "analytics"), started) }},
+			seed: func(dir string) error {
+				since, err := anSince()
+				if err != nil {
+					return err
+				}
+				return seedAnalytics(anDir, filepath.Join(dir, "analytics"), since)
+			}},
 	}
 }
 

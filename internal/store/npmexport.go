@@ -55,6 +55,23 @@ func (s *Store) Moved(name string) (string, error) {
 	return d, err
 }
 
+// MovingSince returns when the move of clowdrd's data into plugin name first began: t, recorded
+// the first time it is asked, or what was recorded then. A move that failed and is tried again
+// at a later start still knows when clowdrd stopped serving the data itself.
+func (s *Store) MovingSince(name string, t time.Time) (since time.Time, err error) {
+	err = s.db.Update(func(tx *bolt.Tx) error {
+		b, key := tx.Bucket(bMeta), []byte("moving_to_plugin_"+name)
+		if v := b.Get(key); v != nil {
+			if since, err = time.Parse(time.RFC3339Nano, string(v)); err == nil {
+				return nil
+			}
+		}
+		since = t.UTC()
+		return b.Put(key, []byte(since.Format(time.RFC3339Nano)))
+	})
+	return
+}
+
 // MarkMoved records that clowdrd's data of plugin name is in that plugin; v is what moved (a
 // digest, a time).
 func (s *Store) MarkMoved(name, v string) error {

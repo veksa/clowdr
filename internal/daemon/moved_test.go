@@ -196,6 +196,13 @@ func TestMoveToPlugins(t *testing.T) {
 	if m, _ := st.Moved("npm"); m != "" {
 		t.Fatal("a failed move is marked done")
 	}
+	// tried again at a later start, analytics are read back from the first one: no clowdrd
+	// indexed what came in between
+	moveToPlugins(ctx, st, root, started.Add(time.Hour), plugins, plat, log)
+	b, _ := os.ReadFile(filepath.Join(d.VolumeRoot, plugin.VolumeName("analytics"), "analytics", analytics.FollowedFile))
+	if want := started.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + "\n"; string(b) != want {
+		t.Fatalf("followed from %q, want %q", b, want)
+	}
 	digest, _ := st.NPMDigest()
 	st.MarkMoved("npm", digest)
 	st.MarkMoved("analytics", "x")
