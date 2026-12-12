@@ -119,7 +119,8 @@ func TestNotificationsReachTheDeliverers(t *testing.T) {
 	if n := byKind["digest"]; n.Source != "reports" || n.Severity != "info" || n.Time.IsZero() {
 		t.Fatalf("%+v", n)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// every post of those notifications is done: the plugins that do not deliver got none
+	waitFor(t, func() bool { return len(h.inFlight) == 0 })
 	if len(notifications(reports))+len(notifications(ota)) != 0 {
 		t.Fatal("a plugin that does not deliver got a notification")
 	}
