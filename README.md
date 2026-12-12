@@ -306,7 +306,9 @@ sudo sh install.sh --binary bin/linux/clowdrd --plugins bin/linux/plugins
 ```
 
 A build that is not a release does not download its official plugins: it takes them from
-`/usr/local/lib/clowdr/plugins`, where `install.sh --plugins` puts them.
+`/usr/local/lib/clowdr/plugins`, where `install.sh --plugins` puts them. The script builds for
+this machine's architecture; for a server of another one, set it on both builds
+(`GOARCH=amd64`).
 
 `examples/shop` is a minimal project. `test/e2e/run.sh` deploys it on a real Linux host with
 Docker 29 (installs clowdrd system-wide, takes ports 80/443/7443): deploys under load with zero
