@@ -168,14 +168,13 @@ not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 			if image != "" && push != "" {
 				return errors.New("give --image or --push, not both")
 			}
-			mem, err := config.ParseBytes(memory)
-			if err != nil || mem <= 0 {
-				return fmt.Errorf("bad --memory %q", memory)
+			var mem, res int64 // 0: what the plugin's manifest asks for
+			var err error
+			if memory != "" {
+				if mem, err = config.ParseBytes(memory); err != nil || mem <= 0 {
+					return fmt.Errorf("bad --memory %q", memory)
+				}
 			}
-			if image == "" && push == "" && !cmd.Flags().Changed("memory") {
-				mem = 0 // an official plugin's own
-			}
-			var res int64
 			if reserve != "" {
 				if res, err = config.ParseBytes(reserve); err != nil || res <= 0 {
 					return fmt.Errorf("bad --reserve %q", reserve)
@@ -218,7 +217,7 @@ not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 	f.StringVar(&image, "image", "", "image the server pulls")
 	f.StringVar(&push, "push", "", "local image to push to the server's registry")
 	f.StringSliceVar(&grants, "grant", nil, "capabilities the plugin may use, comma-separated")
-	f.StringVar(&memory, "memory", "32m", "memory limit of the plugin's container")
+	f.StringVar(&memory, "memory", "", "memory limit of the plugin's container (default: what its manifest asks for)")
 	f.StringVar(&reserve, "reserve", "", "memory it counts against the server when a deploy checks for room (default: its manifest's, or --memory)")
 	f.StringArrayVar(&env, "env", nil, "KEY=value for the plugin's environment (repeatable)")
 	return cmd

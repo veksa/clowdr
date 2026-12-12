@@ -469,7 +469,11 @@ func TestPluginCommands(t *testing.T) {
 		t.Fatalf("bad env: %v", err)
 	}
 	h.srv.Docker.AddImage("ghcr.io/acme/ota:1")
-	_, stderr, err := h.run("plugin", "install", "ota", "--image", "ghcr.io/acme/ota:1", "--grant", "http:public", "--env", "A=1")
+	// an image that names no memory needs --memory; none is made up
+	if _, _, err := h.run("plugin", "install", "ota", "--image", "ghcr.io/acme/ota:1", "--grant", "http:public"); err == nil || !strings.Contains(err.Error(), "--memory") {
+		t.Fatalf("install without a memory: %v", err)
+	}
+	_, stderr, err := h.run("plugin", "install", "ota", "--image", "ghcr.io/acme/ota:1", "--grant", "http:public", "--env", "A=1", "--memory", "24m")
 	if err == nil || !strings.Contains(err.Error(), "did not answer") || !strings.Contains(stderr, "install ota from ghcr.io/acme/ota:1") {
 		t.Fatalf("install of a plugin that never answers: %v %s", err, stderr)
 	}
