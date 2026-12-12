@@ -181,7 +181,10 @@ func (m *Manager) Close() {
 }
 
 func (p *Project) close() {
+	p.idx.inMu.Lock()
+	p.idx.closed = true
 	close(p.idx.in)
+	p.idx.inMu.Unlock()
 	<-p.idx.done
 	p.state.Close()
 }
@@ -203,9 +206,16 @@ func (m *Manager) OnLine(k logs.Key, l logs.Line) {
 	// non-blocking fluentd buffer drops the container's lines while it waits. The line is stored
 	// already, so a full queue (a rebuild holds the index) only defers it: the indexer reads
 	// the stream back from the first line it missed.
+	p.idx.inMu.Lock()
+	if p.idx.closed { // the project went away: the line stays in the stream
+		p.idx.inMu.Unlock()
+		return
+	}
 	select {
 	case p.idx.in <- r:
+		p.idx.inMu.Unlock()
 	default:
+		p.idx.inMu.Unlock()
 		p.mu.Lock()
 		p.idx.dropped++
 		if t := l.Time(); p.idx.catchUp.IsZero() || t.Before(p.idx.catchUp) {

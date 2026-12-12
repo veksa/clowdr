@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -178,6 +179,10 @@ func (t *Tx) deleted(u string) bool {
 
 // indexer feeds records from the collector to Index in batches, off the collector's goroutine.
 type indexer struct {
+	// inMu guards sending to in against closing it: a project renamed or removed, or the
+	// manager closed, while a line for it is on its way. It is held only for a non-blocking send.
+	inMu    sync.Mutex
+	closed  bool
 	in      chan Record
 	sync    chan chan struct{}
 	dropped int64     // records the queue had no room for (indexed later from the stream)

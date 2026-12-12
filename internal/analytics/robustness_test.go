@@ -296,3 +296,31 @@ func TestNoRollupFromATrimmedWindow(t *testing.T) {
 		t.Fatal("a rollup of a day before the window")
 	}
 }
+
+// A line for a project that is being removed or renamed, or a manager closing, must not crash
+// the plugin: the project's queue is closed under it.
+func TestOnLineWhileTheProjectGoesAway(t *testing.T) {
+	e := newEnv(t, time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	k := logs.Key{Project: "shop", Kind: logs.KindAnalytics, Name: "server"}
+	line := logs.Line{T: e.now.UnixNano(), L: `{"$":"analytics","v":1,"id":"a","ts":"2026-11-16T10:00:00Z","e":"$pageview","u":"1","app":"mobile","pf":"ios"}`}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				e.m.OnLine(k, line)
+			}
+		}
+	}()
+	for range 200 {
+		e.m.RemoveProject("shop")
+		e.m.RenameProject("shop", "store")
+		e.m.RemoveProject("store")
+	}
+	close(stop)
+	<-done
+}
