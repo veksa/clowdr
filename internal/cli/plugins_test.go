@@ -390,7 +390,7 @@ func TestPluginsOldServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"npm", "marketplace", "ls"}, {"npm", "marketplace", "setup"}, {"plugins", "ls"}} {
-		contains(t, h.fails(args...), "server too old for plugins (needs clowdrd "+pluginsMinServer)
+		contains(t, h.fails(args...), "has no Claude Code plugin marketplace: clowctl plugin install npm (a clowdrd before "+pluginsMinServer)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".claude", "settings.json")); !os.IsNotExist(err) {
 		t.Fatal("setup wrote settings for a server without plugins")

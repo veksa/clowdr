@@ -17,8 +17,16 @@ type notServed struct{ msg string }
 
 func (e *notServed) Error() string { return e.msg }
 
+// updateServer is the advice for a clowdrd too old for a command.
+const updateServer = "run install.sh again on the server"
+
 // errNoPluginHost is a server that neither serves the feature itself nor runs plugins.
-var errNoPluginHost = &notServed{"the server is too old for this: run install.sh again on the server"}
+var errNoPluginHost = &notServed{"the server is too old for this: " + updateServer}
+
+// noFeature is a server without feature, which plugin brings and no clowdrd before since had.
+func noFeature(feature, plugin, since string) error {
+	return &notServed{fmt.Sprintf("the server has no %s: clowctl plugin install %s (a clowdrd before %s has none: %s)", feature, plugin, since, updateServer)}
+}
 
 // movedServed tells who serves a feature that moved into plugin name: the core of an older
 // clowdrd (legacy, which lists feature), or the plugin, which must be installed.

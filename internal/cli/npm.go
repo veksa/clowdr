@@ -37,7 +37,7 @@ import (
 // npmMinServer is the first clowdrd with the npm registry.
 const npmMinServer = "v0.4.0"
 
-var errNPMTooOld = fmt.Errorf("the server has no npm registry: clowctl plugin install npm (a clowdrd before %s has none: run install.sh again on the server)", npmMinServer)
+var errNPMTooOld = noFeature("npm registry", "npm", npmMinServer)
 
 // NPMConfig is the npm section of ~/.clowdr/config: the tokens `clowctl npm login` wrote into
 // ~/.yarnrc.yml and ~/.npmrc, kept here for expiry warnings, rotation and checks.

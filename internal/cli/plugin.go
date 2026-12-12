@@ -41,7 +41,7 @@ func (a *app) pluginTarget(ctx context.Context) (*target, error) {
 			return t, nil
 		}
 	}
-	return nil, errors.New("this server has no plugin host (needs a newer clowdrd: run install.sh again on the server)")
+	return nil, &notServed{"this server has no plugin host: " + updateServer}
 }
 
 func (a *app) pluginHistoryCmd() *cobra.Command {

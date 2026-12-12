@@ -377,5 +377,5 @@ path, never the `Authorization` header.
   rewrites a record (retention); 0.5.0 checks such a version again from its tarball, so nothing is
   lost. Zips of versions 0.4.x deletes stay in `npm/zips/` until the next 0.5.0 sweep, which removes
   every zip no live version uses.
-- An older clowctl has no `plugins` command; a 0.5.0 clowctl against an older server stops with
-  "server too old for plugins".
+- An older clowctl has no `plugins` command; a newer clowctl against an older server stops with
+  "the server has no Claude Code plugin marketplace".
