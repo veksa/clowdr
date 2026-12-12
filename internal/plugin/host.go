@@ -623,6 +623,23 @@ func (h *Host) Installed() []string {
 	return out
 }
 
+// runningWhere is a snapshot of the running plugins (sleeping ones among them) that keep says
+// yes to; nil keep takes them all.
+func (h *Host) runningWhere(keep func(name string, in *instance) bool) map[string]*instance {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]*instance, len(h.running))
+	for name, in := range h.running {
+		if keep == nil || keep(name, in) {
+			out[name] = in
+		}
+	}
+	return out
+}
+
+// delivers is what runningWhere keeps for the plugins that deliver notifications.
+func delivers(_ string, in *instance) bool { return has(in.manifest, pluginsdk.CapNotifyDeliver) }
+
 func (h *Host) instance(name string) *instance {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -1,15 +1,13 @@
 package plugin
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
+	"maps"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/veksa/clowdr/internal/store"
@@ -66,13 +64,8 @@ func (h *Host) Notify(n pluginsdk.Notification) {
 	if h.inFlight == nil {
 		h.inFlight = make(chan struct{}, notifyInFlight)
 	}
-	var names []string
-	for name, in := range h.running {
-		if has(in.manifest, pluginsdk.CapNotifyDeliver) {
-			names = append(names, name)
-		}
-	}
 	h.mu.Unlock()
+	names := slices.Collect(maps.Keys(h.runningWhere(delivers)))
 	if len(names) == 0 {
 		h.hold(n)
 		return
@@ -112,27 +105,13 @@ func (h *Host) hold(n pluginsdk.Notification) {
 
 // Deliverers are the running plugins that deliver notifications.
 func (h *Host) Deliverers() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []string
-	for name, in := range h.running {
-		if has(in.manifest, pluginsdk.CapNotifyDeliver) {
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(h.runningWhere(delivers)))
 }
 
 // broadcast posts project event e to the plugins that follow the projects; one that does not
 // take it (down, or it did not wake) gets it when it is up again, from the store's queue.
 func (h *Host) broadcast(e pluginsdk.Event) {
-	h.mu.Lock()
-	names := make([]string, 0, len(h.running))
-	for name := range h.running {
-		names = append(names, name)
-	}
-	h.mu.Unlock()
+	names := slices.Collect(maps.Keys(h.runningWhere(nil)))
 	body, _ := json.Marshal(e)
 	queue := func(name string) {
 		if err := h.Store.QueuePluginEvent(name, body); err != nil {
@@ -194,13 +173,7 @@ func (h *Host) Run(ctx context.Context) {
 			if ps, err := h.Store.Plugins(); err == nil {
 				h.followVersion(ctx, ps)
 			}
-			h.mu.Lock()
-			names := make([]string, 0, len(h.running))
-			for name := range h.running {
-				names = append(names, name)
-			}
-			h.mu.Unlock()
-			for _, name := range names {
+			for name := range h.runningWhere(nil) {
 				if !h.asleep(name) { // it is told on waking
 					h.Sync(ctx, name)
 				}
@@ -248,16 +221,10 @@ func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) bool {
 func (in *instance) deliver(ctx context.Context, body []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", "http://plugin"+pluginsdk.PathEvents, bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := in.client.Do(req)
+	resp, err := in.do(ctx, pluginsdk.PathEvents, json.RawMessage(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("events: %w", err)
 	}
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-	resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("events: %s", resp.Status)
-	}
-	return nil
+	return resp.Body.Close()
 }

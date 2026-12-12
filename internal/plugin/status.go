@@ -25,14 +25,7 @@ type Problem struct {
 // running ones, as they said it before they went to sleep for the sleeping ones. A plugin that
 // does not answer is a problem too.
 func (h *Host) Problems(ctx context.Context) []Problem {
-	h.mu.Lock()
-	ins := make(map[string]*instance, len(h.running))
-	for name, in := range h.running {
-		if in.manifest.Status {
-			ins[name] = in
-		}
-	}
-	h.mu.Unlock()
+	ins := h.runningWhere(func(_ string, in *instance) bool { return in.manifest.Status })
 	var out []Problem
 	for name, in := range ins {
 		in.mu.Lock()

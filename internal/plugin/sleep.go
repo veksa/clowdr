@@ -77,14 +77,10 @@ func (h *Host) sleepIdle(ctx context.Context) {
 		return
 	}
 	defer h.installing.Unlock()
-	h.mu.Lock()
-	ins := make(map[string]*instance, len(h.running))
-	for name, in := range h.running {
-		if _, dev := h.Dev[name]; !dev && in.manifest.OnDemand {
-			ins[name] = in
-		}
-	}
-	h.mu.Unlock()
+	ins := h.runningWhere(func(name string, in *instance) bool {
+		_, dev := h.Dev[name]
+		return !dev && in.manifest.OnDemand
+	})
 	now := time.Now()
 	for name, in := range ins {
 		in.mu.Lock()
