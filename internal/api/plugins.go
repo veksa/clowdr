@@ -112,6 +112,7 @@ func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.
 	admin("DELETE /v1/plugins/{name}", s.uninstallPlugin)
 	admin("POST /v1/plugins/{name}/restart", s.restartPlugin)
 	admin("POST /v1/plugins/{name}/upgrade", s.upgradePlugin)
+	admin("GET /v1/plugins/history", s.pluginHistory)
 	admin("GET /v1/plugins/{name}/logs", s.pluginLogs)
 	// The routes of plugins themselves: any method, the rest of the path is the plugin's.
 	admin("/v1/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +170,7 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	if req.Image == "" {
 		p = s.Plugins.Official(p)
 	}
-	m, err := s.Plugins.Install(r.Context(), p)
+	m, err := s.Plugins.Install(actorCtx(r), p)
 	if err != nil {
 		if p.Official {
 			err = fmt.Errorf("official plugin %s (%s): %w; another plugin needs --image or --push", req.Name, p.Image, err)
@@ -183,7 +184,7 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if err := s.Plugins.Uninstall(r.Context(), name, r.URL.Query().Get("purge") == "1"); err != nil {
+	if err := s.Plugins.Uninstall(actorCtx(r), name, r.URL.Query().Get("purge") == "1"); err != nil {
 		writeErr(w, errStatus(err), err.Error())
 		return
 	}
@@ -204,7 +205,7 @@ func (s *Server) upgradePlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	m, err := s.Plugins.Upgrade(r.Context(), name, req.Image, req.Grants)
+	m, err := s.Plugins.Upgrade(actorCtx(r), name, req.Image, req.Grants)
 	switch {
 	case errors.Is(err, plugin.ErrUpToDate):
 		writeErr(w, http.StatusConflict, err.Error())
@@ -217,8 +218,34 @@ func (s *Server) upgradePlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, m)
 }
 
+// actorCtx marks what a request does to the plugins as done by its token (the plugin log).
+func actorCtx(r *http.Request) context.Context {
+	return plugin.WithActor(r.Context(), principal(r).Name())
+}
+
+// pluginHistory is the plugin log, newest first: ?plugin= one plugin, ?n= how many (default 50).
+func (s *Server) pluginHistory(w http.ResponseWriter, r *http.Request) {
+	n := 50
+	if v := r.URL.Query().Get("n"); v != "" {
+		var err error
+		if n, err = strconv.Atoi(v); err != nil || n < 1 {
+			writeErr(w, 400, "bad n")
+			return
+		}
+	}
+	es, err := s.Plugins.History(r.URL.Query().Get("plugin"), n)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if es == nil {
+		es = []store.PluginEvent{}
+	}
+	writeJSON(w, 200, es)
+}
+
 func (s *Server) restartPlugin(w http.ResponseWriter, r *http.Request) {
-	m, err := s.Plugins.Restart(r.Context(), r.PathValue("name"))
+	m, err := s.Plugins.Restart(actorCtx(r), r.PathValue("name"))
 	if err != nil {
 		writeErr(w, errStatus(err), err.Error())
 		return

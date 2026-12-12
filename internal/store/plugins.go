@@ -1,6 +1,8 @@
 package store
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -10,15 +12,13 @@ import (
 // like the npm records, so the database still opens in an older binary.
 var bPlugins = []byte("plugins") // key: plugin name
 
-// Plugin is an installed server plugin: the image it runs and what the admin let it do.
-// Counted is the memory p counts against the server: its reserve, or its limit.
-func (p Plugin) Counted() int64 {
-	if p.Reserve > 0 && p.Reserve < p.Memory {
-		return p.Reserve
-	}
-	return p.Memory
-}
+// bPluginLog is what was done to the plugins, oldest first (key: sequence).
+var bPluginLog = []byte("plugin_log")
 
+// pluginLogKeep is how many entries the plugin log keeps (a variable for tests).
+var pluginLogKeep uint64 = 1000
+
+// Plugin is an installed server plugin: the image it runs and what the admin let it do.
 type Plugin struct {
 	Name string `json:"name"`
 	// Image is the reference the admin installed (a tag, a digest or clowdr.local/plugin/…);
@@ -40,6 +40,14 @@ type Plugin struct {
 	Version   string    `json:"version,omitempty"`
 	Installed time.Time `json:"installed"`
 	Updated   time.Time `json:"updated"`
+}
+
+// Counted is the memory p counts against the server: its reserve, or its limit.
+func (p Plugin) Counted() int64 {
+	if p.Reserve > 0 && p.Reserve < p.Memory {
+		return p.Reserve
+	}
+	return p.Memory
 }
 
 func (s *Store) Plugin(name string) (p Plugin, err error) {
@@ -64,4 +72,57 @@ func (s *Store) PutPlugin(p Plugin) error {
 
 func (s *Store) DeletePlugin(name string) error {
 	return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bPlugins).Delete([]byte(name)) })
+}
+
+// PluginEvent is one thing done to a plugin: installed, upgraded, removed, restarted, or one of
+// these that failed; by an admin token or by clowdrd itself.
+type PluginEvent struct {
+	Time   time.Time `json:"time"`
+	Plugin string    `json:"plugin"`
+	Action string    `json:"action"` // install | upgrade | remove | restart
+	By     string    `json:"by"`     // admin:<token id>, or clowdrd
+	Image  string    `json:"image,omitempty"`
+	// From and To are the plugin's versions before and after.
+	From  string `json:"from,omitempty"`
+	To    string `json:"to,omitempty"`
+	Error string `json:"error,omitempty"` // it failed: the plugin runs as before
+}
+
+// LogPlugin adds e to the plugin log, which keeps the last pluginLogKeep entries.
+func (s *Store) LogPlugin(e PluginEvent) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bPluginLog)
+		seq, _ := b.NextSequence()
+		if err := put(tx, bPluginLog, fmt.Sprintf("%016d", seq), e); err != nil {
+			return err
+		}
+		if seq <= pluginLogKeep {
+			return nil
+		}
+		// the keys are the sequence, zero-padded: the ones up to seq-keep are older
+		last := fmt.Sprintf("%016d", seq-pluginLogKeep)
+		c := b.Cursor()
+		for k, _ := c.First(); k != nil && string(k) <= last; k, _ = c.First() {
+			if err := b.Delete(k); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// PluginLog is the plugin log, newest first, of plugin name ("" = all), at most n entries.
+func (s *Store) PluginLog(name string, n int) (out []PluginEvent, err error) {
+	err = s.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket(bPluginLog).Cursor()
+		for k, v := c.Last(); k != nil && len(out) < n; k, v = c.Prev() {
+			var e PluginEvent
+			if json.Unmarshal(v, &e) != nil || (name != "" && e.Plugin != name) {
+				continue
+			}
+			out = append(out, e)
+		}
+		return nil
+	})
+	return
 }

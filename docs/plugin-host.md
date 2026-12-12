@@ -60,6 +60,7 @@ clowctl plugin ls                 # version, state (running, sleeping, down, dev
 clowctl plugin upgrade ota --image ghcr.io/acme/ota@sha256:…   # keeps grants, env and memory
 clowctl plugin upgrade ota --push ota-plugin --grant net:egress  # --grant adds what the new version asks for
 clowctl plugin logs ota -f
+clowctl plugin history [ota]      # installs, upgrades, removals, restarts: by which admin token or clowdrd, failures
 clowctl plugin restart ota
 clowctl plugin rm ota             # the data volume stays; --purge deletes it
 ```

@@ -85,3 +85,39 @@ func TestUpgradeOfAnOfficialPlugin(t *testing.T) {
 		t.Fatalf("not moved: %+v", p)
 	}
 }
+
+// TestHistoryOfThePlugins records installs, upgrades, failures, restarts and removals with who
+// did them: the admin token of the request, or clowdrd.
+func TestHistoryOfThePlugins(t *testing.T) {
+	h, d, _ := newHost(t)
+	admin := WithActor(context.Background(), "admin:tok1")
+	d.image("ghcr.io/acme/ota:1", otaManifest)
+	ota := store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: otaManifest.Capabilities, Memory: 24 << 20}
+	if _, err := h.Install(admin, ota); err != nil {
+		t.Fatal(err)
+	}
+	v2 := otaManifest
+	v2.Version = "2.0.0"
+	v2.Capabilities = append(slices.Clone(otaManifest.Capabilities), pluginsdk.CapEgress)
+	d.image("ghcr.io/acme/ota:2", v2)
+	h.Upgrade(admin, "ota", "ghcr.io/acme/ota:2", nil) // refused: not granted
+	if _, err := h.Restart(context.Background(), "ota"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Uninstall(admin, "ota", true); err != nil {
+		t.Fatal(err)
+	}
+	es, _ := h.History("ota", 10)
+	var got []string
+	for _, e := range es {
+		line := e.Action + " " + e.From + ">" + e.To + " by " + e.By
+		if e.Error != "" {
+			line += " failed"
+		}
+		got = append(got, line)
+	}
+	want := []string{"remove with its data 1.0.0> by admin:tok1", "restart 1.0.0>1.0.0 by clowdrd", "upgrade 1.0.0> by admin:tok1 failed", "install >1.0.0 by admin:tok1"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("history\n%s", strings.Join(got, "\n"))
+	}
+}

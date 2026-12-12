@@ -49,6 +49,8 @@ type Store interface {
 	Plugins() ([]store.Plugin, error)
 	PutPlugin(p store.Plugin) error
 	DeletePlugin(name string) error
+	LogPlugin(e store.PluginEvent) error
+	PluginLog(name string, n int) ([]store.PluginEvent, error)
 	Projects() ([]store.Project, error)
 	Services(project string) ([]store.Service, error)
 }
@@ -164,11 +166,7 @@ func (h *Host) wait() time.Duration {
 	return startWait
 }
 
-// Install installs plugin p.Name from p.Image, or replaces the installed one, and returns its
-// manifest. The plugin must start and answer within the wait, with a manifest of the same name
-// that asks for no capability beyond p.Grants; otherwise the old version (if any) is started
-// again and nothing is saved.
-func (h *Host) Install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, error) {
+func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, error) {
 	if !spec.ValidName(p.Name) {
 		return pluginsdk.Manifest{}, fmt.Errorf("invalid plugin name %q", p.Name)
 	}
@@ -399,8 +397,7 @@ func (h *Host) remove(ctx context.Context, name string) error {
 	return nil
 }
 
-// Uninstall removes plugin name; purge removes its data volume too.
-func (h *Host) Uninstall(ctx context.Context, name string, purge bool) error {
+func (h *Host) uninstall(ctx context.Context, name string, purge bool) error {
 	h.installing.Lock()
 	defer h.installing.Unlock()
 	p, err := h.Store.Plugin(name)
@@ -423,8 +420,7 @@ func (h *Host) Uninstall(ctx context.Context, name string, purge bool) error {
 	return nil
 }
 
-// Restart starts the container of an installed plugin again.
-func (h *Host) Restart(ctx context.Context, name string) (pluginsdk.Manifest, error) {
+func (h *Host) restart(ctx context.Context, name string) (pluginsdk.Manifest, error) {
 	h.installing.Lock()
 	defer h.installing.Unlock()
 	p, err := h.Store.Plugin(name)

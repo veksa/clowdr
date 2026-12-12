@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,13 +16,14 @@ import (
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
+	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // pluginCmd manages server plugins (docs/plugin-host.md).
 func (a *app) pluginCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "plugin", Short: "Server plugins: install, upgrade, list, remove, restart, logs (admin)"}
-	cmd.AddCommand(a.pluginInstallCmd(), a.pluginUpgradeCmd(), a.pluginLsCmd(), a.pluginRmCmd(), a.pluginRestartCmd(), a.pluginLogsCmd())
+	cmd := &cobra.Command{Use: "plugin", Short: "Server plugins: install, upgrade, list, remove, restart, logs, history (admin)"}
+	cmd.AddCommand(a.pluginInstallCmd(), a.pluginUpgradeCmd(), a.pluginHistoryCmd(), a.pluginLsCmd(), a.pluginRmCmd(), a.pluginRestartCmd(), a.pluginLogsCmd())
 	return cmd
 }
 
@@ -40,6 +42,52 @@ func (a *app) pluginTarget(ctx context.Context) (*target, error) {
 		}
 	}
 	return nil, errors.New("this server has no plugin host (needs a newer clowdrd: clowdr self-update on the server)")
+}
+
+func (a *app) pluginHistoryCmd() *cobra.Command {
+	var n int
+	cmd := &cobra.Command{
+		Use:   "history [name]",
+		Short: "What was done to the plugins, newest first: installs, upgrades, removals, restarts, by whom",
+		Long: `What was done to the server's plugins, newest first: installs, upgrades, removals and
+restarts, by which admin token or by clowdrd itself (an official plugin following clowdrd's
+version, a plugin platform.yml declares), with the versions before and after and why it failed.
+The server keeps the last 1000.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			t, err := a.pluginTarget(ctx)
+			if err != nil {
+				return err
+			}
+			q := url.Values{"n": {fmt.Sprint(n)}}
+			if len(args) == 1 {
+				q.Set("plugin", args[0])
+			}
+			var es []store.PluginEvent
+			if err := t.client.Do(ctx, "GET", "/v1/plugins/history?"+q.Encode(), nil, &es); err != nil {
+				return err
+			}
+			if a.json() {
+				return a.printJSON(es)
+			}
+			w := a.table("TIME", "PLUGIN", "ACTION", "VERSION", "BY", "RESULT")
+			for _, e := range es {
+				v := e.To
+				if e.From != "" && e.From != e.To {
+					v = e.From + " → " + cmp.Or(e.To, "?")
+				}
+				result := "ok"
+				if e.Error != "" {
+					result = "failed: " + e.Error
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", e.Time.Local().Format("2006-01-02 15:04"), e.Plugin, e.Action, cmp.Or(v, "-"), e.By, result)
+			}
+			return w.Flush()
+		},
+	}
+	cmd.Flags().IntVarP(&n, "n", "n", 50, "how many entries")
+	return cmd
 }
 
 func (a *app) pluginUpgradeCmd() *cobra.Command {
