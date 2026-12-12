@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -185,11 +184,23 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	go mon.Run(ctx)
 	go func() {
 		plugins.Start(ctx)
-		for _, w := range moveToPlugins(ctx, st, o.StateDir, started, plugins, plat, log) {
-			warnings.add(w)
+		// a move or a declared plugin that failed (no network, a release not published yet) is
+		// tried again every hour, not only at the next start
+		settle := func() bool {
+			ws := moveToPlugins(ctx, st, o.StateDir, started, plugins, plat, log)
+			warnings.set("moves", ws)
+			return len(ws) > 0 || installDeclared(ctx, plugins, plat, log) > 0
 		}
-		installDeclared(ctx, plugins, plat, log)
-		plugins.Run(ctx)
+		retry := settle()
+		go plugins.Run(ctx)
+		for retry {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(settleEvery):
+			}
+			retry = settle()
+		}
 	}()
 
 	// nginx: make sure the container runs on the current config (checked reload if it already ran).
@@ -441,20 +452,39 @@ func lowDisk(stateDir string) error {
 // startWarnings are what went wrong at start, for platform status.
 type startWarnings struct {
 	mu   sync.Mutex
-	list []string
+	keys []string
+	by   map[string][]string
 }
 
-func (w *startWarnings) add(s string) {
+// set replaces the warnings of key: what one more try of the same thing says now.
+func (w *startWarnings) set(key string, ws []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.list = append(w.list, s)
+	w.put(key, ws)
+}
+
+func (w *startWarnings) put(key string, ws []string) {
+	if w.by == nil {
+		w.by = map[string][]string{}
+	}
+	if _, ok := w.by[key]; !ok {
+		w.keys = append(w.keys, key)
+	}
+	w.by[key] = ws
 }
 
 func (w *startWarnings) all() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return slices.Clone(w.list)
+	var out []string
+	for _, k := range w.keys {
+		out = append(out, w.by[k]...)
+	}
+	return out
 }
+
+// settleEvery is how often a move or a declared plugin that failed is tried again.
+const settleEvery = time.Hour
 
 // declared is the install of plugin name as platform.yml declares it: its config goes in the
 // environment, as JSON.
@@ -474,8 +504,9 @@ func declared(name string, c config.InstallConf) (store.Plugin, error) {
 }
 
 // installDeclared installs the plugins platform.yml declares (install, notify.telegram) that are
-// not installed as declared. One that fails is logged; platform status lists it as missing.
-func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) {
+// not installed as declared, and returns how many failed. One that fails is logged; platform
+// status lists it as missing.
+func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) (failed int) {
 	decl := plat.DeclaredPlugins()
 	// An official plugin platform.yml configures (npm, analytics) that is installed without an
 	// install: entry gets platform.yml's config too, so a change there reaches it.
@@ -496,10 +527,12 @@ func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Pla
 		p, err := declared(name, c)
 		if err != nil {
 			log.Error("plugin declared in platform.yml", "plugin", name, "err", err)
-			continue
+			continue // the same next time: platform.yml must change
 		}
 		if err := plugins.Ensure(ctx, p); err != nil {
 			log.Error("plugin declared in platform.yml did not install", "plugin", name, "err", err)
+			failed++
 		}
 	}
+	return failed
 }

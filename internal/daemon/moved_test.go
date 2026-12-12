@@ -193,3 +193,18 @@ func TestMoveToPlugins(t *testing.T) {
 		t.Fatal("moved again")
 	}
 }
+
+// TestWarningsOfATryAgain: a move that succeeds on a later try takes its warning away; the
+// other warnings stay.
+func TestWarningsOfATryAgain(t *testing.T) {
+	var w startWarnings
+	w.set("nginx", []string{"nginx config"})
+	w.set("moves", []string{"npm did not move"})
+	if got := strings.Join(w.all(), "|"); got != "nginx config|npm did not move" {
+		t.Fatal(got)
+	}
+	w.set("moves", nil)
+	if got := strings.Join(w.all(), "|"); got != "nginx config" {
+		t.Fatal(got)
+	}
+}
