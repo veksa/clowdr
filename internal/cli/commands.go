@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -768,11 +769,18 @@ func (a *app) contextCmd() *cobra.Command {
 		Short: "Remove a context",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			c := a.cfg.Contexts[args[0]]
 			delete(a.cfg.Contexts, args[0])
 			if a.cfg.Current == args[0] {
 				a.cfg.Current = ""
 			}
-			return a.cfg.Save()
+			if err := a.cfg.Save(); err != nil {
+				return err
+			}
+			if c != nil && c.Fingerprint != "" && a.cfg.byServer(c.Server) == nil {
+				untrustForDocker(cmd.Context(), c.Server, c.Fingerprint, a.err)
+			}
+			return nil
 		},
 	})
 	return cmd
@@ -847,6 +855,60 @@ func trustForDocker(ctx context.Context, server, fingerprint string, log io.Writ
 		fmt.Fprintf(log, "if docker push still fails with an x509 error, trust it in Windows: certutil -user -addstore Root %s\n", filepath.Join(dirs[0], "ca.crt"))
 	}
 	return nil
+}
+
+// untrustForDocker removes what trustForDocker installed for server: each ca.crt that still
+// holds the certificate pinned as fingerprint (another one, put there by hand or by a newer
+// context, stays). Failures are only reported: the context is already gone.
+func untrustForDocker(ctx context.Context, server, fingerprint string, log io.Writer) {
+	u, err := url.Parse(server)
+	if err != nil || u.Host == "" {
+		return
+	}
+	dir := certsDirName(u.Host)
+	var dirs []string
+	if home, err := homeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".docker", "certs.d", dir))
+	}
+	if goruntime.GOOS == "linux" {
+		dirs = append(dirs, filepath.Join("/etc/docker/certs.d", dir))
+	}
+	for _, d := range dirs {
+		f := filepath.Join(d, "ca.crt")
+		b, err := os.ReadFile(f)
+		if err != nil || !pemHasFingerprint(b, fingerprint) {
+			continue
+		}
+		if err := os.Remove(f); err != nil {
+			fmt.Fprintf(log, "warning: %v\n", err)
+			continue
+		}
+		os.Remove(d) // only when empty
+		fmt.Fprintf(log, "docker no longer trusts %s via %s\n", u.Host, f)
+	}
+	if profile, ok := colimaProfile(dockerEndpoint(ctx)); ok {
+		target := "/etc/docker/certs.d/" + dir
+		b, err := exec.CommandContext(ctx, "colima", "ssh", "-p", profile, "--", "sudo", "cat", target+"/ca.crt").Output()
+		if err != nil || !pemHasFingerprint(b, fingerprint) {
+			return
+		}
+		rm := exec.CommandContext(ctx, "colima", "ssh", "-p", profile, "--", "sudo", "sh", "-c", "rm -f '"+target+"/ca.crt' && rmdir '"+target+"' 2>/dev/null; true")
+		if out, err := rm.CombinedOutput(); err != nil {
+			fmt.Fprintf(log, "warning: colima %s: %v %s\n", profile, err, strings.TrimSpace(string(out)))
+			return
+		}
+		fmt.Fprintf(log, "docker no longer trusts %s via colima %s:%s/ca.crt\n", u.Host, profile, target)
+	}
+}
+
+// pemHasFingerprint reports whether the PEM certificate in b has the sha256 fingerprint fp.
+func pemHasFingerprint(b []byte, fp string) bool {
+	blk, _ := pem.Decode(b)
+	if blk == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(blk.Bytes)
+	return err == nil && strings.EqualFold(api.CertFingerprint(cert), fp)
 }
 
 // colimaProfile reports the colima profile whose docker socket endpoint is:

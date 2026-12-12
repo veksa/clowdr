@@ -1,8 +1,21 @@
 package cli
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"io"
+	"math/big"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/config"
 )
 
@@ -63,4 +76,44 @@ func TestUsesDocker(t *testing.T) {
 			t.Errorf("usesDocker(%+v) = %v", *s, got)
 		}
 	}
+}
+
+// TestUntrustForDocker: removing a context takes back the ca.crt trustForDocker wrote for its
+// server, and only that one: a certificate with another fingerprint stays.
+func TestUntrustForDocker(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("DOCKER_HOST", "tcp://127.0.0.1:1") // not colima
+	mine, theirs := testCertPEM(t), testCertPEM(t)
+	blk, _ := pem.Decode(mine)
+	cert, _ := x509.ParseCertificate(blk.Bytes)
+	fp := api.CertFingerprint(cert)
+
+	dir := filepath.Join(home, ".docker", "certs.d", certsDirName("deploy.example.test:7443"))
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "ca.crt"), theirs, 0o644)
+	untrustForDocker(context.Background(), "https://deploy.example.test:7443", fp, io.Discard)
+	if _, err := os.Stat(filepath.Join(dir, "ca.crt")); err != nil {
+		t.Fatal("a certificate with another fingerprint was removed:", err)
+	}
+
+	os.WriteFile(filepath.Join(dir, "ca.crt"), mine, 0o644)
+	untrustForDocker(context.Background(), "https://deploy.example.test:7443", fp, io.Discard)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("the pinned certificate and its folder stay:", err)
+	}
+}
+
+func testCertPEM(t *testing.T) []byte {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "deploy.example.test"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
