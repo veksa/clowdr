@@ -36,7 +36,7 @@ running install.sh again on it; it keeps the state and restarts clowdrd, nginx k
 			}
 			if strings.HasPrefix(filepath.Base(exe), "clowdrd") {
 				// On the server clowctl is a symlink to the daemon binary.
-				return fmt.Errorf("%s is the server binary: update it with install.sh (curl -fsSL %s/latest/download/install.sh | sh)", exe, release.Base())
+				return fmt.Errorf("%s is the server binary: update it with install.sh (%s)", exe, installLine(release.Base()+"/latest/download"))
 			}
 			src, err := release.Default(&http.Client{Timeout: 5 * time.Minute})
 			if err != nil {
@@ -52,7 +52,7 @@ running install.sh again on it; it keeps the state and restarts clowdrd, nginx k
 				return err
 			}
 			fmt.Fprintf(a.out, "clowctl %s → %s\n", a.version, v)
-			fmt.Fprintf(a.out, "server: curl -fsSL %s/download/%s/install.sh | sh\n", u.src.Base, v)
+			fmt.Fprintf(a.out, "server: %s\n", installLine(u.src.Base+"/download/"+v))
 			return nil
 		},
 	}
@@ -139,4 +139,10 @@ func replaceExecutable(exe string, bin []byte) error {
 		return nil
 	}
 	return os.Rename(tmp.Name(), exe)
+}
+
+// installLine is the command that installs or updates clowdrd from the release files at dir:
+// install.sh refuses to run but as root.
+func installLine(dir string) string {
+	return "curl -fsSL " + dir + "/install.sh | sudo sh"
 }

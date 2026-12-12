@@ -1,5 +1,5 @@
 #!/bin/sh
-# clowdr server install: curl -fsSL https://github.com/veksa/clowdr/releases/latest/download/install.sh | sh
+# clowdr server install: curl -fsSL https://github.com/veksa/clowdr/releases/latest/download/install.sh | sudo sh
 # Options (sh -s -- ...): --domain example.com  --version v0.1.0
 #   --binary ./clowdrd   install a local build instead of downloading a release
 #   --plugins ./dir      with --binary: the official plugins of that build, files

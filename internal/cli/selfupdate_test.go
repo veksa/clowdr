@@ -109,3 +109,10 @@ func TestSelfUpdateNeedsSignature(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallLineRunsAsRoot: install.sh stops unless root, so the line clowctl prints says sudo.
+func TestInstallLineRunsAsRoot(t *testing.T) {
+	if got := installLine("https://example.test/releases/download/v0.4.0"); got != "curl -fsSL https://example.test/releases/download/v0.4.0/install.sh | sudo sh" {
+		t.Fatal(got)
+	}
+}
