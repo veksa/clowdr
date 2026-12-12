@@ -236,7 +236,7 @@ func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate, FeatureIndexNow)
 	if s.Plugins != nil {
 		v.Features = append(v.Features, FeaturePluginHost)
-		v.Plugins = s.Plugins.Running()
+		v.Plugins = s.Plugins.Installed()
 	}
 	if info, err := s.Engine.Docker.Info(r.Context()); err == nil {
 		v.Docker = info.ServerVersion

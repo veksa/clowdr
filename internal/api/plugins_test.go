@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/veksa/clowdr/internal/plugin"
+	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
@@ -143,4 +144,22 @@ func newServer(t *testing.T, s *Server) *httptest.Server {
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// TestVersionListsInstalledPlugins: a plugin that is installed but not up (clowdrd starting, the
+// plugin down) is one the server has: its commands get its answer, not "install it".
+func TestVersionListsInstalledPlugins(t *testing.T) {
+	e := newEnv(t)
+	e.api.Plugins = &plugin.Host{Docker: e.d, Store: e.st, Log: e.api.Log}
+	if err := e.st.PutPlugin(store.Plugin{Name: "analytics", Image: "x", Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(t, e.api)
+	var v Version
+	if err := NewClient(srv.URL, e.admin.Token, "").Do(context.Background(), "GET", "/v1/version", nil, &v); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(v.Plugins, ",") != "analytics" {
+		t.Fatalf("plugins %v", v.Plugins)
+	}
 }

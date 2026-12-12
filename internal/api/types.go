@@ -149,8 +149,8 @@ type Version struct {
 	// Features lists what this server supports beyond the base API ("npm", "plugins"), so a newer CLI can
 	// tell an old server apart from a failure.
 	Features []string `json:"features,omitempty"`
-	// Plugins are the server plugins that run (plugin-host), for a CLI whose commands talk to
-	// one: any token may know which run.
+	// Plugins are the server's installed plugins (plugin-host), running, asleep or down, for a
+	// CLI whose commands talk to one: any token may know which there are.
 	Plugins []string `json:"plugins,omitempty"`
 }
 

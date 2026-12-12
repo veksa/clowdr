@@ -21,7 +21,7 @@ func (e *notServed) Error() string { return e.msg }
 var errNoPluginHost = &notServed{"the server is too old for this: run install.sh again on the server"}
 
 // movedServed tells who serves a feature that moved into plugin name: the core of an older
-// clowdrd (legacy, which lists feature), or the plugin, which must run.
+// clowdrd (legacy, which lists feature), or the plugin, which must be installed.
 func movedServed(ctx context.Context, c *api.Client, feature, name string) (legacy bool, err error) {
 	var v api.Version
 	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
@@ -33,7 +33,7 @@ func movedServed(ctx context.Context, c *api.Client, feature, name string) (lega
 	case slices.Contains(v.Plugins, name):
 		return false, nil
 	case slices.Contains(v.Features, api.FeaturePluginHost):
-		return false, &notServed{fmt.Sprintf("the server runs no %s plugin: clowctl plugin install %s", name, name)}
+		return false, &notServed{fmt.Sprintf("the server has no %s plugin: clowctl plugin install %s", name, name)}
 	}
 	return false, errNoPluginHost
 }

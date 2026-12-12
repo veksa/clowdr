@@ -577,11 +577,16 @@ func (h *Host) Logs(ctx context.Context, name string, follow bool, tail string) 
 	return h.Docker.ContainerLogs(ctx, ContainerName(name), follow, tail, time.Time{})
 }
 
-// Running lists the plugins that run now, developer plugins among them.
-func (h *Host) Running() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := slices.Collect(maps.Keys(h.running))
+// Installed lists the installed plugins, running, sleeping or down (one that is down answers
+// 503, which says more than a plugin that is not there), and the developer plugins.
+func (h *Host) Installed() []string {
+	ps, _ := h.Store.Plugins()
+	out := slices.Collect(maps.Keys(h.Dev))
+	for _, p := range ps {
+		if !slices.Contains(out, p.Name) {
+			out = append(out, p.Name)
+		}
+	}
 	slices.Sort(out)
 	return out
 }

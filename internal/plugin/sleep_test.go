@@ -46,8 +46,8 @@ func TestOnDemandPluginSleepsAndWakes(t *testing.T) {
 	if state() != "sleeping" || d.ByName[ContainerName("reg")].Running {
 		t.Fatalf("an idle plugin did not sleep: %s", state())
 	}
-	if rs := h.Running(); len(rs) != 1 {
-		t.Fatalf("a sleeping plugin is still one the server runs: %v", rs)
+	if rs := h.Installed(); len(rs) != 1 {
+		t.Fatalf("a sleeping plugin is still one the server has: %v", rs)
 	}
 
 	// a route of a kind it was not granted does not wake it
