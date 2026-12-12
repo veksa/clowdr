@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -103,8 +104,8 @@ func (a *app) runPlugin(ctx context.Context, root *cobra.Command, name string, g
 		if err := json.Unmarshal(raw, &f); err != nil {
 			return err
 		}
-		io.WriteString(a.out, f.Out)
-		io.WriteString(a.err, f.Err)
+		io.WriteString(a.out, plainText(f.Out))
+		io.WriteString(a.err, plainText(f.Err))
 		if f.Exit != nil {
 			code, got = *f.Exit, true
 		}
@@ -150,4 +151,15 @@ func (a *app) runExternal(ctx context.Context, root *cobra.Command, bin string, 
 		return exitError(exit.ExitCode())
 	}
 	return err
+}
+
+// plainText drops the control characters of s but tab and line ends: what a plugin prints may
+// not move the cursor, rewrite the terminal's title or clipboard, or hide a line it wrote.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r == '\r' || !unicode.IsControl(r) {
+			return r
+		}
+		return -1
+	}, s)
 }

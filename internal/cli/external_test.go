@@ -52,3 +52,10 @@ func TestExternalCommandGetsTheTarget(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestPlainTextDropsTerminalControls(t *testing.T) {
+	in := "ok\x1b]52;c;ZXZpbA==\x07 done\x1b[2J\u009b1m\n\tnext\r\n"
+	if got := plainText(in); got != "ok]52;c;ZXZpbA== done[2J1m\n\tnext\r\n" {
+		t.Fatalf("%q", got)
+	}
+}

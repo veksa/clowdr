@@ -92,7 +92,7 @@ Every command is for the admin token.
 | `notify:send` | sending notifications through the host API, to whatever plugins deliver them |
 | `hooks:deploy` | the deploy hooks of services with a `plugins.<plugin>` block in `deploy.yml`: check it, claim paths of the service's domains, and run once a release is live |
 | `hooks:cli` | `clowctl <plugin> …` runs in the plugin, with the project's token |
-| `sites:read` | reading the server's own sites through its nginx (host API `fetch`), with no network |
+| `sites:read` | reading the server's own sites through its nginx (host API `fetch`), with no network. The request comes from 127.0.0.1 with no headers of the plugin's: a site that shows the host more than a visitor shows it to the plugin too |
 | `logs:read` | listing, reading and following the projects' streams (app, trace, metric, analytics, access) through the host API; never the server's own |
 | `logs:write` | appending to the projects' analytics streams (records brought in from elsewhere); no other kind |
 | `net:egress` | a network with a way out; without it the container has only its loopback |
