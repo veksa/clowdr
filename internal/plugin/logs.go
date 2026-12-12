@@ -40,14 +40,21 @@ var (
 // followBuffer is how many lines one follower may be behind before it misses some.
 const followBuffer = 4096
 
-// maxAppend bounds one append call.
-const maxAppend = 64 << 20
+// maxAppend bounds one append call; appendBatch is how much of it is held at once.
+const (
+	maxAppend   = 64 << 20
+	appendBatch = 1 << 20
+)
+
+// maxFollows is how many follow calls one plugin may hold open: each keeps a buffer.
+const maxFollows = 4
 
 var streamName = regexp.MustCompile(`^[a-z0-9_][a-z0-9_.-]{0,62}$`)
 
 // follower is one open follow call: lines of its kind go to ch; a line that does not fit is
 // missed, and the follower is told from when, once per project until it catches up.
 type follower struct {
+	plugin string
 	kind   string
 	ch     chan pluginsdk.LogEntry
 	mu     sync.Mutex
@@ -94,15 +101,23 @@ func (h *Host) serveLogs(mux *http.ServeMux, name string) {
 		q := r.URL.Query()
 		projects := h.Streams.Projects()
 		if p := q.Get("project"); p != "" {
+			if !projectStream(p) {
+				http.Error(w, "no project "+p, http.StatusBadRequest)
+				return
+			}
 			projects = []string{p}
 		}
 		kinds := logKinds
 		if k := q.Get("kind"); k != "" {
+			if !slices.Contains(logKinds, k) {
+				http.Error(w, "kind: one of "+strings.Join(logKinds, ", "), http.StatusBadRequest)
+				return
+			}
 			kinds = []string{k}
 		}
 		out := []pluginsdk.LogStream{}
 		for _, p := range projects {
-			if p == logs.Platform {
+			if !projectStream(p) {
 				continue
 			}
 			for _, k := range kinds {
@@ -145,7 +160,7 @@ func (h *Host) serveLogs(mux *http.ServeMux, name string) {
 		err := h.Streams.Read(k, lq, func(l logs.Line) { enc.Encode(pluginsdk.LogLine(l)) })
 		bw.Flush()
 		if err != nil {
-			h.Log.Warn("plugin: log read", "plugin", name, "stream", k.String(), "err", err)
+			h.log().Warn("plugin: log read", "plugin", name, "stream", k.String(), "err", err)
 		}
 	})
 	mux.HandleFunc("GET "+pluginsdk.HostLogFollow, func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +172,7 @@ func (h *Host) serveLogs(mux *http.ServeMux, name string) {
 			http.Error(w, "kind: one of "+strings.Join(logKinds, ", "), http.StatusBadRequest)
 			return
 		}
-		h.follow(w, r, kind)
+		h.follow(w, r, name, kind)
 	})
 	mux.HandleFunc("POST "+pluginsdk.HostLogAppend, func(w http.ResponseWriter, r *http.Request) {
 		if h.Streams == nil {
@@ -175,29 +190,54 @@ func (h *Host) serveLogs(mux *http.ServeMux, name string) {
 			http.Error(w, "no project "+k.Project, http.StatusNotFound)
 			return
 		}
+		// in batches, so a large call holds little at once; a call that fails halfway has
+		// appended what came before the failure
 		var lines []logs.Line
+		size := 0
+		var appendErr error
+		flush := func() {
+			if appendErr == nil && len(lines) > 0 {
+				appendErr = h.Streams.Append(k, lines...)
+			}
+			lines, size = lines[:0], 0
+		}
 		err := pluginsdk.ReadLines(http.MaxBytesReader(w, r.Body, maxAppend), func(s string) {
 			var l pluginsdk.LogLine
 			if json.Unmarshal([]byte(s), &l) == nil && l.T > 0 {
 				lines = append(lines, logs.Line(l))
+				if size += len(s); size >= appendBatch {
+					flush()
+				}
 			}
 		})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := h.Streams.Append(k, lines...); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		flush()
+		if appendErr != nil {
+			http.Error(w, appendErr.Error(), http.StatusInternalServerError)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
-// follow streams the lines of kind to the caller until it goes away.
-func (h *Host) follow(w http.ResponseWriter, r *http.Request, kind string) {
-	f := &follower{kind: kind, ch: make(chan pluginsdk.LogEntry, followBuffer), missed: map[string]time.Time{}}
+// follow streams the lines of kind to plugin's caller until it goes away.
+func (h *Host) follow(w http.ResponseWriter, r *http.Request, plugin, kind string) {
+	f := &follower{plugin: plugin, kind: kind, ch: make(chan pluginsdk.LogEntry, followBuffer), missed: map[string]time.Time{}}
 	h.mu.Lock()
+	open := 0
+	for _, o := range h.followers {
+		if o.plugin == plugin {
+			open++
+		}
+	}
+	if open >= maxFollows {
+		h.mu.Unlock()
+		http.Error(w, fmt.Sprintf("a plugin follows at most %d streams at once", maxFollows), http.StatusTooManyRequests)
+		return
+	}
 	h.followers = append(slices.Clone(h.followers), f)
 	h.mu.Unlock()
 	defer func() {
@@ -249,12 +289,18 @@ func logKey(w http.ResponseWriter, r *http.Request, kinds []string) (logs.Key, b
 	switch {
 	case !slices.Contains(kinds, k.Kind):
 		http.Error(w, "kind: one of "+strings.Join(kinds, ", "), http.StatusBadRequest)
-	case k.Project == logs.Platform || !streamName.MatchString(k.Project) || k.Name != "_" && !streamName.MatchString(k.Name):
+	case !projectStream(k.Project) || k.Name != "_" && !streamName.MatchString(k.Name):
 		http.Error(w, fmt.Sprintf("no stream %s", k), http.StatusBadRequest)
 	default:
 		return k, true
 	}
 	return k, false
+}
+
+// projectStream tells whether p names a project's streams: not the server's own (logs.Platform,
+// and whatever else starts with _), nothing that leaves the folder of the streams.
+func projectStream(p string) bool {
+	return streamName.MatchString(p) && !strings.HasPrefix(p, "_")
 }
 
 func (h *Host) projectExists(name string) bool {

@@ -62,6 +62,11 @@ func TestLogsThroughTheHostAPI(t *testing.T) {
 	if err := host.ReadLog(ctx, pluginsdk.LogStream{Project: "shop", Kind: logs.KindApp, Name: "../../x"}, pluginsdk.LogQuery{}, func(pluginsdk.LogLine) {}); err == nil {
 		t.Fatal("a path out of the store was read")
 	}
+	for _, q := range [][2]string{{"_platform", ""}, {"..", ""}, {"shop/../_platform", ""}, {"", "../x"}} {
+		if ss, err := host.LogStreams(ctx, q[0], q[1]); err == nil {
+			t.Errorf("listed %q %q: %+v", q[0], q[1], ss)
+		}
+	}
 
 	// follow: lines of the kind as they arrive, nothing of another kind or of the server
 	fctx, cancel := context.WithCancel(ctx)
@@ -95,6 +100,14 @@ func TestLogsThroughTheHostAPI(t *testing.T) {
 	if !ok || missed.UnixNano() < 100 {
 		t.Fatalf("missed: %v %v", missed, ok)
 	}
+	// a plugin holds a few follow calls at once, not more
+	for range maxFollows - 1 {
+		go host.FollowLog(fctx, logs.KindApp, func(pluginsdk.LogEntry) {})
+	}
+	waitFor(t, func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.followers) == maxFollows })
+	if err := host.FollowLog(fctx, logs.KindApp, func(pluginsdk.LogEntry) {}); err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatalf("one follow too many: %v", err)
+	}
 	cancel()
 	<-done
 
@@ -103,6 +116,20 @@ func TestLogsThroughTheHostAPI(t *testing.T) {
 	}
 	if ss := ls.Streams("shop", logs.KindAnalytics); len(ss) != 2 {
 		t.Fatalf("after append: %v", ss)
+	}
+	// a large append goes in batches, all of it
+	big := make([]pluginsdk.LogLine, 3000)
+	for i := range big {
+		big[i] = pluginsdk.LogLine{T: t0.Add(time.Duration(i) * time.Millisecond).UnixNano(), L: strings.Repeat("y", 1000)}
+	}
+	imp := pluginsdk.LogStream{Project: "shop", Kind: logs.KindAnalytics, Name: "big"}
+	if err := host.AppendLog(ctx, imp, big); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	ls.Read(logs.Key{Project: "shop", Kind: logs.KindAnalytics, Name: "big"}, logs.Query{}, func(logs.Line) { n++ })
+	if n != len(big) {
+		t.Fatalf("appended %d of %d", n, len(big))
 	}
 	for _, s := range []pluginsdk.LogStream{
 		{Project: "shop", Kind: logs.KindApp, Name: "web"},
