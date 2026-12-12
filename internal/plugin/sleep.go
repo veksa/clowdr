@@ -31,7 +31,9 @@ func (h *Host) use(ctx context.Context, name string) (in *instance, done func(),
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if in.asleep {
-		if err := h.wake(ctx, name, in); err != nil {
+		// a caller that goes away does not cut the wake short: the container would run while
+		// taken for asleep, never put to sleep again (waitManifest is bounded by h.wait())
+		if err := h.wake(context.WithoutCancel(ctx), name, in); err != nil {
 			return nil, nil, err
 		}
 	}
