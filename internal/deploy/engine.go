@@ -774,7 +774,8 @@ func (e *Engine) projectMemory(project, except string) (int64, error) {
 }
 
 // freeMemory estimates memory not promised to any clowdr container: total minus the
-// platform reserve minus every running container's limit. -1 when unknown.
+// platform reserve minus every running container's limit, and the reserve of every plugin,
+// running or asleep: one that sleeps wakes on its next call and needs it then. -1 when unknown.
 func (e *Engine) freeMemory(ctx context.Context) (int64, error) {
 	info, err := e.Docker.Info(ctx)
 	if err != nil || info.MemTotal == 0 {
@@ -786,7 +787,7 @@ func (e *Engine) freeMemory(ctx context.Context) (int64, error) {
 	}
 	var promised int64
 	for _, c := range cs {
-		if c.State != "running" {
+		if c.State != "running" && c.Labels[runtime.LabelRole] != runtime.RolePlugin {
 			continue
 		}
 		promised += memoryLabel(c.Labels)

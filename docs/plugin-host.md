@@ -123,8 +123,8 @@ another.
 A plugin whose manifest says `"on_demand": true` does nothing between calls, so it does not run
 between them: clowdrd stops its container after 10 minutes without a call and starts it on the
 next one — a route, a hook, a command, an event, a notification — which waits the fraction of a
-second it takes to start. A stopped plugin counts nothing against the server; `clowctl plugin
-ls` shows it as `sleeping`. npm, telegram and indexnow are on demand; analytics, which follows
+second it takes to start. A sleeping plugin takes no memory, but its reserve still counts when a
+deploy checks for room, so it has the room to wake; `clowctl plugin ls` shows it as `sleeping`. npm, telegram and indexnow are on demand; analytics, which follows
 the streams, is not. In Go: `pluginsdk.Plugin{OnDemand: true}`.
 
 On the host, the plugin's folder is `/run/clowdr-plugins/<name>`, in a folder only root reaches,
@@ -140,7 +140,7 @@ The protocol, the host API, the Go SDK and how to develop one: [plugin-dev.md](p
 clowdrd itself: one record per plugin, the last 1000 entries of `plugin history`, a one-minute
 and an hourly timer, and a listening socket per plugin for the host API; nothing for a server
 without plugins. Each plugin is its own process; what counts against the server when a deploy
-checks for room is its reserve, and nothing while it sleeps:
+checks for room is its reserve, asleep or not:
 
 | Official plugin | Limit | Reserve | Idle (running) | Asleep when idle | Disk |
 |---|---|---|---|---|---|

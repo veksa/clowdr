@@ -17,6 +17,7 @@ import (
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/deploy/fake"
 	"github.com/veksa/clowdr/internal/ingress"
+	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
 )
@@ -520,5 +521,34 @@ func TestForeignVolumeIsNotMounted(t *testing.T) {
 	s.Volumes = []spec.Volume{{Name: "uploads", Target: "/app/uploads"}}
 	if _, err := f.deploy(t, "v1", s); err == nil || !strings.Contains(err.Error(), "not created by clowdr") {
 		t.Fatalf("mounted a foreign volume: %v", err)
+	}
+}
+
+// TestFreeMemoryKeepsTheReserveOfSleepingPlugins: a stopped service promises nothing, a stopped
+// (sleeping) plugin its reserve, which it needs when it wakes.
+func TestFreeMemoryKeepsTheReserveOfSleepingPlugins(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.d.MemTotal = 1 << 30
+	before, err := f.e.freeMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, role string, memory int64, running bool) {
+		id, err := f.d.ContainerCreate(ctx, runtime.ContainerConfig{Name: name, Image: "x",
+			Labels: map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: role, runtime.LabelMemory: fmt.Sprint(memory)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if running {
+			f.d.ContainerStart(ctx, id)
+		}
+	}
+	add("stopped-service", runtime.RoleService, 100<<20, false)
+	add("clowdr-plugin-npm", runtime.RolePlugin, 16<<20, false)
+	add("clowdr-plugin-analytics", runtime.RolePlugin, 32<<20, true)
+	after, _ := f.e.freeMemory(ctx)
+	if before-after != 48<<20 {
+		t.Fatalf("promised %d MB, want 48", (before-after)>>20)
 	}
 }
