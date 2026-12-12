@@ -133,6 +133,9 @@ type Host struct {
 	// waiting are notifications that came while the plugins that deliver them were not up yet
 	// (clowdrd starting, one restarting): the first that comes up gets them.
 	waiting []pluginsdk.Notification
+	// draining are the plugins whose queued project events a goroutine posts now (drain); true
+	// has it look at the queue again once through.
+	draining map[string]bool
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
 	// Domain is the server's domain, for pluginsdk.EnvDomain.
@@ -379,7 +382,7 @@ func (h *Host) connect(ctx context.Context, name string, grants []string) (plugi
 		h.Notify(n)
 	}
 	if has(m, pluginsdk.CapProjects) {
-		go h.drainQueue(context.WithoutCancel(ctx), name)
+		h.drain(name)
 	}
 	return m, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -302,6 +303,27 @@ func TestProjectEventsReachOnlyPluginsThatAskedForThem(t *testing.T) {
 	waitFor(t, func() bool { return len(withEvents.eventKinds()) == 3 })
 	if k := without.eventKinds(); len(k) != 0 {
 		t.Fatalf("plugin without events:projects got %v", k)
+	}
+}
+
+// TestProjectEventsKeepTheirOrder: renames that follow each other reach a plugin in the order
+// they were made, or a plugin would move a project's data to a name it no longer has.
+func TestProjectEventsKeepTheirOrder(t *testing.T) {
+	h, d, _ := newHost(t)
+	ota := d.image("ota:1", otaManifest)
+	h.Install(context.Background(), store.Plugin{Name: "ota", Image: "ota:1", Grants: pluginsdk.Capabilities, Memory: 1 << 20})
+	n0 := len(ota.eventKinds()) // the projects it was told about at start
+	const n = 30
+	for i := range n {
+		h.ProjectRenamed(fmt.Sprint("p", i), fmt.Sprint("p", i+1))
+	}
+	waitFor(t, func() bool { return len(ota.eventKinds()) == n0+n })
+	ota.mu.Lock()
+	defer ota.mu.Unlock()
+	for i, e := range ota.events[n0:] {
+		if e.Project != fmt.Sprint("p", i) || e.To != fmt.Sprint("p", i+1) {
+			t.Fatalf("event %d: %s → %s", i, e.Project, e.To)
+		}
 	}
 }
 

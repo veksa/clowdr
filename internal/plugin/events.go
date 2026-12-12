@@ -109,37 +109,64 @@ func (h *Host) Deliverers() []string {
 	return slices.Sorted(maps.Keys(h.runningWhere(delivers)))
 }
 
-// broadcast posts project event e to the plugins that follow the projects; one that does not
-// take it (down, or it did not wake) gets it when it is up again, from the store's queue.
+// broadcast passes project event e to the plugins that follow the projects, in the order of the
+// events: each goes into the plugin's queue in the store, which one drainer per plugin posts
+// from, oldest first. One that is down, or does not take it now, gets it when it is up again.
 func (h *Host) broadcast(e pluginsdk.Event) {
-	names := slices.Collect(maps.Keys(h.runningWhere(nil)))
 	body, _ := json.Marshal(e)
-	queue := func(name string) {
-		if err := h.Store.QueuePluginEvent(name, body); err != nil {
-			h.log().Error("plugin: keep an event it did not take", "plugin", name, "event", e.Kind, "err", err)
-		}
+	names := map[string]bool{}
+	for name, in := range h.runningWhere(nil) {
+		names[name] = has(in.manifest, pluginsdk.CapProjects)
 	}
-	// one that is down is queued here, in the order of the events
 	ps, _ := h.Store.Plugins()
 	for _, p := range ps {
-		if slices.Contains(p.Grants, pluginsdk.CapProjects) && !slices.Contains(names, p.Name) {
-			queue(p.Name)
+		if slices.Contains(p.Grants, pluginsdk.CapProjects) {
+			names[p.Name] = true
 		}
 	}
-	for _, name := range names {
-		go func() {
-			if h.post(context.Background(), name, e) {
-				return
-			}
-			if _, err := h.Store.Plugin(name); err == nil { // not a developer plugin, nor removed
-				queue(name)
-			}
-		}()
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		if !names[name] {
+			continue
+		}
+		if err := h.Store.QueuePluginEvent(name, body); err != nil {
+			h.log().Error("plugin: keep an event for it", "plugin", name, "event", e.Kind, "err", err)
+			continue
+		}
+		h.drain(name)
 	}
 }
 
-// drainQueue posts to plugin name what it did not take while it was down, in order, and stops
-// at the first it does not take now either.
+// drain has the queued events of plugin name posted, by one goroutine per plugin at a time: a
+// call while one runs makes it look at the queue again once it is through.
+func (h *Host) drain(name string) {
+	h.mu.Lock()
+	if h.draining == nil {
+		h.draining = map[string]bool{}
+	}
+	if _, on := h.draining[name]; on {
+		h.draining[name] = true // again, once through
+		h.mu.Unlock()
+		return
+	}
+	h.draining[name] = false
+	h.mu.Unlock()
+	go func() {
+		for {
+			h.drainQueue(context.Background(), name)
+			h.mu.Lock()
+			if !h.draining[name] {
+				delete(h.draining, name)
+				h.mu.Unlock()
+				return
+			}
+			h.draining[name] = false
+			h.mu.Unlock()
+		}
+	}()
+}
+
+// drainQueue posts to plugin name what is queued for it, in order, and stops at the first it
+// does not take: the rest waits for the next event or for the plugin to come up.
 func (h *Host) drainQueue(ctx context.Context, name string) {
 	bodies, done, err := h.Store.PluginEventQueue(name)
 	if err != nil || len(bodies) == 0 {
@@ -155,7 +182,6 @@ func (h *Host) drainQueue(ctx context.Context, name string) {
 			return
 		}
 	}
-	h.log().Info("plugin took the project events it missed", "plugin", name, "events", len(bodies))
 }
 
 // Run keeps the plugins in order until ctx ends: every minute it puts the idle on-demand plugins
