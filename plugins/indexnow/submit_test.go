@@ -280,7 +280,9 @@ func TestNotifyTimeout(t *testing.T) {
 	}
 	w.notifier.HTTP.Timeout = 50 * time.Millisecond
 	r := w.notifier.Notify(context.Background(), site, nil)
-	if out := output(r); r.OK() || !strings.Contains(out, "failed after 0 of 1 URLs") || !strings.Contains(out, "Timeout") {
+	// the client's timeout reads "Client.Timeout exceeded", or "context deadline exceeded" when
+	// the request's deadline fires first on a loaded machine
+	if out := output(r); r.OK() || !strings.Contains(out, "failed after 0 of 1 URLs") || !(strings.Contains(out, "Timeout") || strings.Contains(out, "deadline exceeded")) {
 		t.Fatalf("report:\n%s", out)
 	}
 }
