@@ -375,9 +375,10 @@ func TestManifestCheck(t *testing.T) {
 	}
 }
 
+// waitFor waits until ok, for long enough that a loaded CI runner with -race gets there.
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
-	for i := 0; i < 100; i++ {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		if ok() {
 			return
 		}
