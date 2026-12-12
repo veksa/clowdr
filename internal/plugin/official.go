@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -83,6 +84,7 @@ func (h *Host) followVersion(ctx context.Context, ps []store.Plugin) {
 		}
 		if _, err := h.toVersion(ctx, p); err != nil {
 			h.log().Error("official plugin not upgraded with clowdrd: it runs its old version until clowdrd restarts or clowctl plugin upgrade", "plugin", p.Name, "image", p.Image, "err", err)
+			h.alert(ctx, fmt.Sprintf("plugin %s was not upgraded to %s with clowdrd and runs its old version: %v (clowctl plugin upgrade %s tries again)", p.Name, tag, err, p.Name))
 			h.mu.Lock()
 			if h.failedTag == nil {
 				h.failedTag = map[string]string{}
@@ -170,6 +172,8 @@ func (h *Host) Ensure(ctx context.Context, p store.Plugin) error {
 	if same {
 		return nil
 	}
-	_, err = h.Install(ctx, p)
+	if _, err = h.Install(ctx, p); err != nil {
+		h.alert(ctx, fmt.Sprintf("plugin %s did not install as platform.yml declares it: %v", p.Name, err))
+	}
 	return err
 }

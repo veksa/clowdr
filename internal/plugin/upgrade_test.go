@@ -185,3 +185,33 @@ func TestAPluginGetsTheProjectEventsItMissed(t *testing.T) {
 		t.Fatalf("events %v", ota.eventKinds())
 	}
 }
+
+// TestFailuresNobodySawAreAlerts: an official plugin that does not upgrade with clowdrd tells the
+// admin, once per version; so does a declared one that does not install.
+func TestFailuresNobodySawAreAlerts(t *testing.T) {
+	h, d, st := newHost(t)
+	var alerts []string
+	h.Alert = func(_ context.Context, text string) { alerts = append(alerts, text) }
+	ctx := context.Background()
+	h.Version = "0.10.0"
+	d.officialImage("telegram", "0.10.0", deliverManifest)
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	h.Version = "0.11.0"
+	broken := deliverManifest
+	broken.API = pluginsdk.API + 1
+	d.officialImage("telegram", "0.11.0", broken)
+	ps, _ := st.Plugins()
+	h.followVersion(ctx, ps)
+	h.followVersion(ctx, ps) // the hourly round does not try the same version again
+	if len(alerts) != 1 || !strings.Contains(alerts[0], "plugin telegram was not upgraded to v0.11.0") {
+		t.Fatalf("alerts %q", alerts)
+	}
+	if err := h.Ensure(ctx, store.Plugin{Name: "ota", Image: "ghcr.io/acme/none:1", Memory: 1 << 20}); err == nil {
+		t.Fatal("installed from no image")
+	}
+	if len(alerts) != 2 || !strings.Contains(alerts[1], "plugin ota did not install as platform.yml declares it") {
+		t.Fatalf("alerts %q", alerts)
+	}
+}

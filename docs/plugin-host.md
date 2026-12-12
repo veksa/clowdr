@@ -19,8 +19,9 @@ The server downloads the one of its version, checks it against the release's sig
 (`clowdr.local/plugin-<name>:v<version>`: the binary alone, run as nobody; no registry). It grants
 what the plugin's manifest asks for, and does it all again whenever clowdrd is upgraded, removing
 the old image; a rollback builds the older one again. The server needs to reach github.com when a
-plugin is installed or upgraded; if it cannot, the plugin keeps running its old version and
-`clowctl platform status` says so. A clowdrd built from a working tree takes the binaries from
+plugin is installed or upgraded; if it cannot, the plugin keeps running its old version,
+`clowctl platform status` says so, and an alert goes out (`clowctl events`, and a notification).
+So does one for a plugin that does not start, or does not install as `platform.yml` declares it. A clowdrd built from a working tree takes the binaries from
 `/usr/local/lib/clowdr/plugins` instead:
 
 | Official plugin | What it does |

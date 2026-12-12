@@ -138,6 +138,9 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		plugins.Notify(pluginsdk.Notification{Time: ev.Time, Project: ev.Project, Service: ev.Service, Source: pluginsdk.SourceServer,
 			Kind: ev.Kind, Severity: string(ev.Severity), Text: ev.Message, Detail: detail})
 	}}
+	plugins.Alert = func(ctx context.Context, text string) {
+		events.Emit(ctx, monitor.Event{Kind: "plugin", Severity: monitor.Error, Message: text}, "")
+	}
 	// Route changes wake the certificate loop below.
 	kick := make(chan struct{}, 1)
 	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log, deploy.Hooks{

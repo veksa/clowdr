@@ -138,6 +138,10 @@ type Host struct {
 	draining map[string]bool
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
+	// Alert tells the admin what went wrong with a plugin while nobody was asking (clowctl
+	// events, and a notification): one that did not start, upgrade with clowdrd, or install as
+	// platform.yml declares it. nil drops it; the log has it all the same.
+	Alert func(ctx context.Context, text string)
 	// Domain is the server's domain, for pluginsdk.EnvDomain.
 	Domain func() string
 	// SitesHTTP and SitesHTTPS are where nginx listens, for the host API's fetch; "" is
@@ -523,6 +527,7 @@ func (h *Host) Start(ctx context.Context) {
 		}
 		if err := h.ensure(ctx, p); err != nil {
 			h.log().Error("plugin did not start", "plugin", p.Name, "err", err)
+			h.alert(ctx, fmt.Sprintf("plugin %s did not start: %v (clowctl plugin logs %s)", p.Name, err, p.Name))
 			continue
 		}
 		h.Sync(ctx, p.Name)
@@ -665,6 +670,12 @@ func (h *Host) runningWhere(keep func(name string, in *instance) bool) map[strin
 
 // delivers is what runningWhere keeps for the plugins that deliver notifications.
 func delivers(_ string, in *instance) bool { return has(in.manifest, pluginsdk.CapNotifyDeliver) }
+
+func (h *Host) alert(ctx context.Context, text string) {
+	if h.Alert != nil {
+		h.Alert(ctx, text)
+	}
+}
 
 func (h *Host) instance(name string) *instance {
 	h.mu.Lock()
