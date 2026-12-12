@@ -170,3 +170,7 @@ clowdrd 0.9.x has no plugins. Before installing it again:
   own state: `clowctl platform status` says so, and those versions are published again (or, when
   the plugin took nothing new, `clowctl plugin rm npm --purge` and a restart of clowdrd move the
   whole registry again).
+- Once no rollback to 0.9.x is wanted, its copy can go: `sudo rm -r /var/lib/clowdr/npm
+  /var/lib/clowdr/analytics`. On one disk with the volumes it frees little: the tarballs and
+  rollups are hard links the plugins share, and only the databases were copied. The registry's
+  records stay in clowdrd's `state.db`, a few kilobytes per version.
