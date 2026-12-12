@@ -56,13 +56,18 @@ clowctl plugin install ota --image ghcr.io/acme/ota@sha256:… \
 docker build -t ota-plugin plugins/ota
 clowctl plugin install ota --push ota-plugin --grant http:public,http:project,events:projects
 
-clowctl plugin ls                 # version, state, memory, capabilities
+clowctl plugin ls                 # version, state (running, sleeping, down, dev), reserve/limit, capabilities
+clowctl plugin upgrade ota --image ghcr.io/acme/ota@sha256:…   # keeps grants, env and memory
+clowctl plugin upgrade ota --push ota-plugin --grant net:egress  # --grant adds what the new version asks for
 clowctl plugin logs ota -f
 clowctl plugin restart ota
 clowctl plugin rm ota             # the data volume stays; --purge deletes it
 ```
 
-Installing again upgrades. The new container starts and must answer its manifest within 30 s with
+`upgrade` without `--image` or `--push` pulls the reference the plugin was installed from again (a
+moving tag); a digest needs the new one named, a pushed plugin `--push`. An official plugin
+follows clowdrd by itself: `upgrade` only tries its move to this clowdrd's version again, when
+that failed. Installing again also upgrades, with whatever grants, env and memory it is given. The new container starts and must answer its manifest within 30 s with
 the name it was installed under and no capability beyond the grants; otherwise it is removed, the
 previous version starts again, and nothing is saved. The upgrade itself has a gap of a few seconds:
 the old container stops before the new one starts, since both serve on the same socket.

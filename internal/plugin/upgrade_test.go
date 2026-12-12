@@ -1,0 +1,87 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/veksa/clowdr/internal/store"
+	"github.com/veksa/clowdr/pluginsdk"
+)
+
+// TestUpgradeKeepsWhatThePluginHas installs a plugin's new image with the grants, environment
+// and memory it had, adds what --grant adds, and refuses what cannot be upgraded by itself.
+func TestUpgradeKeepsWhatThePluginHas(t *testing.T) {
+	h, d, st := newHost(t)
+	ctx := context.Background()
+	d.image("ghcr.io/acme/ota:1", otaManifest)
+	if _, err := h.Install(ctx, store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: otaManifest.Capabilities, Memory: 24 << 20, Env: map[string]string{"A": "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	// the same tag, pulled again, is the same image
+	if _, err := h.Upgrade(ctx, "ota", "", nil); !errors.Is(err, ErrUpToDate) {
+		t.Fatalf("nothing new: %v", err)
+	}
+
+	// 2.0 asks for one more capability: refused until it is granted
+	v2 := otaManifest
+	v2.Version = "2.0.0"
+	v2.Capabilities = append(slices.Clone(otaManifest.Capabilities), pluginsdk.CapEgress)
+	d.image("ghcr.io/acme/ota:2", v2)
+	if _, err := h.Upgrade(ctx, "ota", "ghcr.io/acme/ota:2", nil); err == nil || !strings.Contains(err.Error(), pluginsdk.CapEgress) {
+		t.Fatalf("an ungranted capability: %v", err)
+	}
+	if p, _ := st.Plugin("ota"); p.Version != "1.0.0" {
+		t.Fatalf("after a refused upgrade: %+v", p)
+	}
+	m, err := h.Upgrade(ctx, "ota", "ghcr.io/acme/ota:2", []string{pluginsdk.CapEgress})
+	if err != nil || m.Version != "2.0.0" {
+		t.Fatalf("%+v %v", m, err)
+	}
+	p, _ := st.Plugin("ota")
+	if p.Image != "ghcr.io/acme/ota:2" || p.Memory != 24<<20 || p.Env["A"] != "1" || !slices.Contains(p.Grants, pluginsdk.CapEgress) || !slices.Contains(p.Grants, pluginsdk.CapPublic) {
+		t.Fatalf("kept %+v", p)
+	}
+
+	// pinned and pushed images need the new one named
+	p.Image = "ghcr.io/acme/ota@sha256:abc"
+	st.PutPlugin(p)
+	if _, err := h.Upgrade(ctx, "ota", "", nil); err == nil || !strings.Contains(err.Error(), "--image") {
+		t.Fatalf("a digest: %v", err)
+	}
+	p.Image = "clowdr.local/plugin/ota:i-123"
+	st.PutPlugin(p)
+	if _, err := h.Upgrade(ctx, "ota", "", nil); err == nil || !strings.Contains(err.Error(), "--push") {
+		t.Fatalf("a pushed image: %v", err)
+	}
+	if _, err := h.Upgrade(ctx, "nope", "", nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("not installed: %v", err)
+	}
+}
+
+// TestUpgradeOfAnOfficialPlugin tries again the move to clowdrd's version, and only that.
+func TestUpgradeOfAnOfficialPlugin(t *testing.T) {
+	h, d, st := newHost(t)
+	ctx := context.Background()
+	h.Version = "0.10.0"
+	d.officialImage("telegram", "0.10.0", deliverManifest)
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Upgrade(ctx, "telegram", "", nil); !errors.Is(err, ErrUpToDate) {
+		t.Fatalf("on clowdrd's version: %v", err)
+	}
+	if _, err := h.Upgrade(ctx, "telegram", "ghcr.io/acme/tg:1", nil); err == nil || !strings.Contains(err.Error(), "official") {
+		t.Fatalf("another image: %v", err)
+	}
+	h.Version = "0.11.0" // its move failed at start
+	d.officialImage("telegram", "0.11.0", deliverManifest)
+	if _, err := h.Upgrade(ctx, "telegram", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "v0.11.0") {
+		t.Fatalf("not moved: %+v", p)
+	}
+}

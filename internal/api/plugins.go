@@ -111,6 +111,7 @@ func (s *Server) registerPlugins(mux *http.ServeMux, a, admin func(string, http.
 	admin("POST /v1/plugins", s.installPlugin)
 	admin("DELETE /v1/plugins/{name}", s.uninstallPlugin)
 	admin("POST /v1/plugins/{name}/restart", s.restartPlugin)
+	admin("POST /v1/plugins/{name}/upgrade", s.upgradePlugin)
 	admin("GET /v1/plugins/{name}/logs", s.pluginLogs)
 	// The routes of plugins themselves: any method, the rest of the path is the plugin's.
 	admin("/v1/x/{plugin}/{rest...}", func(w http.ResponseWriter, r *http.Request) {
@@ -188,6 +189,32 @@ func (s *Server) uninstallPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Log.Info("plugin removed", "plugin", name, "by", principal(r).Name())
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PluginUpgradeRequest upgrades an installed plugin: from Image ("" = the reference it was
+// installed from, pulled again), with Grants added to the ones it has.
+type PluginUpgradeRequest struct {
+	Image  string   `json:"image,omitempty"`
+	Grants []string `json:"grants,omitempty"`
+}
+
+func (s *Server) upgradePlugin(w http.ResponseWriter, r *http.Request) {
+	var req PluginUpgradeRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	name := r.PathValue("name")
+	m, err := s.Plugins.Upgrade(r.Context(), name, req.Image, req.Grants)
+	switch {
+	case errors.Is(err, plugin.ErrUpToDate):
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
+		writeErr(w, errStatus(err), err.Error())
+		return
+	}
+	s.Log.Info("plugin upgraded", "plugin", name, "version", m.Version, "by", principal(r).Name())
+	writeJSON(w, 200, m)
 }
 
 func (s *Server) restartPlugin(w http.ResponseWriter, r *http.Request) {

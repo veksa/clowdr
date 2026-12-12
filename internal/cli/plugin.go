@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"strings"
 
@@ -17,11 +18,10 @@ import (
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
-// pluginCmd manages server plugins (docs/plugin-host.md). Not to be confused with `plugins`,
-// the Claude Code marketplace of the npm registry.
+// pluginCmd manages server plugins (docs/plugin-host.md).
 func (a *app) pluginCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "plugin", Short: "Server plugins: install, list, remove (admin)"}
-	cmd.AddCommand(a.pluginInstallCmd(), a.pluginLsCmd(), a.pluginRmCmd(), a.pluginRestartCmd(), a.pluginLogsCmd())
+	cmd := &cobra.Command{Use: "plugin", Short: "Server plugins: install, upgrade, list, remove, restart, logs (admin)"}
+	cmd.AddCommand(a.pluginInstallCmd(), a.pluginUpgradeCmd(), a.pluginLsCmd(), a.pluginRmCmd(), a.pluginRestartCmd(), a.pluginLogsCmd())
 	return cmd
 }
 
@@ -42,6 +42,60 @@ func (a *app) pluginTarget(ctx context.Context) (*target, error) {
 	return nil, errors.New("this server has no plugin host (needs a newer clowdrd: clowdr self-update on the server)")
 }
 
+func (a *app) pluginUpgradeCmd() *cobra.Command {
+	var image, push string
+	var grants []string
+	cmd := &cobra.Command{
+		Use:   "upgrade <name> [--image <ref> | --push <local image>]",
+		Short: "Upgrade an installed plugin, keeping its grants, environment and memory",
+		Long: `Installs the plugin again from a new image, keeping its grants, environment and memory;
+--grant adds capabilities its new version asks for. Without --image or --push it pulls the
+reference it was installed from again (a moving tag such as :1). A plugin pinned to a digest
+needs --image, a pushed one --push. If the new version does not come up, the old one runs on.
+
+An official plugin follows clowdrd's version by itself; upgrade only tries again the move to
+this clowdrd's version when it failed (clowctl platform status says so).`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			name := args[0]
+			if image != "" && push != "" {
+				return errors.New("give --image or --push, not both")
+			}
+			t, err := a.pluginTarget(ctx)
+			if err != nil {
+				return err
+			}
+			req := api.PluginUpgradeRequest{Image: image, Grants: grants}
+			if push != "" {
+				if req.Image, err = a.pushPluginImage(ctx, t, name, push); err != nil {
+					return err
+				}
+			}
+			fmt.Fprintf(a.err, "→ upgrade %s\n", name)
+			var m pluginsdk.Manifest
+			if err := t.client.Do(ctx, "POST", "/v1/plugins/"+url.PathEscape(name)+"/upgrade", req, &m); err != nil {
+				var se *api.StatusError
+				if errors.As(err, &se) && se.Status == 409 {
+					fmt.Fprintln(a.out, se.Message)
+					return nil
+				}
+				return err
+			}
+			if a.json() {
+				return a.printJSON(m)
+			}
+			fmt.Fprintf(a.out, "%s %s upgraded (%s)\n", m.Name, m.Version, strings.Join(m.Capabilities, ", "))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&image, "image", "", "image the server pulls")
+	f.StringVar(&push, "push", "", "local image to push to the server's registry")
+	f.StringSliceVar(&grants, "grant", nil, "capabilities to add, comma-separated")
+	return cmd
+}
+
 func (a *app) pluginInstallCmd() *cobra.Command {
 	var image, push, memory, reserve string
 	var grants, env []string
@@ -50,9 +104,9 @@ func (a *app) pluginInstallCmd() *cobra.Command {
 		Short: "Install a plugin, or upgrade an installed one",
 		Long: `Install a plugin, or upgrade an installed one.
 
-Without --image or --push, name is one of clowdr's official plugins (telegram; see
-docs/plugin-host.md): the server installs the one released with its own version, with what it
-asks for granted, and upgrades it with clowdrd.
+Without --image or --push, name is one of clowdr's official plugins (analytics, indexnow, npm,
+telegram; docs/plugin-host.md): the server installs the one released with its own version, with
+what it asks for granted, and upgrades it with clowdrd.
 
 --image takes any reference the server can pull (pin a digest: ghcr.io/acme/ota@sha256:…).
 --push sends a local image to the server's own registry first: a private plugin never leaves

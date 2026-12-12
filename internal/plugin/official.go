@@ -72,21 +72,29 @@ func (h *Host) followVersion(ctx context.Context, ps []store.Plugin) {
 		if !h.outdated(p) {
 			continue
 		}
-		// what the new version asks for comes with its image; an image without it keeps the
-		// grants and memory of the old one
-		next := h.Official(store.Plugin{Name: p.Name, Env: p.Env})
-		if img, err := h.image(ctx, next.Image); err == nil {
-			if _, ok := imageManifest(img); !ok {
-				next.Grants, next.Memory, next.Reserve = p.Grants, p.Memory, p.Reserve
-			}
-		}
-		if _, err := h.Install(ctx, next); err != nil {
+		if _, err := h.toVersion(ctx, p); err != nil {
 			h.log().Error("official plugin not upgraded with clowdrd: it runs its old version", "plugin", p.Name, "image", p.Image, "err", err)
-			continue
 		}
-		h.log().Info("official plugin upgraded with clowdrd", "plugin", p.Name, "image", next.Image)
-		h.removeOfficialImage(ctx, p.Image)
 	}
+}
+
+// toVersion moves official plugin p to this clowdrd's version.
+func (h *Host) toVersion(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, error) {
+	// what the new version asks for comes with its image; an image without it keeps the grants
+	// and memory of the old one
+	next := h.Official(store.Plugin{Name: p.Name, Env: p.Env})
+	if img, err := h.image(ctx, next.Image); err == nil {
+		if _, ok := imageManifest(img); !ok {
+			next.Grants, next.Memory, next.Reserve = p.Grants, p.Memory, p.Reserve
+		}
+	}
+	m, err := h.Install(ctx, next)
+	if err != nil {
+		return m, err
+	}
+	h.log().Info("official plugin upgraded with clowdrd", "plugin", p.Name, "image", next.Image)
+	h.removeOfficialImage(ctx, p.Image)
+	return m, nil
 }
 
 // removeOfficialImage removes an image clowdrd built of an official plugin, once nothing runs it:
