@@ -631,21 +631,20 @@ secrets). Records of history should say src "import".`,
 			if err != nil {
 				return err
 			}
-			for _, path := range args {
-				body, err := importBody(path)
+			route, err := analyticsPath(cmd.Context(), t.client, t.project, "import")
+			if err != nil {
+				return err
+			}
+			if liveDays {
+				route += "?live_days=1"
+			}
+			for _, file := range args {
+				body, err := importBody(file)
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(a.err, "→ %s (%d KB)\n", path, len(body)>>10)
-				anURL, err := analyticsPath(cmd.Context(), t.client, t.project, "import")
-				if err != nil {
-					return err
-				}
-				path := anURL
-				if liveDays {
-					path += "?live_days=1"
-				}
-				ev, err := t.client.Stream(cmd.Context(), "POST", path,
+				fmt.Fprintf(a.err, "→ %s (%d KB)\n", file, len(body)>>10)
+				ev, err := t.client.Stream(cmd.Context(), "POST", route,
 					api.RawBody{R: bytes.NewReader(body), Type: "application/zstd"}, a.progress)
 				if err != nil {
 					return err
@@ -937,22 +936,32 @@ func analyticsPath(ctx context.Context, c *api.Client, project string, parts ...
 	return api.Path(append([]string{"projects", project, "x", "analytics"}, parts...)...), nil
 }
 
-// analyticsSync compares the `analytics:` block of deploy.yml with the server's. supported is
-// false when the server has no analytics (too old, or no analytics plugin), and unsupported
-// says why.
-func analyticsSync(ctx context.Context, c *api.Client, project string, local *config.AnalyticsConf) (remote *config.AnalyticsConf, same bool, unsupported, err error) {
+// analyticsConfig is the server's side of the `analytics:` block of deploy.yml: path is its
+// config route, or empty with why when the server has no analytics (too old, or no analytics
+// plugin); remote is what the server has.
+type analyticsConfig struct {
+	path   string
+	why    error
+	remote *config.AnalyticsConf
+}
+
+// remoteAnalytics reads the server's side of the `analytics:` block of deploy.yml.
+func remoteAnalytics(ctx context.Context, c *api.Client, project string) (analyticsConfig, error) {
 	path, err := analyticsPath(ctx, c, project, "config")
 	var ns *notServed
 	switch {
 	case errors.As(err, &ns):
-		return nil, local == nil, err, nil
+		return analyticsConfig{why: err}, nil
 	case err != nil:
-		return nil, false, nil, err
+		return analyticsConfig{}, err
 	}
-	if err := c.Do(ctx, "GET", path, nil, &remote); err != nil {
-		return nil, false, nil, err
-	}
-	return remote, confJSON(local) == confJSON(remote), nil, nil
+	ac := analyticsConfig{path: path}
+	return ac, c.Do(ctx, "GET", path, nil, &ac.remote)
+}
+
+// same reports whether the server has local, no analytics counting as none.
+func (ac analyticsConfig) same(local *config.AnalyticsConf) bool {
+	return confJSON(local) == confJSON(ac.remote)
 }
 
 func confJSON(c *config.AnalyticsConf) string {
@@ -965,19 +974,16 @@ func confJSON(c *config.AnalyticsConf) string {
 
 // applyAnalytics sends the `analytics:` block of deploy.yml to the server.
 func (a *app) applyAnalytics(ctx context.Context, t *target, d *config.Deploy) error {
-	_, same, unsupported, err := analyticsSync(ctx, t.client, t.project, d.Analytics)
+	ac, err := remoteAnalytics(ctx, t.client, t.project)
 	switch {
 	case err != nil:
 		return err
-	case unsupported != nil && d.Analytics != nil:
-		return fmt.Errorf("deploy.yml has analytics, but %w", unsupported)
-	case unsupported != nil || same:
+	case ac.why != nil && d.Analytics != nil:
+		return fmt.Errorf("deploy.yml has analytics, but %w", ac.why)
+	case ac.why != nil || ac.same(d.Analytics):
 		return nil
 	}
-	path, err := analyticsPath(ctx, t.client, t.project, "config")
-	if err != nil {
-		return err
-	}
+	path := ac.path
 	if d.Analytics == nil {
 		err = t.client.Do(ctx, "DELETE", path, nil, nil)
 	} else {

@@ -90,14 +90,14 @@ func (a *app) diffCmd() *cobra.Command {
 				}
 			}
 
-			if remote, same, unsupported, err := analyticsSync(cmd.Context(), t.client, t.project, d.Analytics); err != nil {
+			if ac, err := remoteAnalytics(cmd.Context(), t.client, t.project); err != nil {
 				return err
-			} else if !same {
+			} else if !ac.same(d.Analytics) {
 				act := "analytics"
-				if unsupported != nil {
+				if ac.why != nil {
 					act = "analytics-unsupported"
 				}
-				out = append(out, serviceDiff{Service: "analytics", Action: act, Changes: []fieldChange{{Field: "analytics", Old: confJSON(remote), New: confJSON(d.Analytics)}}})
+				out = append(out, serviceDiff{Service: "analytics", Action: act, Changes: []fieldChange{{Field: "analytics", Old: confJSON(ac.remote), New: confJSON(d.Analytics)}}})
 			}
 
 			changed := false
