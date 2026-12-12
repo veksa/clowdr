@@ -318,6 +318,11 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 	if role == "addon" {
 		service = a[runtime.LabelAddon]
 	}
+	if role == "plugin" {
+		// a server plugin is the server's own: its crash, OOM kill or restart loop is an alert
+		// of the server; clowdrd putting it to sleep or replacing it is a stop on purpose
+		project, service = logs.Platform, "plugin "+a[runtime.LabelPlugin]
+	}
 	if role == "nginx" {
 		if (ev.Action == "die" || ev.Action == "destroy") && m.stoppedOnPurpose(id, name) {
 			return // recreated by clowdrd (a new nginx image)
@@ -339,7 +344,7 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 		return
 	}
 	switch role {
-	case "service", "addon":
+	case "service", "addon", "plugin":
 	default:
 		// One-off containers (runtime.RoleMigrate) report their own result: an exit, even an
 		// OOM kill, is the run's outcome, not a crash, and the same name starting again on each

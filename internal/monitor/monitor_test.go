@@ -691,3 +691,33 @@ func TestStoppedOnPurposeIsNotACrash(t *testing.T) {
 		t.Fatalf("crash of the live release: %q", got)
 	}
 }
+
+// A server plugin that crashes is an alert of the server; one clowdrd stopped (to sleep, to
+// replace it) is not.
+func TestPluginCrashIsAnAlertOfTheServer(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	plugin := func(action, code string) runtime.Event {
+		var e runtime.Event
+		e.Action = action
+		e.Actor.ID = "clowdr-plugin-telegram"
+		e.Actor.Attributes = map[string]string{"name": "clowdr-plugin-telegram", runtime.LabelRole: "plugin", runtime.LabelPlugin: "telegram", "exitCode": code}
+		return e
+	}
+	f.d.stop("clowdr-plugin-telegram", true)
+	f.m.handle(ctx, plugin("die", "143"))
+	f.m.flushPending()
+	if got := f.sent(); len(got) != 0 {
+		t.Fatalf("alert for a plugin put to sleep: %q", got)
+	}
+	f.d.stop("clowdr-plugin-telegram", false)
+	f.m.handle(ctx, plugin("die", "2"))
+	if got := f.sent(); len(got) != 1 || !strings.Contains(got[0], "clowdr-plugin-telegram exited with code 2") {
+		t.Fatalf("plugin crash: %q", got)
+	}
+	var kinds []string
+	f.m.Events.Read(logs.Platform, logs.Query{}, func(e Event) { kinds = append(kinds, e.Kind+" "+e.Service) })
+	if strings.Join(kinds, ",") != "crash plugin telegram" {
+		t.Fatalf("server events: %v", kinds)
+	}
+}
