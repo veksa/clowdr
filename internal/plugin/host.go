@@ -301,6 +301,8 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		Pids:     lim.Pids,
 		NanoCPUs: int64(lim.CPUs * 1e9),
 		Hardened: true,
+		// it serves on a socket and writes to its own volume: no capability needed
+		DropAllCaps: true,
 	})
 	if err != nil {
 		return pluginsdk.Manifest{}, fmt.Errorf("create plugin container: %w", err)

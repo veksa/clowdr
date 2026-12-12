@@ -105,7 +105,7 @@ Every command is for the admin token.
 | socket | `/run/clowdr/sock/plugin.sock` (`$CLOWDR_SOCKET`); the plugin creates it, in the one folder of `/run/clowdr` it may write to |
 | data | `/data` (`$CLOWDR_DATA`), a volume that survives upgrades. Docker gives a new volume the owner of the image's `/data`: an image that runs as another user than root has `/data` owned by that user (`COPY --chown=65534:65534 data /data`) |
 | root file system | read-only; `/tmp` is a 16 MB tmpfs |
-| limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no `NET_RAW`, `no-new-privileges` |
+| limits | `--memory`, `limits.pids` and `limits.cpus` of `platform.yml`; no capabilities at all (even as root in the container it cannot `chown` or override file permissions), `no-new-privileges` |
 | network | none, or Docker's bridge with `net:egress` |
 | host API | `/run/clowdr/host.sock` (`$CLOWDR_HOST`), served by clowdrd |
 | environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, `CLOWDR_DOMAIN` (the server's `domain`), `CLOWDR_CONFIG` (the `config` of `platform.yml`'s `install:`, JSON), and every `--env` |

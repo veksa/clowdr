@@ -65,7 +65,10 @@ clowdrd has one notification bus. Into it go the server's alerts and what plugin
 ```
 
 `source` is `clowdrd` for an alert of the server, else the plugin that sent it; `project` is
-`_platform` for the server itself (disk, memory, nginx). A plugin that sends does not know which
+`_platform` for the server itself (disk, memory, nginx). What a plugin sends is about one of the
+projects or none (`_platform` is clowdrd's), with severity `info` (the default), `warn` or `error`;
+clowdrd sets `source` and `time`, and cuts the title at 200 bytes and the text and detail at 4000.
+At most 60 a minute. A plugin that sends does not know which
 ones deliver: a report plugin writes once, and Telegram, email or WhatsApp plugins each deliver
 it. `clowctl platform status` says which plugins deliver, and warns when none does.
 

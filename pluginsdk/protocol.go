@@ -2,7 +2,12 @@
 // writing one in Go (docs/plugin-dev.md). It uses the standard library only.
 package pluginsdk
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"time"
+	"unicode/utf8"
+)
 
 // API is the version of the protocol.
 const API = 1
@@ -100,6 +105,44 @@ type Notification struct {
 	Text     string `json:"text"`
 	// Detail goes after the text, such as the last lines of a crashed container's log.
 	Detail string `json:"detail,omitempty"`
+}
+
+// Bounds of a notification a plugin sends.
+const (
+	MaxNotifyTitle = 200
+	MaxNotifyText  = 4000
+)
+
+// SentBy checks n as plugin sent it at now and sets what the plugin does not choose: Source and
+// Time. It needs a text or a title and one of the three severities (info when none), and is cut
+// to MaxNotifyTitle and MaxNotifyText.
+func (n *Notification) SentBy(plugin string, now time.Time) error {
+	if n.Text == "" && n.Title == "" {
+		return errors.New("a notification needs a text or a title")
+	}
+	switch n.Severity {
+	case "":
+		n.Severity = "info"
+	case "info", "warn", "error":
+	default:
+		return fmt.Errorf("severity %q: info, warn or error", n.Severity)
+	}
+	n.Source, n.Time = plugin, now.UTC()
+	n.Title = truncate(n.Title, MaxNotifyTitle)
+	n.Text = truncate(n.Text, MaxNotifyText)
+	n.Detail = truncate(n.Detail, MaxNotifyText)
+	return nil
+}
+
+// truncate cuts s to at most n bytes, on a rune boundary.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 // SourceServer is the Source of the server's own alerts. The same alert comes again at most every

@@ -63,7 +63,8 @@ func notifications(p *fakePlugin) []pluginsdk.Notification {
 }
 
 func TestNotificationsReachTheDeliverers(t *testing.T) {
-	h, d, _ := newHost(t)
+	h, d, st := newHost(t)
+	st.PutProject(store.Project{Name: "shop"})
 	h.Version = "0.10.0"
 	tg := d.officialImage("telegram", "0.10.0", deliverManifest)
 	reports := d.image("reports:1", pluginsdk.Manifest{Name: "reports", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapNotifySend}})
@@ -92,6 +93,16 @@ func TestNotificationsReachTheDeliverers(t *testing.T) {
 	}
 	if err := host("reports").Notify(ctx, pluginsdk.Notification{Project: "shop", Source: "clowdrd", Kind: "digest", Title: "Daily", Text: "12 signups"}); err != nil {
 		t.Fatal(err)
+	}
+	// it speaks for itself: not for the server, not about a project that does not exist
+	for _, n := range []pluginsdk.Notification{
+		{Project: "_platform", Kind: "disk", Text: "disk full"},
+		{Project: "ghost", Text: "x"},
+		{Severity: "critical", Text: "x"},
+	} {
+		if err := host("reports").Notify(ctx, n); err == nil || !strings.Contains(err.Error(), "400") {
+			t.Fatalf("sent %+v: %v", n, err)
+		}
 	}
 	// a plugin without notify:send may not
 	if err := host("ota").Notify(ctx, pluginsdk.Notification{Text: "x"}); err == nil || !strings.Contains(err.Error(), "403") {

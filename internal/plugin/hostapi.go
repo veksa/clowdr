@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -56,11 +57,10 @@ func (h *Host) listenHost(name, path string) error {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if n.Text == "" && n.Title == "" {
-			http.Error(w, "a notification needs a text or a title", http.StatusBadRequest)
+		if err := h.fromPlugin(&n, name); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		n.Source = name
 		h.Notify(n)
 		w.WriteHeader(http.StatusAccepted)
 	})
@@ -79,6 +79,16 @@ func (h *Host) listenHost(name, path string) error {
 	h.hosts[name] = api
 	h.mu.Unlock()
 	return nil
+}
+
+// fromPlugin checks notification n of plugin name and sets what the plugin does not choose
+// (pluginsdk.Notification.SentBy). It may be about one of the projects or none, never the server
+// itself, whose alerts are clowdrd's.
+func (h *Host) fromPlugin(n *pluginsdk.Notification, name string) error {
+	if n.Project != "" && (!projectStream(n.Project) || !h.projectExists(n.Project)) {
+		return fmt.Errorf("no project %q", n.Project)
+	}
+	return n.SentBy(name, time.Now())
 }
 
 func (h *Host) closeHost(name string) {
