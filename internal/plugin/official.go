@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"regexp"
+	"slices"
 
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
@@ -137,6 +138,11 @@ func (h *Host) adminMemory(ctx context.Context, p store.Plugin) (memory, reserve
 	return 0, 0
 }
 
+// sameSet reports whether a and b hold the same strings, in any order.
+func sameSet(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
 // removeImage removes the image plugin p ran, once it runs another or none: it would stay on
 // the disk otherwise (an official one is built again by a rollback, another pulled again).
 // One that something else still uses stays.
@@ -158,7 +164,8 @@ func (h *Host) Ensure(ctx context.Context, p store.Plugin) error {
 		p = h.Official(p)
 	}
 	old, err := h.Store.Plugin(p.Name)
-	same := err == nil && old.Official == p.Official && (p.Official || old.Image == p.Image) && maps.Equal(old.Env, p.Env) &&
+	// an official plugin's grants come with its image; another's are what install: lists
+	same := err == nil && old.Official == p.Official && (p.Official || old.Image == p.Image && sameSet(old.Grants, p.Grants)) && maps.Equal(old.Env, p.Env) &&
 		(p.Memory == 0 || p.Memory == old.Memory) && (p.Reserve == 0 || p.Reserve == old.Reserve)
 	if same {
 		return nil

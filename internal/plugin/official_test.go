@@ -467,3 +467,29 @@ func TestHostAPIConnectionsAreBounded(t *testing.T) {
 		c.Close()
 	}
 }
+
+// TestEnsureFollowsTheDeclaredGrants: a grant added to a plugin under install: reaches it; the
+// same grants in another order change nothing.
+func TestEnsureFollowsTheDeclaredGrants(t *testing.T) {
+	h, d, st := newHost(t)
+	d.image("web:1", pluginsdk.Manifest{Name: "web", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic}})
+	ctx := context.Background()
+	p := store.Plugin{Name: "web", Image: "web:1", Grants: []string{pluginsdk.CapPublic}, Memory: 1 << 20}
+	if err := h.Ensure(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	p.Grants = []string{pluginsdk.CapPublic, pluginsdk.CapSites}
+	if err := h.Ensure(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	p.Grants = []string{pluginsdk.CapSites, pluginsdk.CapPublic}
+	if err := h.Ensure(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ := h.History("web", 10); len(es) != 2 {
+		t.Fatalf("want an install and an upgrade for the new grant, not one for the order: %+v", es)
+	}
+	if got, _ := st.Plugin("web"); !slices.Contains(got.Grants, pluginsdk.CapSites) {
+		t.Fatalf("stored %v", got.Grants)
+	}
+}
