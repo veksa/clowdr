@@ -17,7 +17,6 @@ import (
 	"regexp"
 	goruntime "runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/veksa/clowdr/internal/release"
@@ -249,7 +248,7 @@ var readManifest = func(ctx context.Context, path string) (pluginsdk.Manifest, e
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	if os.Geteuid() == 0 {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: OfficialUser, Gid: OfficialUser}}
+		setOfficialCred(cmd)
 	}
 	out, err := cmd.Output()
 	if err != nil {

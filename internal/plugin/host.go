@@ -16,7 +16,6 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/veksa/clowdr/internal/release"
@@ -803,6 +802,5 @@ func linked(path string) bool {
 	if err != nil {
 		return false
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && uint64(st.Nlink) > 1
+	return nlink(fi) > 1
 }
