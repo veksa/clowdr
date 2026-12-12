@@ -18,9 +18,44 @@ builds:
     ldflags: ["-s -w -X main.version={{ .Version }}"]
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
+  # The official plugins, next to clowdrd: a clowdrd downloads the ones of its version, checks them
+  # against the signed checksums.txt and builds their images on the server
+  # (internal/plugin/build.go).
+  - id: plugin-analytics
+    main: ./plugins/analytics
+    binary: clowdr-plugin-analytics
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  - id: plugin-indexnow
+    main: ./plugins/indexnow
+    binary: clowdr-plugin-indexnow
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  - id: plugin-npm
+    main: ./plugins/npm
+    binary: clowdr-plugin-npm
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
+  - id: plugin-telegram
+    main: ./plugins/telegram
+    binary: clowdr-plugin-telegram
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    goos: [linux]
+    goarch: [amd64, arm64]
 
 archives:
-  # Plain binaries: install.sh and `self-update` download them directly.
+  # Plain binaries: install.sh, `self-update` and clowdrd (the plugins) download them directly.
   - id: raw
     formats: [binary]
     name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}"

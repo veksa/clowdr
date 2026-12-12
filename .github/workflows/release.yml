@@ -1,8 +1,5 @@
-# A v* tag releases clowdr (goreleaser: binaries, signed checksums), the images of the official
-# plugins and the Node SDK:
-#   plugins  ghcr.io/veksa/clowdr-<name>:<tag> for each plugins/<name>, linux/amd64 and arm64. They go
-#        first: a clowdrd of this version installs and upgrades its official plugins by that tag, so
-#        the binaries are published only once the images are there.
+# A v* tag releases clowdr (goreleaser: binaries, the official plugins' among them, signed
+# checksums; clowdrd builds the plugins' images on the server) and the Node SDK:
 #   npm  @veksa/clowdr-node — the version in sdk/node/package.json, when npm does not have it yet (the SDK
 #        has its own version; most clowdr releases leave it unchanged and this job skips). The tarball is the
 #        same one clowdrd embeds (CI checks internal/sdk/files against the sources). npm gets it staged, not
@@ -19,29 +16,7 @@ permissions:
   contents: write
 
 jobs:
-  plugins:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: go.mod
-      - run: go test ./plugins/... ./pluginsdk/...
-      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: docker buildx create --use
-      - name: build and push
-        run: |
-          for dir in plugins/*/; do
-            plugins/build.sh "$(basename "$dir")" "${GITHUB_REF_NAME#v}" --push
-          done
-
   goreleaser:
-    needs: plugins
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

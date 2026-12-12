@@ -110,7 +110,9 @@ func (d *Docker) do(ctx context.Context, method, path string, q url.Values, body
 	if err != nil {
 		return nil, err
 	}
-	if body != nil {
+	if _, raw := body.(io.Reader); raw {
+		req.Header.Set("Content-Type", "application/x-tar")
+	} else if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := d.hc.Do(req)
@@ -211,6 +213,30 @@ func (d *Docker) ImagePull(ctx context.Context, ref string) error {
 		}
 		if m.Error != "" {
 			return fmt.Errorf("pull %s: %s", ref, m.Error)
+		}
+	}
+}
+
+// ImageLoad loads the images of a `docker save` archive.
+func (d *Docker) ImageLoad(ctx context.Context, archive io.Reader) error {
+	resp, err := d.do(ctx, "POST", "/images/load", url.Values{"quiet": {"1"}}, archive)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var m struct {
+			Error       string
+			ErrorDetail struct{ Message string }
+		}
+		if err := dec.Decode(&m); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if m.Error != "" {
+			return fmt.Errorf("load image: %s", m.Error)
 		}
 	}
 }

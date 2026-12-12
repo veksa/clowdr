@@ -1142,6 +1142,9 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 			if p.State == "down" {
 				fmt.Fprintf(a.out, "plugin %s is down: its routes answer 503 (clowctl plugin logs %s, clowctl plugin restart %s)\n", p.Name, p.Name, p.Name)
 			}
+			if p.Outdated {
+				fmt.Fprintf(a.out, "! plugin %s runs %s, not this clowdrd's version: its upgrade failed and is tried again every hour (journalctl -u clowdrd)\n", p.Name, p.Version)
+			}
 		}
 	}
 	for _, w := range st.Warnings {

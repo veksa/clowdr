@@ -2,8 +2,11 @@
 package fake
 
 import (
+	"archive/tar"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -71,12 +74,15 @@ type Docker struct {
 	VolumeRoot string
 	// ImageLabels are the labels of local images, by reference.
 	ImageLabels map[string]map[string]string
+	// Entrypoints are the entrypoints of loaded images, by reference.
+	Entrypoints map[string][]string
 }
 
 func NewDocker() *Docker {
 	return &Docker{ByName: map[string]*Container{}, Local: map[string]bool{}, Crash: map[string]bool{}, NoPull: map[string]bool{},
 		Vols: map[string]map[string]string{}, Networks: map[string][]string{}, StartedIn: map[string][]string{},
-		ConnectErr: map[string]error{}, Jobs: map[string]*Job{}, Users: map[string]string{}, ImageLabels: map[string]map[string]string{}}
+		ConnectErr: map[string]error{}, Jobs: map[string]*Job{}, Users: map[string]string{}, ImageLabels: map[string]map[string]string{},
+		Entrypoints: map[string][]string{}}
 }
 
 func (f *Docker) Info(context.Context) (runtime.Info, error) {
@@ -102,6 +108,58 @@ func (f *Docker) ImagePull(_ context.Context, ref string) error {
 		return &runtime.APIError{Status: 404, Message: "pull access denied for " + ref}
 	}
 	f.Local[ref] = true
+	return nil
+}
+
+// ImageLoad reads a `docker save` archive and keeps its images with their labels, user and
+// entrypoint (Entrypoints).
+func (f *Docker) ImageLoad(_ context.Context, archive io.Reader) error {
+	files := map[string][]byte{}
+	tr := tar.NewReader(archive)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			return err
+		}
+		if h.Name == "manifest.json" || strings.HasSuffix(h.Name, ".json") {
+			b, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			files[h.Name] = b
+		} else if _, err := io.Copy(io.Discard, tr); err != nil {
+			return err
+		}
+	}
+	var manifest []struct {
+		Config   string
+		RepoTags []string
+	}
+	if err := json.Unmarshal(files["manifest.json"], &manifest); err != nil || len(manifest) == 0 {
+		return fmt.Errorf("load: no manifest.json: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range manifest {
+		var c struct {
+			Config struct {
+				User       string
+				Entrypoint []string
+				Labels     map[string]string
+			}
+		}
+		if err := json.Unmarshal(files[m.Config], &c); err != nil {
+			return fmt.Errorf("load: config %s: %w", m.Config, err)
+		}
+		for _, ref := range m.RepoTags {
+			f.Local[ref] = true
+			f.Users[ref] = c.Config.User
+			f.ImageLabels[ref] = c.Config.Labels
+			f.Entrypoints[ref] = c.Config.Entrypoint
+		}
+	}
 	return nil
 }
 

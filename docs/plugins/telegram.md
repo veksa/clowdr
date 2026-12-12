@@ -29,5 +29,5 @@ times, then dropped and logged (`clowctl plugin logs telegram`).
 Before 0.10.0, clowdrd sent the alerts itself, with `notify.telegram` of `platform.yml`. That
 setting still works, as a declaration of the plugin, the same as `install: {telegram: {env: …}}`:
 at start clowdrd installs it with that token and chat (or again when they changed), so an upgraded
-server keeps its alerts with nothing to do. When it cannot be installed (no way to `ghcr.io`),
+server keeps its alerts with nothing to do. When it cannot be installed,
 `clowctl platform status` says so.

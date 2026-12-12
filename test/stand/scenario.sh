@@ -212,14 +212,24 @@ if [ -n "$NEW" ]; then
 else
 	step "upgrade to the working tree"
 	(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=stand-dev" -o "$W/clowdrd" ./cmd/clowdr)
-	# the registry is the npm plugin's since 0.10.0: platform.yml's npm section installs it
-	(cd "$SRC" && sh plugins/build.sh npm stand-dev) >/dev/null
-	(cd "$SRC" && sh plugins/build.sh analytics stand-dev) >/dev/null
+	# the official plugins, where a clowdrd that is not a release takes them from (a release's
+	# clowdrd downloads them from the release)
+	mkdir -p /usr/local/lib/clowdr/plugins
+	for p in analytics indexnow npm telegram; do
+		(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=stand-dev" \
+			-o "/usr/local/lib/clowdr/plugins/clowdr-plugin-${p}_linux_$(go env GOARCH)" "./plugins/$p")
+	done
 fi
 upgrade
+# the registry is the npm plugin's since 0.10.0: platform.yml's npm section installs it, from an
+# image clowdrd builds of the plugin's binary
 step "the npm plugin serves the registry"
 npm_up() { case "$(code "" "$REG-/ping")" in 200 | 401) ;; *) return 1 ;; esac }
 within 60 npm_up || fail "the npm plugin does not serve $REG"
+if [ -z "$NEW" ]; then
+	docker image inspect -f '{{index .Config.Labels "io.clowdr.binary"}}' "$(docker inspect -f '{{.Config.Image}}' clowdr-plugin-npm)" |
+		grep -q "^$(sha256sum /usr/local/lib/clowdr/plugins/clowdr-plugin-npm_linux_* | cut -c1-64)$" || fail "the npm plugin does not run an image of its binary: $(docker images | grep clowdr.local)"
+fi
 legacy_served
 if [ -z "$NEW" ]; then
 	if $OLD_HAS_ANALYTICS; then
@@ -443,13 +453,12 @@ if [ -z "$NEW" ]; then
 	docker volume inspect clowdr-plugin-hello >/dev/null 2>&1 && fail "--purge kept the data volume"
 fi
 
-# The official telegram plugin, built from the working tree as the release builds it: installed
+# The official telegram plugin, its image built by clowdrd: installed
 # by clowdrd itself for platform.yml notify.telegram (the setting from before the plugin), then by
 # hand against a stand-in for the Bot API, where a deploy's alert has to arrive, and the
 # notification another plugin sends through the host API.
 if [ -z "$NEW" ]; then
 	step "the telegram plugin delivers alerts and notifications"
-	(cd "$SRC" && sh plugins/build.sh telegram stand-dev) >/dev/null
 	cd "$W/shop"
 	sed -i '/^    routes:$/d; /_hello\//d' deploy.yml # its plugin is gone
 	printf 'notify:\n  telegram: { token: "123:stand", chat_id: "42" }\ninstall:\n  ghost: { image: clowdr.local/none/ghost:1, memory: 8m }\n' >>/etc/clowdr/platform.yml
@@ -493,7 +502,6 @@ fi
 # clowctl indexnow runs in the plugin. Without the plugin, a deploy with the block is refused.
 if [ -z "$NEW" ]; then
 	step "the indexnow plugin submits the sitemap after a deploy"
-	(cd "$SRC" && sh plugins/build.sh indexnow stand-dev) >/dev/null
 	gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
 	rm -f "$W/indexnow.log"
 	node -e '

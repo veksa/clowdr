@@ -139,5 +139,3 @@ jobs:
         with:
           version: v2.19.0
           args: release --snapshot --clean --skip=publish,sign
-      # The images of the official plugins, as the release builds them, without pushing.
-      - run: for dir in plugins/*/; do plugins/build.sh "$(basename "$dir")" ci; done

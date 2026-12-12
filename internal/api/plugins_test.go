@@ -123,7 +123,7 @@ func TestPluginRoutes(t *testing.T) {
 	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "ota", Image: "x", Memory: 1}, nil); !errors.As(err, &se) || se.Status != 400 {
 		t.Fatalf("install over a developer plugin: %v", err)
 	}
-	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "mine"}, nil); !errors.As(err, &se) || se.Status != 400 || !strings.Contains(se.Error(), "official plugin mine (ghcr.io/veksa/clowdr-mine:") {
+	if err := admin.Do(ctx, "POST", "/v1/plugins", PluginRequest{Name: "mine"}, nil); !errors.As(err, &se) || se.Status != 400 || !strings.Contains(se.Error(), "official plugin mine (clowdr.local/plugin-mine:") {
 		t.Fatalf("install of an unknown name without an image: %v", err)
 	}
 	var ps PlatformStatus

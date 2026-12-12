@@ -240,9 +240,9 @@ not reach, which costs their size on disk once), and the plugin is installed wit
 - The move runs once. clowdrd leaves its own copy untouched, so **a rollback to 0.9.x serves the
   registry as it was before the upgrade**; what was published or created after the upgrade is in
   the plugin only, and what 0.9.x stores after a rollback is not moved again.
-- The plugin's image comes from `ghcr.io/veksa/clowdr-npm`, so the server needs to reach ghcr.io
-  on that start. If the move fails, the registry is not served, `clowctl platform status` says
-  why, and the next start of clowdrd tries again.
+- clowdrd downloads the plugin from its release on github.com on that start. If the move fails,
+  the registry is not served, `clowctl platform status` says why, and the next start of clowdrd
+  tries again.
 - `clowctl npm` of 0.10.0 talks to either; `clowctl npm` of 0.9.x needs a 0.9.x server.
 - After the upgrade, `/var/lib/clowdr/npm` and the `npm_*` buckets of clowdrd's `state.db` are
   only what a rollback needs; nothing deletes them.

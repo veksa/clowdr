@@ -12,9 +12,16 @@ It needs clowdrd 0.10.0 or newer (`plugin-host` in `clowctl version`'s features)
 
 ## Install
 
-clowdr's own plugins are installed by name; the server picks the image released with its version
-(`ghcr.io/veksa/clowdr-<name>:v<version>`), grants what its manifest asks for, and upgrades it
-whenever clowdrd is upgraded:
+clowdr's own plugins are installed by name. clowdrd carries none of their code: each is a binary
+of its own in clowdr's release, next to clowdrd (`clowdr-plugin-<name>_linux_<arch>`, 7–9 MB).
+The server downloads the one of its version, checks it against the release's signed
+`checksums.txt` like `clowctl self-update`, and builds the plugin's image itself
+(`clowdr.local/plugin-<name>:v<version>`: the binary alone, run as nobody; no registry). It grants
+what the plugin's manifest asks for, and does it all again whenever clowdrd is upgraded, removing
+the old image; a rollback builds the older one again. The server needs to reach github.com when a
+plugin is installed or upgraded; if it cannot, the plugin keeps running its old version and
+`clowctl platform status` says so. A clowdrd built from a working tree takes the binaries from
+`/usr/local/lib/clowdr/plugins` instead:
 
 | Official plugin | What it does |
 |---|---|
@@ -111,7 +118,9 @@ between them: clowdrd stops its container after 10 minutes without a call and st
 next one — a route, a hook, a command, an event, a notification — which waits the fraction of a
 second it takes to start. A stopped plugin counts nothing against the server; `clowctl plugin
 ls` shows it as `sleeping`. npm, telegram and indexnow are on demand; analytics, which follows
-the streams, is not. In Go: `pluginsdk.Plugin{OnDemand: true}`. On the host, the socket folder is `/run/clowdr-plugins/<name>`.
+the streams, is not. In Go: `pluginsdk.Plugin{OnDemand: true}`.
+
+On the host, the socket folder is `/run/clowdr-plugins/<name>`.
 
 ## Protocol (API 1)
 

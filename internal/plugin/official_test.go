@@ -1,13 +1,25 @@
 package plugin
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/veksa/clowdr/internal/release"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
@@ -18,17 +30,23 @@ var deliverManifest = pluginsdk.Manifest{Name: "telegram", Version: "1", API: pl
 
 // officialImage makes the image of official plugin name at version, with its manifest label.
 func (d *docker) officialImage(name, version string, m pluginsdk.Manifest) *fakePlugin {
-	ref := OfficialImage(name, version)
+	ref := OfficialImage(name, "v"+version)
 	b, _ := json.Marshal(m)
 	d.ImageLabels[ref] = map[string]string{pluginsdk.LabelManifest: string(b)}
 	return d.image(ref, m)
 }
 
-func TestOfficialImage(t *testing.T) {
-	for v, want := range map[string]string{"0.10.0": "ghcr.io/veksa/clowdr-telegram:v0.10.0", "0.10.0-rc.1": "ghcr.io/veksa/clowdr-telegram:v0.10.0-rc.1", "stand-dev": "ghcr.io/veksa/clowdr-telegram:stand-dev"} {
-		if got := OfficialImage("telegram", v); got != want {
-			t.Errorf("%s: %s", v, got)
+func TestOfficialTag(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, binaryName("telegram")), []byte("a build"), 0o755)
+	for v, want := range map[string]string{"0.10.0": "v0.10.0", "0.10.0-rc.1": "v0.10.0-rc.1", "stand-dev": "stand-dev-2bd9a07eddf2", "": "dev-2bd9a07eddf2"} {
+		h := &Host{Version: v, BinDir: dir}
+		if got := h.officialTag("telegram"); got != want {
+			t.Errorf("%q: %s", v, got)
 		}
+	}
+	if got := (&Host{Version: "stand-dev", BinDir: dir}).officialTag("nope"); got != "stand-dev" {
+		t.Errorf("no binary: %s", got)
 	}
 }
 
@@ -121,26 +139,31 @@ func TestOfficialPluginsComeWithWhatTheyAskFor(t *testing.T) {
 	d.officialImage("telegram", "0.11.0", deliverManifest)
 	h2 := &Host{Docker: d, Store: st, RunDir: h.RunDir, Wait: time.Second, Version: "0.11.0"}
 	h2.Start(ctx)
-	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "0.11.0") || p.Env["TELEGRAM_CHAT_ID"] != "1" {
+	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "v0.11.0") || p.Env["TELEGRAM_CHAT_ID"] != "1" {
 		t.Fatalf("not upgraded: %+v", p)
+	}
+	if !slices.Contains(d.Removed, OfficialImage("telegram", "v0.10.0")) {
+		t.Fatalf("the image of 0.10.0 stays: %v", d.Removed)
 	}
 
 	// 0.12.0 has an image that never answers: the plugin stays on 0.11.0 and runs
-	d.AddImage(OfficialImage("telegram", "0.12.0"))
+	d.AddImage(OfficialImage("telegram", "v0.12.0"))
 	h3 := &Host{Docker: d, Store: st, RunDir: h.RunDir, Wait: 300 * time.Millisecond, Version: "0.12.0"}
 	h3.Start(ctx)
 	ls, _ := h3.List(ctx)
-	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "0.11.0") || len(ls) != 1 || ls[0].State != "running" {
+	if p, _ := st.Plugin("telegram"); p.Image != OfficialImage("telegram", "v0.11.0") || len(ls) != 1 || ls[0].State != "running" {
 		t.Fatalf("after a failed upgrade: %+v %+v", p, ls)
+	}
+	if !ls[0].Outdated {
+		t.Fatal("status does not say the plugin runs an older version")
 	}
 	// and still delivers, through a host API that came back with it
 	h3.Notify(pluginsdk.Notification{Text: "still here"})
 }
 
 func TestAnOfficialNameWithoutAnImage(t *testing.T) {
-	h, d, _ := newHost(t)
+	h, _, _ := newHost(t)
 	h.Version = "0.10.0"
-	d.NoPull[OfficialImage("nope", "0.10.0")] = true
 	if _, err := h.Install(context.Background(), h.Official(store.Plugin{Name: "nope"})); err == nil {
 		t.Fatal("installed an official plugin that does not exist")
 	}
@@ -174,5 +197,139 @@ func TestReserveCountsAgainstTheServer(t *testing.T) {
 	}
 	if p, _ := st.Plugin("telegram"); p.Counted() != 64<<20 {
 		t.Fatalf("stored %+v", p)
+	}
+}
+
+// releaseServer serves release v0.10.0 signed with a fresh key, with the telegram plugin's
+// binary for this server as body.
+func releaseServer(t *testing.T, body []byte) release.Source {
+	sum := sha256.Sum256(body)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	sums := hex.EncodeToString(sum[:]) + "  " + binaryName("telegram") + "\n"
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /releases/download/v0.10.0/checksums.txt", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, sums) })
+	mux.HandleFunc("GET /releases/download/v0.10.0/checksums.txt.sig", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(ed25519.Sign(priv, []byte("v0.10.0\n"+sums)))
+	})
+	mux.HandleFunc("GET /releases/download/v0.10.0/"+binaryName("telegram"), func(w http.ResponseWriter, r *http.Request) { w.Write(body) })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return release.Source{Base: srv.URL + "/releases", Client: srv.Client(), Key: pub}
+}
+
+// TestOfficialImageIsBuiltFromTheRelease installs an official plugin with no image yet:
+// clowdrd downloads its binary from its release, checks it, builds the image (the binary as
+// nobody) and takes what the plugin asks for from the manifest the binary prints.
+func TestOfficialImageIsBuiltFromTheRelease(t *testing.T) {
+	defer func(os string, rm func(context.Context, string) (pluginsdk.Manifest, error)) {
+		buildOS, readManifest = os, rm
+	}(buildOS, readManifest)
+	buildOS = "linux"
+	m := deliverManifest
+	m.Reserve = 4 << 20
+	var ran []byte
+	readManifest = func(_ context.Context, path string) (pluginsdk.Manifest, error) {
+		ran, _ = os.ReadFile(path)
+		return m, nil
+	}
+	h, d, st := newHost(t)
+	h.Version = "0.10.0"
+	h.Releases = releaseServer(t, []byte("the telegram plugin"))
+	ref := OfficialImage("telegram", "v0.10.0")
+	d.images[ref] = &fakePlugin{manifest: m} // what the container serves once it is built
+	ctx := context.Background()
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	if string(ran) != "the telegram plugin" {
+		t.Fatalf("the manifest came from %q", ran)
+	}
+	sum := sha256.Sum256([]byte("the telegram plugin"))
+	if ep := d.Entrypoints[ref]; strings.Join(ep, " ") != "/plugin" || d.Users[ref] != "65534:65534" || d.ImageLabels[ref][LabelBinary] != hex.EncodeToString(sum[:]) {
+		t.Fatalf("entrypoint %v, user %q, labels %v", ep, d.Users[ref], d.ImageLabels[ref])
+	}
+	if p, _ := st.Plugin("telegram"); p.Memory != 16<<20 || p.Reserve != 4<<20 || strings.Join(p.Grants, ",") != "notify:deliver,net:egress" {
+		t.Fatalf("stored %+v", p)
+	}
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "nope"})); err == nil || !strings.Contains(err.Error(), "no official plugin nope") {
+		t.Fatalf("an unknown name: %v", err)
+	}
+	if err := h.Uninstall(ctx, "telegram", false); err != nil || !slices.Contains(d.Removed, ref) {
+		t.Fatalf("uninstall kept the image: %v %v", err, d.Removed)
+	}
+
+	// a binary that does not match the signed checksums is not run
+	ran = nil
+	src := h.Releases
+	h.Releases.Client = &http.Client{Transport: tamper{src.Client.Transport}}
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err == nil || ran != nil {
+		t.Fatalf("a tampered binary: %v, ran %q", err, ran)
+	}
+}
+
+// tamper changes the body of every download of a plugin's binary.
+type tamper struct{ next http.RoundTripper }
+
+func (t tamper) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(r)
+	if err == nil && strings.Contains(r.URL.Path, "clowdr-plugin-") {
+		resp.Body.Close()
+		resp.Body = io.NopCloser(strings.NewReader("something else"))
+		resp.ContentLength = -1
+	}
+	return resp, err
+}
+
+// TestOfficialImageOfAWorkingTree builds the image of a clowdrd that is not a release from the
+// binary in BinDir.
+func TestOfficialImageOfAWorkingTree(t *testing.T) {
+	defer func(os string, rm func(context.Context, string) (pluginsdk.Manifest, error)) {
+		buildOS, readManifest = os, rm
+	}(buildOS, readManifest)
+	buildOS = "linux"
+	readManifest = func(context.Context, string) (pluginsdk.Manifest, error) { return deliverManifest, nil }
+	h, d, _ := newHost(t)
+	h.Version = "stand-dev"
+	h.BinDir = t.TempDir()
+	ctx := context.Background()
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err == nil || !strings.Contains(err.Error(), "no official plugin telegram") {
+		t.Fatalf("without a binary: %v", err)
+	}
+	os.WriteFile(filepath.Join(h.BinDir, binaryName("telegram")), []byte("a build"), 0o755)
+	ref := OfficialImage("telegram", "stand-dev-2bd9a07eddf2")
+	d.images[ref] = &fakePlugin{manifest: deliverManifest}
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	if !d.Local[ref] {
+		t.Fatalf("no image %s", ref)
+	}
+}
+
+// TestImageArchiveLayer checks the layer docker gets: /data owned by nobody and the plugin,
+// executable, the same bytes for the same binary.
+func TestImageArchiveLayer(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "plugin")
+	os.WriteFile(bin, []byte("a build"), 0o755)
+	var a, b bytes.Buffer
+	if _, err := writeLayer(&a, bin); err != nil {
+		t.Fatal(err)
+	}
+	writeLayer(&b, bin)
+	if !bytes.Equal(a.Bytes(), b.Bytes()) {
+		t.Fatal("the layer differs between two writes")
+	}
+	tr := tar.NewReader(&a)
+	var got []string
+	for {
+		hd, err := tr.Next()
+		if err != nil {
+			break
+		}
+		body, _ := io.ReadAll(tr)
+		got = append(got, fmt.Sprintf("%s %o %d %s", hd.Name, hd.Mode, hd.Uid, body))
+	}
+	if strings.Join(got, "|") != "data/ 755 65534 |plugin 755 0 a build" {
+		t.Fatalf("layer %v", got)
 	}
 }

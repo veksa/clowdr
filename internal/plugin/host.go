@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/veksa/clowdr/internal/release"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
@@ -29,6 +30,8 @@ import (
 type Docker interface {
 	ImageInspect(ctx context.Context, ref string) (runtime.ImageInspect, error)
 	ImagePull(ctx context.Context, ref string) error
+	ImageLoad(ctx context.Context, archive io.Reader) error
+	ImageRemove(ctx context.Context, ref string) error
 	ContainerCreate(ctx context.Context, c runtime.ContainerConfig) (string, error)
 	ContainerStart(ctx context.Context, id string) error
 	ContainerStop(ctx context.Context, id string, grace time.Duration) error
@@ -99,6 +102,12 @@ type Host struct {
 	Wait time.Duration
 	// Version is clowdrd's, which the official plugins follow.
 	Version string
+	// Releases is where the official plugins' binaries are downloaded from; clowdr's GitHub
+	// releases when zero (build.go).
+	Releases release.Source
+	// BinDir holds the official plugins' binaries of a clowdrd that is not a release;
+	// DefaultBinDir when empty.
+	BinDir string
 
 	mu      sync.Mutex
 	running map[string]*instance
@@ -213,6 +222,12 @@ func (h *Host) image(ctx context.Context, ref string) (runtime.ImageInspect, err
 	}
 	if img, err := h.Docker.ImageInspect(ctx, ref); err == nil {
 		return img, nil
+	}
+	if name, ok := official(ref); ok {
+		if err := h.buildOfficial(ctx, ref, name); err != nil {
+			return runtime.ImageInspect{}, err
+		}
+		return h.Docker.ImageInspect(ctx, ref)
 	}
 	if err := h.Docker.ImagePull(ctx, ref); err != nil {
 		return runtime.ImageInspect{}, fmt.Errorf("pull %s: %w", ref, err)
@@ -386,7 +401,8 @@ func (h *Host) remove(ctx context.Context, name string) error {
 func (h *Host) Uninstall(ctx context.Context, name string, purge bool) error {
 	h.installing.Lock()
 	defer h.installing.Unlock()
-	if _, err := h.Store.Plugin(name); err != nil {
+	p, err := h.Store.Plugin(name)
+	if err != nil {
 		return err
 	}
 	if err := h.remove(ctx, name); err != nil {
@@ -395,6 +411,7 @@ func (h *Host) Uninstall(ctx context.Context, name string, purge bool) error {
 	if err := h.Store.DeletePlugin(name); err != nil {
 		return err
 	}
+	h.removeOfficialImage(ctx, p.Image)
 	os.RemoveAll(filepath.Join(h.runDir(), name))
 	if purge {
 		if err := h.Docker.VolumeRemove(ctx, VolumeName(name)); err != nil && !errors.Is(err, runtime.ErrNotFound) {
@@ -489,16 +506,18 @@ func (h *Host) Images() []string {
 
 // Status is what `clowctl plugin ls` shows of one plugin.
 type Status struct {
-	Name         string    `json:"name"`
-	Version      string    `json:"version,omitempty"`
-	Image        string    `json:"image,omitempty"`
-	Grants       []string  `json:"grants,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	Memory       int64     `json:"memory,omitempty"`
-	Reserve      int64     `json:"reserve,omitempty"` // what it counts against the server
-	State        string    `json:"state"`             // running | sleeping | down | dev
-	Restarts     int       `json:"restarts,omitempty"`
-	Updated      time.Time `json:"updated,omitzero"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version,omitempty"`
+	Image        string   `json:"image,omitempty"`
+	Grants       []string `json:"grants,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	Memory       int64    `json:"memory,omitempty"`
+	Reserve      int64    `json:"reserve,omitempty"` // what it counts against the server
+	State        string   `json:"state"`             // running | sleeping | down | dev
+	// Outdated is an official plugin that still runs the version of an older clowdrd.
+	Outdated bool      `json:"outdated,omitempty"`
+	Restarts int       `json:"restarts,omitempty"`
+	Updated  time.Time `json:"updated,omitzero"`
 }
 
 // List returns the status of every plugin, installed and developer ones.
@@ -512,7 +531,7 @@ func (h *Host) List(ctx context.Context) ([]Status, error) {
 		if _, dev := h.Dev[p.Name]; dev {
 			continue
 		}
-		st := Status{Name: p.Name, Version: p.Version, Image: p.Image, Grants: p.Grants, Memory: p.Memory, Reserve: p.Counted(), Updated: p.Updated, State: "down"}
+		st := Status{Name: p.Name, Version: p.Version, Image: p.Image, Grants: p.Grants, Memory: p.Memory, Reserve: p.Counted(), Updated: p.Updated, State: "down", Outdated: h.outdated(p)}
 		if ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name)); err == nil {
 			st.Restarts = ci.RestartCount
 			if ci.State.Running && !ci.State.Restarting && h.instance(p.Name) != nil {

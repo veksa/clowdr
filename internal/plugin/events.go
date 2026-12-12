@@ -123,6 +123,9 @@ func (h *Host) Run(ctx context.Context) {
 		case <-idle.C:
 			h.sleepIdle(ctx)
 		case <-t.C:
+			if ps, err := h.Store.Plugins(); err == nil {
+				h.followVersion(ctx, ps)
+			}
 			h.mu.Lock()
 			names := make([]string, 0, len(h.running))
 			for name := range h.running {

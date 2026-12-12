@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"regexp"
 
@@ -11,29 +12,18 @@ import (
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
-// clowdr's own plugins are built from plugins/<name> and released with it, as
-// ghcr.io/veksa/clowdr-<name>:v<version>. clowdrd knows nothing else about them: what each asks for
-// comes with its image (pluginsdk.LabelManifest), like for any other plugin. An installed one
-// follows the version of clowdrd.
-
-// OfficialRepo is where the images of the official plugins are published.
-const OfficialRepo = "ghcr.io/veksa/clowdr-"
+// clowdr's own plugins are released with clowdrd and built into images on the server (build.go). What each asks for comes with its image
+// (pluginsdk.LabelManifest), like for any other plugin. An installed one follows the version of
+// clowdrd.
 
 var releaseRe = regexp.MustCompile(`^\d+\.\d+\.\d+`)
 
-// OfficialImage is the image of official plugin name for a clowdrd of version: the release's
-// tag, or the version itself for a build of a working tree (a stand builds that image locally).
-func OfficialImage(name, version string) string {
-	tag := version
-	if releaseRe.MatchString(version) {
-		tag = "v" + version
-	}
-	return OfficialRepo + name + ":" + tag
-}
+// OfficialImage is the image of official plugin name with tag.
+func OfficialImage(name, tag string) string { return OfficialRepo + name + ":" + tag }
 
 // Official makes p an install of the official plugin of its name, for this clowdrd.
 func (h *Host) Official(p store.Plugin) store.Plugin {
-	p.Image = OfficialImage(p.Name, h.Version)
+	p.Image = OfficialImage(p.Name, h.officialTag(p.Name))
 	p.Official = true
 	return p
 }
@@ -68,12 +58,18 @@ func fillFromImage(p store.Plugin, img runtime.ImageInspect) store.Plugin {
 	return p
 }
 
+// outdated reports whether official plugin p runs another version than this clowdrd's.
+func (h *Host) outdated(p store.Plugin) bool {
+	return p.Official && h.Version != "" && p.Image != OfficialImage(p.Name, h.officialTag(p.Name))
+}
+
 // followVersion upgrades the installed official plugins to the images of this clowdrd, at its
-// start. One that does not come up on the new image keeps running the old one (Install puts it
-// back) and is logged.
+// start and then every hour until they are. One whose binary cannot be downloaded, or that does
+// not come up on the new image, keeps running the old one (Install puts it back), is logged and
+// shows in platform status.
 func (h *Host) followVersion(ctx context.Context, ps []store.Plugin) {
 	for _, p := range ps {
-		if !p.Official || h.Version == "" || p.Image == OfficialImage(p.Name, h.Version) {
+		if !h.outdated(p) {
 			continue
 		}
 		// what the new version asks for comes with its image; an image without it keeps the
@@ -89,6 +85,18 @@ func (h *Host) followVersion(ctx context.Context, ps []store.Plugin) {
 			continue
 		}
 		h.log().Info("official plugin upgraded with clowdrd", "plugin", p.Name, "image", next.Image)
+		h.removeOfficialImage(ctx, p.Image)
+	}
+}
+
+// removeOfficialImage removes an image clowdrd built of an official plugin, once nothing runs it:
+// a rollback builds it again.
+func (h *Host) removeOfficialImage(ctx context.Context, ref string) {
+	if _, ok := official(ref); !ok {
+		return
+	}
+	if err := h.Docker.ImageRemove(ctx, ref); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		h.log().Warn("plugin: remove an old image", "image", ref, "err", err)
 	}
 }
 
