@@ -169,3 +169,39 @@ func TestVersionListsInstalledPlugins(t *testing.T) {
 		t.Fatalf("plugins %v", v.Plugins)
 	}
 }
+
+// TestPluginUpgradeAndHistoryAnswers: an official plugin on clowdrd's version is a conflict, an
+// unknown one not found; the history takes a positive n and is a list, empty or not.
+func TestPluginUpgradeAndHistoryAnswers(t *testing.T) {
+	e := newEnv(t)
+	h := &plugin.Host{Docker: e.d, Store: e.st, Log: e.api.Log, Version: "0.10.0"}
+	e.api.Plugins = h
+	p := h.Official(store.Plugin{Name: "telegram", Memory: 1 << 20})
+	p.Version = "0.10.0"
+	if err := e.st.PutPlugin(p); err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(t, e.api)
+	admin := NewClient(srv.URL, e.admin.Token, "")
+	ctx := context.Background()
+	status := func(err error) int {
+		var se *StatusError
+		if errors.As(err, &se) {
+			return se.Status
+		}
+		return 0
+	}
+	if err := admin.Do(ctx, "POST", "/v1/plugins/telegram/upgrade", PluginUpgradeRequest{}, nil); status(err) != http.StatusConflict {
+		t.Fatalf("up to date: %v", err)
+	}
+	if err := admin.Do(ctx, "POST", "/v1/plugins/none/upgrade", PluginUpgradeRequest{}, nil); status(err) != http.StatusNotFound {
+		t.Fatalf("unknown: %v", err)
+	}
+	if err := admin.Do(ctx, "GET", "/v1/plugins/history?n=0", nil, nil); status(err) != http.StatusBadRequest {
+		t.Fatalf("n=0: %v", err)
+	}
+	var es []store.PluginEvent
+	if err := admin.Do(ctx, "GET", "/v1/plugins/history?plugin=telegram&n=5", nil, &es); err != nil || es == nil {
+		t.Fatalf("history %v %v", es, err)
+	}
+}
