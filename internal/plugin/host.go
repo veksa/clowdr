@@ -52,6 +52,8 @@ type Store interface {
 	DeletePlugin(name string) error
 	LogPlugin(e store.PluginEvent) error
 	PluginLog(name string, n int) ([]store.PluginEvent, error)
+	QueuePluginEvent(name string, body []byte) error
+	PluginEventQueue(name string) (bodies [][]byte, done func(i int) error, err error)
 	Projects() ([]store.Project, error)
 	Services(project string) ([]store.Service, error)
 }
@@ -367,6 +369,9 @@ func (h *Host) connect(ctx context.Context, name string, grants []string) (plugi
 			h.mu.Unlock()
 			for _, n := range waiting {
 				h.Notify(n)
+			}
+			if has(m, pluginsdk.CapProjects) {
+				go h.drainQueue(context.WithoutCancel(ctx), name)
 			}
 			return m, nil
 		}

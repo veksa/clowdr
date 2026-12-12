@@ -27,3 +27,27 @@ func TestPluginLogKeepsTheLastEntries(t *testing.T) {
 		t.Fatalf("%+v", bs)
 	}
 }
+
+func TestPluginEventQueue(t *testing.T) {
+	s := open(t)
+	s.PutPlugin(Plugin{Name: "ota"})
+	for i := range pluginQueueKeep + 3 {
+		s.QueuePluginEvent("ota", []byte(fmt.Sprint(i)))
+	}
+	s.QueuePluginEvent("other", []byte("x"))
+	bs, done, _ := s.PluginEventQueue("ota")
+	if len(bs) != pluginQueueKeep || string(bs[0]) != "3" {
+		t.Fatalf("%d queued, first %s", len(bs), bs[0])
+	}
+	done(0)
+	if bs, _, _ = s.PluginEventQueue("ota"); string(bs[0]) != "4" {
+		t.Fatalf("after one delivered: %s", bs[0])
+	}
+	s.DeletePlugin("ota")
+	if bs, _, _ = s.PluginEventQueue("ota"); len(bs) != 0 {
+		t.Fatal("the queue of a removed plugin stays")
+	}
+	if bs, _, _ = s.PluginEventQueue("other"); len(bs) != 1 {
+		t.Fatal("another plugin's queue went too")
+	}
+}

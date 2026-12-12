@@ -23,7 +23,9 @@ is granted its `capabilities`. A Go plugin prints it when run with the argument 
 (`docker build --label "io.clowdr.plugin.manifest=$(go run . manifest)"`).
 
 `POST /_clowdr/events` (with `events:projects`), answered with any 2xx; an event that fails is
-tried three times and then dropped:
+tried three times. A rename or a removal the plugin did not take (it was down, or failed) is kept
+and posted again, in order, when it is up again (the last 200); a `projects` list is not, the next
+one replaces it:
 
 ```json
 { "kind": "projects", "projects": ["blog", "shop"] }

@@ -136,3 +136,34 @@ func TestInstallOutlivesItsCaller(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+// TestAPluginGetsTheProjectEventsItMissed: a rename while the plugin is down reaches it when it
+// is up again, in order, once.
+func TestAPluginGetsTheProjectEventsItMissed(t *testing.T) {
+	h, d, st := newHost(t)
+	ota := d.image("ghcr.io/acme/ota:1", otaManifest)
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "ota", Image: "ghcr.io/acme/ota:1", Grants: otaManifest.Capabilities, Memory: 24 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(ota.eventKinds()) == 1 }) // the list of the projects
+	h.mu.Lock()
+	delete(h.running, "ota") // it crashed
+	h.mu.Unlock()
+	h.ProjectRenamed("shop", "store")
+	h.ProjectRemoved("blog")
+	waitFor(t, func() bool { bs, _, _ := st.PluginEventQueue("ota"); return len(bs) == 2 })
+	if _, err := h.Restart(ctx, "ota"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { bs, _, _ := st.PluginEventQueue("ota"); return len(bs) == 0 })
+	var missed []string
+	for _, k := range ota.eventKinds() {
+		if k != pluginsdk.EventProjects {
+			missed = append(missed, k)
+		}
+	}
+	if strings.Join(missed, ",") != pluginsdk.EventProjectRenamed+","+pluginsdk.EventProjectRemoved {
+		t.Fatalf("events %v", ota.eventKinds())
+	}
+}

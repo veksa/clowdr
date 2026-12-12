@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -73,7 +74,60 @@ func (s *Store) PutPlugin(p Plugin) error {
 }
 
 func (s *Store) DeletePlugin(name string) error {
-	return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bPlugins).Delete([]byte(name)) })
+	return s.db.Update(func(tx *bolt.Tx) error {
+		if err := deletePrefix(tx.Bucket(bPluginQueue), name+"/"); err != nil {
+			return err
+		}
+		return tx.Bucket(bPlugins).Delete([]byte(name))
+	})
+}
+
+// bPluginQueue holds project events a plugin did not take (it was down): key
+// "<plugin>/<sequence>", value the event's JSON, delivered when the plugin is up again.
+var bPluginQueue = []byte("plugin_queue")
+
+// pluginQueueKeep bounds the events queued for one plugin.
+const pluginQueueKeep = 200
+
+// QueuePluginEvent keeps event body for plugin name, after the ones queued before; beyond
+// pluginQueueKeep the oldest go.
+func (s *Store) QueuePluginEvent(name string, body []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bPluginQueue)
+		seq, _ := b.NextSequence()
+		if err := b.Put(fmt.Appendf(nil, "%s/%016d", name, seq), body); err != nil {
+			return err
+		}
+		var keys [][]byte
+		c := b.Cursor()
+		for k, _ := c.Seek([]byte(name + "/")); k != nil && bytes.HasPrefix(k, []byte(name+"/")); k, _ = c.Next() {
+			keys = append(keys, bytes.Clone(k))
+		}
+		for len(keys) > pluginQueueKeep {
+			if err := b.Delete(keys[0]); err != nil {
+				return err
+			}
+			keys = keys[1:]
+		}
+		return nil
+	})
+}
+
+// PluginEventQueue is what is queued for plugin name, oldest first: done(i) drops the i-th once
+// the plugin took it.
+func (s *Store) PluginEventQueue(name string) (bodies [][]byte, done func(i int) error, err error) {
+	var keys [][]byte
+	err = s.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket(bPluginQueue).Cursor()
+		for k, v := c.Seek([]byte(name + "/")); k != nil && bytes.HasPrefix(k, []byte(name+"/")); k, v = c.Next() {
+			keys, bodies = append(keys, bytes.Clone(k)), append(bodies, bytes.Clone(v))
+		}
+		return nil
+	})
+	done = func(i int) error {
+		return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bPluginQueue).Delete(keys[i]) })
+	}
+	return
 }
 
 // PluginEvent is one thing done to a plugin: installed, upgraded, removed, restarted, or one of

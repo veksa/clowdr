@@ -124,6 +124,8 @@ func (h *Host) Deliverers() []string {
 	return out
 }
 
+// broadcast posts project event e to the plugins that follow the projects; one that does not
+// take it (down, or it did not wake) gets it when it is up again, from the store's queue.
 func (h *Host) broadcast(e pluginsdk.Event) {
 	h.mu.Lock()
 	names := make([]string, 0, len(h.running))
@@ -131,9 +133,49 @@ func (h *Host) broadcast(e pluginsdk.Event) {
 		names = append(names, name)
 	}
 	h.mu.Unlock()
-	for _, name := range names {
-		go h.post(context.Background(), name, e)
+	body, _ := json.Marshal(e)
+	queue := func(name string) {
+		if err := h.Store.QueuePluginEvent(name, body); err != nil {
+			h.log().Error("plugin: keep an event it did not take", "plugin", name, "event", e.Kind, "err", err)
+		}
 	}
+	// one that is down is queued here, in the order of the events
+	ps, _ := h.Store.Plugins()
+	for _, p := range ps {
+		if hasGrant(p.Grants, pluginsdk.CapProjects) && !slices.Contains(names, p.Name) {
+			queue(p.Name)
+		}
+	}
+	for _, name := range names {
+		go func() {
+			if h.post(context.Background(), name, e) {
+				return
+			}
+			if _, err := h.Store.Plugin(name); err == nil { // not a developer plugin, nor removed
+				queue(name)
+			}
+		}()
+	}
+}
+
+// drainQueue posts to plugin name what it did not take while it was down, in order, and stops
+// at the first it does not take now either.
+func (h *Host) drainQueue(ctx context.Context, name string) {
+	bodies, done, err := h.Store.PluginEventQueue(name)
+	if err != nil || len(bodies) == 0 {
+		return
+	}
+	for i, body := range bodies {
+		var e pluginsdk.Event
+		if json.Unmarshal(body, &e) == nil && !h.post(ctx, name, e) {
+			return
+		}
+		if err := done(i); err != nil {
+			h.log().Error("plugin: drop a delivered event", "plugin", name, "err", err)
+			return
+		}
+	}
+	h.log().Info("plugin took the project events it missed", "plugin", name, "events", len(bodies))
 }
 
 // Run syncs the plugins every hour until ctx ends.
@@ -168,19 +210,21 @@ func (h *Host) Run(ctx context.Context) {
 }
 
 // post delivers e to plugin name, if it runs and asked for that kind of event, trying a few
-// times.
-func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) {
+// times. It reports whether the plugin took it; one that runs and did not ask for it did.
+func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) bool {
 	want := pluginsdk.CapProjects
 	if e.Kind == pluginsdk.EventNotify {
 		want = pluginsdk.CapNotifyDeliver
 	}
-	if in := h.instance(name); in == nil || !has(in.manifest, want) {
-		return
+	if in := h.instance(name); in == nil {
+		return false
+	} else if !has(in.manifest, want) {
+		return true
 	}
 	in, done, err := h.use(ctx, name)
 	if err != nil || in == nil {
 		h.log().Warn("plugin did not take an event", "plugin", name, "event", e.Kind, "err", cmp.Or(err, errGone))
-		return
+		return false
 	}
 	defer done()
 	body, _ := json.Marshal(e)
@@ -189,15 +233,16 @@ func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return
+				return false
 			case <-time.After(time.Duration(try) * 2 * time.Second):
 			}
 		}
 		if err = in.deliver(ctx, body); err == nil {
-			return
+			return true
 		}
 	}
 	h.log().Warn("plugin did not take an event", "plugin", name, "event", e.Kind, "err", err)
+	return false
 }
 
 func (in *instance) deliver(ctx context.Context, body []byte) error {
