@@ -60,7 +60,7 @@ func newEnv(t *testing.T, now time.Time) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, ls: ls, now: now, tg: &fakeSender{}}
-	e.m = &Manager{Dir: filepath.Join(dir, "analytics"), Logs: ls, Log: log, Now: func() time.Time { return e.now },
+	e.m = &Manager{Dir: filepath.Join(dir, "analytics"), Logs: StoreLogs{Store: ls}, Log: log, Now: func() time.Time { return e.now },
 		Telegram: func(token, chat string) Sender { e.tok, e.chat = token, chat; return e.tg }}
 	t.Cleanup(func() { e.m.Close(); ls.Close() })
 	return e

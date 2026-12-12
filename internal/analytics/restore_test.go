@@ -279,7 +279,7 @@ func TestRestoreBackoffSurvivesRestart(t *testing.T) {
 	restart := func() {
 		dir, log, http := e.m.Dir, e.m.Log, e.m.HTTP
 		e.m.Close()
-		e.m = &Manager{Dir: dir, Logs: e.ls, Log: log, HTTP: http, Now: func() time.Time { return e.now }}
+		e.m = &Manager{Dir: dir, Logs: StoreLogs{Store: e.ls}, Log: log, HTTP: http, Now: func() time.Time { return e.now }}
 	}
 	restart()
 	e.now = e.now.Add(time.Minute)

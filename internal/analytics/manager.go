@@ -30,10 +30,12 @@ const (
 // SecretNames lists the secrets a project can set.
 var SecretNames = []string{SecretS3Key, SecretS3Secret, SecretS3Prefix, SecretTelegramToken, SecretTelegramChat}
 
-// Logs are the streams analytics reads: a logs.Store in clowdrd, the host API in a plugin.
+// Logs are the streams analytics reads: the host API in the plugin (HostLogs), a logs.Store in
+// tests (StoreLogs). Streams fails when the streams cannot be listed, which a reader must tell
+// from a project without any.
 type Logs interface {
 	Projects() []string
-	Streams(project, kind string) []string
+	Streams(project, kind string) ([]string, error)
 	Oldest(k logs.Key) time.Time
 	DiskUsage(k logs.Key) int64
 	Read(k logs.Key, q logs.Query, fn func(logs.Line)) error
@@ -358,7 +360,11 @@ func (p *Project) ReadRaw(since, until time.Time, fn func(received time.Time, li
 	if p.m.Logs == nil {
 		return nil
 	}
-	for _, svc := range p.m.Logs.Streams(p.name, logs.KindAnalytics) {
+	svcs, err := p.m.Logs.Streams(p.name, logs.KindAnalytics)
+	if err != nil {
+		return err
+	}
+	for _, svc := range svcs {
 		k := logs.Key{Project: p.name, Kind: logs.KindAnalytics, Name: svc}
 		err := p.m.Logs.Read(k, logs.Query{Since: since, Until: until}, func(l logs.Line) {
 			if !until.IsZero() && !l.Time().Before(until) {
@@ -418,7 +424,8 @@ func (p *Project) WindowStart() time.Time {
 	start := p.m.now().Add(-p.m.retention())
 	if p.m.Logs != nil {
 		var oldest time.Time
-		for _, svc := range p.m.Logs.Streams(p.name, logs.KindAnalytics) {
+		svcs, _ := p.m.Logs.Streams(p.name, logs.KindAnalytics)
+		for _, svc := range svcs {
 			o := p.m.Logs.Oldest(logs.Key{Project: p.name, Kind: logs.KindAnalytics, Name: svc})
 			if !o.IsZero() && (oldest.IsZero() || o.Before(oldest)) {
 				oldest = o
@@ -435,7 +442,8 @@ func (p *Project) WindowStart() time.Time {
 // holds nothing yet (a new disk).
 func (p *Project) streamFrom() time.Time {
 	if p.m.Logs != nil {
-		for _, svc := range p.m.Logs.Streams(p.name, logs.KindAnalytics) {
+		svcs, _ := p.m.Logs.Streams(p.name, logs.KindAnalytics)
+		for _, svc := range svcs {
 			if !p.m.Logs.Oldest(logs.Key{Project: p.name, Kind: logs.KindAnalytics, Name: svc}).IsZero() {
 				return p.WindowStart()
 			}
@@ -575,7 +583,7 @@ func (m *Manager) Projects() []string {
 	}
 	if m.Logs != nil {
 		for _, p := range m.Logs.Projects() {
-			if p != logs.Platform && len(m.Logs.Streams(p, logs.KindAnalytics)) > 0 {
+			if svcs, _ := m.Logs.Streams(p, logs.KindAnalytics); p != logs.Platform && len(svcs) > 0 {
 				seen[p] = true
 			}
 		}

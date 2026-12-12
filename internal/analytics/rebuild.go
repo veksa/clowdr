@@ -210,7 +210,8 @@ func (p *Project) firstKnownDay() string {
 		first = ds[0]
 	}
 	if p.m.Logs != nil {
-		for _, svc := range p.m.Logs.Streams(p.name, logs.KindAnalytics) {
+		svcs, _ := p.m.Logs.Streams(p.name, logs.KindAnalytics)
+		for _, svc := range svcs {
 			if o := p.m.Logs.Oldest(logs.Key{Project: p.name, Kind: logs.KindAnalytics, Name: svc}); !o.IsZero() {
 				first = min(first, o.UTC().Format(DayLayout))
 			}

@@ -88,7 +88,7 @@ func TestPluginFollowsTheStreams(t *testing.T) {
 		h.Line(k, live) // until the follow call is open
 		time.Sleep(50 * time.Millisecond)
 	}
-	if ss := m.Logs.Streams("shop", logs.KindAnalytics); len(ss) != 1 || ss[0] != "server" {
+	if ss, err := m.Logs.Streams("shop", logs.KindAnalytics); err != nil || len(ss) != 1 || ss[0] != "server" {
 		t.Fatalf("streams through the host API: %v", ss)
 	}
 	if m.Logs.DiskUsage(k) < 0 || len(m.Logs.Projects()) != 1 {

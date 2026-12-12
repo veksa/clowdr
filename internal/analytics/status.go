@@ -48,7 +48,7 @@ func (p *Project) Status() Status {
 	cfg := p.Config()
 	s := Status{Project: p.name, Configured: cfg != nil, Config: cfg, Secrets: p.SecretsSet()}
 	if p.m.Logs != nil {
-		s.Services = p.m.Logs.Streams(p.name, logs.KindAnalytics)
+		s.Services, _ = p.m.Logs.Streams(p.name, logs.KindAnalytics)
 		for _, svc := range s.Services {
 			s.DiskBytes += p.m.Logs.DiskUsage(logs.Key{Project: p.name, Kind: logs.KindAnalytics, Name: svc})
 		}

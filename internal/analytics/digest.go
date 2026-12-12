@@ -455,7 +455,8 @@ func (p *Project) Dropped(from, to time.Time) map[string]float64 {
 	if p.m.Logs == nil {
 		return out
 	}
-	for _, svc := range p.m.Logs.Streams(p.name, logs.KindMetric) {
+	svcs, _ := p.m.Logs.Streams(p.name, logs.KindMetric)
+	for _, svc := range svcs {
 		k := logs.Key{Project: p.name, Kind: logs.KindMetric, Name: svc}
 		p.m.Logs.Read(k, logs.Query{Since: from, Until: to, Contains: DroppedMetric}, func(l logs.Line) {
 			pt, ok := metric.Parse(l.L)

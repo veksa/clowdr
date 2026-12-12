@@ -108,7 +108,7 @@ func start(t testing.TB, tls bool) *Server {
 	t.Cleanup(func() { cancel(); <-served })
 	// So does the analytics plugin, reading the server's log store itself; tests hand it
 	// records with Analytics.OnLine.
-	am := &analytics.Manager{Dir: filepath.Join(dir, "analytics"), Logs: ls, Log: log}
+	am := &analytics.Manager{Dir: filepath.Join(dir, "analytics"), Logs: analytics.StoreLogs{Store: ls}, Log: log}
 	t.Cleanup(am.Close)
 	anSock := filepath.Join(run, "an-dev.sock")
 	anServed := make(chan error, 1)

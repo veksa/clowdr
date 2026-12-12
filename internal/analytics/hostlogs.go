@@ -23,16 +23,17 @@ type HostLogs struct {
 
 var _ Logs = (*HostLogs)(nil)
 
-func (h *HostLogs) streams(project, kind string) []pluginsdk.LogStream {
+func (h *HostLogs) streams(project, kind string) ([]pluginsdk.LogStream, error) {
 	ss, err := h.Host.LogStreams(context.Background(), project, kind)
 	if err != nil {
 		h.Log.Warn("analytics: list streams", "project", project, "kind", kind, "err", err)
 	}
-	return ss
+	return ss, err
 }
 
 func (h *HostLogs) stream(k logs.Key) pluginsdk.LogStream {
-	for _, s := range h.streams(k.Project, k.Kind) {
+	ss, _ := h.streams(k.Project, k.Kind)
+	for _, s := range ss {
 		if s.Name == k.Name {
 			return s
 		}
@@ -43,7 +44,8 @@ func (h *HostLogs) stream(k logs.Key) pluginsdk.LogStream {
 // Projects lists the projects with an analytics stream: the only ones Manager asks about.
 func (h *HostLogs) Projects() []string {
 	var out []string
-	for _, s := range h.streams("", logs.KindAnalytics) {
+	ss, _ := h.streams("", logs.KindAnalytics)
+	for _, s := range ss {
 		if !slices.Contains(out, s.Project) {
 			out = append(out, s.Project)
 		}
@@ -51,12 +53,20 @@ func (h *HostLogs) Projects() []string {
 	return out
 }
 
-func (h *HostLogs) Streams(project, kind string) []string {
+func (h *HostLogs) Streams(project, kind string) ([]string, error) {
+	ss, err := h.streams(project, kind)
 	var out []string
-	for _, s := range h.streams(project, kind) {
+	for _, s := range ss {
 		out = append(out, s.Name)
 	}
-	return out
+	return out, err
+}
+
+// StoreLogs reads the streams of a logs.Store directly, for tests.
+type StoreLogs struct{ *logs.Store }
+
+func (s StoreLogs) Streams(project, kind string) ([]string, error) {
+	return s.Store.Streams(project, kind), nil
 }
 
 func (h *HostLogs) Oldest(k logs.Key) time.Time { return h.stream(k).Oldest }

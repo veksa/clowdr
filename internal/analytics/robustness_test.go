@@ -324,3 +324,27 @@ func TestOnLineWhileTheProjectGoesAway(t *testing.T) {
 	close(stop)
 	<-done
 }
+
+// failingStreams is a Logs whose streams cannot be listed (the host API is down).
+type failingStreams struct{ Logs }
+
+func (failingStreams) Streams(string, string) ([]string, error) {
+	return nil, errors.New("host API down")
+}
+
+// A catch-up that cannot list the streams tries again later, instead of taking the project for
+// one without any and forgetting the records it missed.
+func TestCatchUpKeepsItsMarkWhenTheStreamsCannotBeListed(t *testing.T) {
+	e := newEnv(t, time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC))
+	p := e.project()
+	since := e.now.Add(-time.Hour)
+	e.m.Logs = failingStreams{e.m.Logs}
+	e.m.Missed("shop", since)
+	p.catchUp()
+	p.mu.Lock()
+	mark := p.idx.catchUp
+	p.mu.Unlock()
+	if !mark.Equal(since) {
+		t.Fatalf("catch-up mark %v, want %v", mark, since)
+	}
+}
