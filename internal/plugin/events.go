@@ -158,7 +158,9 @@ func (h *Host) drainQueue(ctx context.Context, name string) {
 	h.log().Info("plugin took the project events it missed", "plugin", name, "events", len(bodies))
 }
 
-// Run syncs the plugins every hour until ctx ends.
+// Run keeps the plugins in order until ctx ends: every minute it puts the idle on-demand plugins
+// to sleep; every hour it moves the official plugins to clowdrd's version and tells the
+// plugins that are awake about every project (Sync).
 func (h *Host) Run(ctx context.Context) {
 	t := time.NewTicker(syncEvery)
 	defer t.Stop()

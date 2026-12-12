@@ -53,6 +53,9 @@ const (
 	// /v1/projects/{project}/analytics: since 0.10.0 the analytics plugin serves it at
 	// /v1/projects/{project}/x/analytics.
 	FeatureAnalytics = "analytics"
+	// FeaturePluginHost is the server plugin host: /v1/plugins and /x/, the plugins block of a
+	// spec with the deploy hooks, and clowctl <plugin> (clowdrd 0.10.0).
+	FeaturePluginHost = "plugin-host"
 )
 
 type RollbackRequest struct {
@@ -146,8 +149,8 @@ type Version struct {
 	Docker    string `json:"docker,omitempty"`
 	Registry  string `json:"registry"`
 	Principal string `json:"principal,omitempty"`
-	// Features lists what this server supports beyond the base API ("npm", "plugins"), so a newer CLI can
-	// tell an old server apart from a failure.
+	// Features lists what this server supports beyond the base API (Feature*: "plugin-host",
+	// "migrate"), so a newer CLI can tell an old server apart from a failure.
 	Features []string `json:"features,omitempty"`
 	// Plugins are the server's installed plugins (plugin-host), running, asleep or down, for a
 	// CLI whose commands talk to one: any token may know which there are.

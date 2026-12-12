@@ -33,10 +33,6 @@ type PluginRequest struct {
 	Env     map[string]string `json:"env,omitempty"`
 }
 
-// FeaturePluginHost is the server plugin host: /v1/plugins and /x/, the plugins block of a spec
-// with the deploy hooks, and clowctl <plugin> (clowdrd 0.10.0).
-const FeaturePluginHost = "plugin-host"
-
 // prepare runs the deploy hooks' prepare of the plugins sp names; a server without the plugin
 // host refuses a spec that names any.
 func (s *Server) prepare(ctx context.Context, project string, sp spec.Service) (spec.Service, error) {
