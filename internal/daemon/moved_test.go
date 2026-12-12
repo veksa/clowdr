@@ -249,3 +249,25 @@ func TestWarningsOfATryAgain(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestRoomForAMove: a move refuses to start when what it copies would leave the disk fuller than
+// a push allows; on one disk only the files it must copy count, on another all of them.
+func TestRoomForAMove(t *testing.T) {
+	defer func(df func(string) (int64, int64, bool), sd func(string, string) bool) { diskFree, sameDisk = df, sd }(diskFree, sameDisk)
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "state.db"), make([]byte, 1<<20), 0o644)
+	os.WriteFile(filepath.Join(src, "rollup"), make([]byte, 4<<20), 0o644)
+	isDB := func(p string) bool { return filepath.Base(p) == "state.db" }
+	diskFree = func(string) (int64, int64, bool) { return 256<<20 + 2<<20, 10 << 30, true }
+	sameDisk = func(string, string) bool { return true }
+	if err := roomFor(src, t.TempDir(), isDB, 0); err != nil {
+		t.Fatalf("1 MB to copy on one disk: %v", err)
+	}
+	sameDisk = func(string, string) bool { return false }
+	if err := roomFor(src, t.TempDir(), isDB, 0); err == nil || !strings.Contains(err.Error(), "free some") {
+		t.Fatalf("5 MB to copy onto another disk: %v", err)
+	}
+	if err := roomFor(filepath.Join(src, "none"), t.TempDir(), nil, 3<<20); err == nil {
+		t.Fatal("the extra bytes are not counted")
+	}
+}

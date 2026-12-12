@@ -13,6 +13,7 @@ import (
 
 	"github.com/veksa/clowdr/internal/analytics"
 	"github.com/veksa/clowdr/internal/config"
+	"github.com/veksa/clowdr/internal/monitor"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/store"
 )
@@ -167,11 +168,57 @@ func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.
 	return nil
 }
 
+// diskFree and sameDisk are the host's (variables for tests).
+var (
+	diskFree = monitor.DiskFree
+	sameDisk = monitor.SameDisk
+)
+
+// roomFor checks that dst's disk has room for what linkTree(src, dst, mustCopy) copies, and extra
+// more: the files mustCopy names, or all of them on another disk, where links do not reach. It
+// leaves the disk at least as free as a push needs (lowDisk), so a move never fills it.
+func roomFor(src, dst string, mustCopy func(path string) bool, extra int64) error {
+	free, total, ok := diskFree(dst)
+	if !ok || total == 0 {
+		return nil
+	}
+	same := sameDisk(src, dst)
+	need := extra
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && path == src {
+			return filepath.SkipDir
+		}
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		if !same || (mustCopy != nil && mustCopy(path)) {
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			need += fi.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	keep := max(256<<20, total/50)
+	if free-need < keep {
+		return fmt.Errorf("the move needs about %s on the disk, which has %s free and must keep %s: free some (clowctl gc, old images and logs) and it is tried again", config.FormatBytes(need), config.FormatBytes(free), config.FormatBytes(keep))
+	}
+	return nil
+}
+
 // seedAnalytics writes the analytics of an older clowdrd (from) into to, the folder of the
 // plugin's manager: every project's state.db copied, its rollups linked. The plugin reads the
 // streams back from started on, when this clowdrd began to collect records nobody indexed.
 func seedAnalytics(from, to string, started time.Time) error {
-	if err := linkTree(from, to, func(path string) bool { return filepath.Base(path) == "state.db" }); err != nil {
+	isDB := func(path string) bool { return filepath.Base(path) == "state.db" }
+	if err := roomFor(from, filepath.Dir(to), isDB, 0); err != nil {
+		return err
+	}
+	if err := linkTree(from, to, isDB); err != nil {
 		return err
 	}
 	t := started.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + "\n"
@@ -182,6 +229,14 @@ func seedAnalytics(from, to string, started time.Time) error {
 func seedNPM(st *store.Store, stateDir, dir string) error {
 	db := filepath.Join(dir, "state.db")
 	tmp := db + ".moving"
+	// the export is at most clowdrd's state.db
+	fi, err := os.Stat(filepath.Join(stateDir, "state.db"))
+	if err != nil {
+		return err
+	}
+	if err := roomFor(filepath.Join(stateDir, "npm"), dir, nil, fi.Size()); err != nil {
+		return err
+	}
 	if err := st.ExportNPM(tmp); err != nil {
 		return fmt.Errorf("copy the registry's state: %w", err)
 	}
