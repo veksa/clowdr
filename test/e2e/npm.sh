@@ -86,11 +86,11 @@ denied() {
 	[ -z "$tok" ] || ! grep -qF "$tok" "$WORK/body" || fail "$what: the error body echoes the token"
 	echo "  ok  $what → $got"
 }
-token_of() { # token_of NAME EXPIRES_IN SCOPE... : an npm token created through the admin API
+token_of() { # token_of NAME EXPIRES_IN SCOPE... : an npm token minted through the npm plugin's admin route
 	local name=$1 expires=$2
 	shift 2
 	jq -nc --arg n "$name" --arg e "$expires" '{name: $n, expires_in: $e, scopes: $ARGS.positional}' --args "$@" |
-		curl -fsS -H "Authorization: Bearer $ADMIN" -d @- "$API/v1/npm/tokens" | jq -r .token
+		curl -fsS -H "Authorization: Bearer $ADMIN" -d @- "$API/v1/x/npm/tokens" | jq -r .token
 }
 home_token() { grep -A1 -F "$REG" "$HOME/.yarnrc.yml" | sed -n 's/.*npmAuthToken: *//p' | tr -d '"'; }
 set_version() { jq --arg v "$1" '.version = $v' package.json >p.json && mv p.json package.json; }
@@ -270,7 +270,7 @@ READER="$(token_of reader 30d 'npm:read:@e2e/*')"
 OTHER_PUB="$(token_of other-publisher 30d 'npm:publish:@other/*')"
 SHORT="$(token_of short 1s 'npm:read:@e2e/*')"
 GONE="$(token_of gone 30d 'npm:read:@e2e/*')"
-curl -fsS -X DELETE -H "Authorization: Bearer $ADMIN" "$API/v1/npm/tokens/gone" >/dev/null
+curl -fsS -X DELETE -H "Authorization: Bearer $ADMIN" "$API/v1/x/npm/tokens/gone" >/dev/null
 admin project create matrix --domains matrix.example.com --memory 64m >/dev/null
 PROJECT="$(admin token create --project matrix --env prod --name matrix)"
 TOKENS+=("$READER" "$OTHER_PUB" "$SHORT" "$GONE" "$PROJECT")
