@@ -154,7 +154,7 @@ func TestProjectLifeCycle(t *testing.T) {
 		t.Fatalf("token %q", token)
 	}
 	contains(t, h.ok("token", "ls"), "shop", "ci")
-	contains(t, h.ok("version"), "test")
+	contains(t, h.ok("version"), "test", "features: ", "migrate")
 	contains(t, h.ok("platform", "status"), "nginx")
 
 	// The project works with its own token from here on.

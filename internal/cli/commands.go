@@ -1184,6 +1184,12 @@ func (a *app) versionCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(a.out, "clowdrd %s at %s (docker %s, registry %s, token: %s)\n", v.Version, t.client.Server, v.Docker, v.Registry, v.Principal)
+			if len(v.Features) > 0 {
+				fmt.Fprintf(a.out, "features: %s\n", strings.Join(v.Features, ", "))
+			}
+			if len(v.Plugins) > 0 {
+				fmt.Fprintf(a.out, "plugins: %s\n", strings.Join(v.Plugins, ", "))
+			}
 			return nil
 		},
 	}
