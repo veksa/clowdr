@@ -6,3 +6,10 @@
 .clowdr/
 /node_modules/
 /.yarn/
+# binaries go build ./cmd/clowdr or ./plugins/<name> leaves at the root
+/clowdr
+/analytics
+/indexnow
+/npm
+/telegram
+/plugin-hello
