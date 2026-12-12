@@ -16,8 +16,6 @@ import (
 
 	"github.com/veksa/clowdr/internal/notify"
 	"github.com/veksa/clowdr/pluginsdk"
-	// the image is the binary alone: the roots to check api.telegram.org come with it
-	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 var version = "dev"

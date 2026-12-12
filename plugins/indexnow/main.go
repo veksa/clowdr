@@ -27,8 +27,6 @@ import (
 
 	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/pluginsdk"
-	// the image is the binary alone: the roots to check api.indexnow.org come with it
-	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 var version = "dev"

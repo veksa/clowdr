@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,5 +61,29 @@ func TestEveryOfficialPluginIsReleased(t *testing.T) {
 	slices.Sort(built)
 	if !slices.Equal(dirs, built) {
 		t.Fatalf("plugins/ has %v, the release builds %v", dirs, built)
+	}
+}
+
+// TestEveryOfficialPluginCarriesRoots: an official image is the binary alone, with no CA
+// certificates, so each plugin must link the roots pluginsdk brings or its HTTPS calls (the
+// analytics archive and digest, IndexNow, Telegram) fail with "certificate signed by unknown
+// authority" on the server only.
+func TestEveryOfficialPluginCarriesRoots(t *testing.T) {
+	const roots = "golang.org/x/crypto/x509roots/fallback"
+	es, err := os.ReadDir(filepath.Join("..", "..", "plugins"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if !e.IsDir() {
+			continue
+		}
+		out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", "../../plugins/"+e.Name()).CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list %s: %v\n%s", e.Name(), err, out)
+		}
+		if !slices.Contains(strings.Fields(string(out)), roots) {
+			t.Errorf("plugin %s does not link %s: its HTTPS calls fail in its image", e.Name(), roots)
+		}
 	}
 }
