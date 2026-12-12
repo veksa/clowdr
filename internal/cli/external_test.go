@@ -23,7 +23,12 @@ func TestExternalFindsTheCommandAfterGlobalFlags(t *testing.T) {
 	if !ok || bin != "/bin/clowctl-ota" || strings.Join(globals, " ") != "-e prod --context=x" || strings.Join(rest, " ") != "publish -e dev" {
 		t.Fatalf("%q %q %q %v", bin, globals, rest, ok)
 	}
-	for _, args := range [][]string{{"deploy", "api"}, {"-e", "ota"}, {"nothing"}, {"help", "ota"}, {"../ota"}, {}} {
+	// every global flag that takes a value, long or short, skips its value
+	bin, globals, _, ok = external(root, []string{"--env", "prod", "-p", "shop", "--project", "shop", "--context", "x", "-o", "json", "--output", "json", "ota"}, look)
+	if !ok || bin != "/bin/clowctl-ota" || len(globals) != 12 {
+		t.Fatalf("%q %q %v", bin, globals, ok)
+	}
+	for _, args := range [][]string{{"deploy", "api"}, {"-e", "ota"}, {"--context", "ota"}, {"nothing"}, {"help", "ota"}, {"../ota"}, {}} {
 		if _, _, _, ok := external(root, args, look); ok {
 			t.Errorf("%q ran an external command", args)
 		}

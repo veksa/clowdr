@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/veksa/clowdr/internal/api"
 	"github.com/veksa/clowdr/internal/spec"
@@ -32,8 +33,17 @@ const (
 	envEnv         = "CLOWDR_ENV"
 )
 
-// valueFlags are the global flags that take a value: they may come before the command's name.
-var valueFlags = map[string]bool{"-e": true, "--env": true, "-p": true, "--project": true, "--context": true, "-o": true, "--output": true}
+// takesValue reports whether arg is a global flag of root that takes a value ("--env", "-e"),
+// which may come before the command's name: the word after it is its value.
+func takesValue(root *cobra.Command, arg string) bool {
+	var f *pflag.Flag
+	if name, ok := strings.CutPrefix(arg, "--"); ok {
+		f = root.PersistentFlags().Lookup(name)
+	} else if len(arg) == 2 {
+		f = root.PersistentFlags().ShorthandLookup(arg[1:])
+	}
+	return f != nil && f.NoOptDefVal == ""
+}
 
 // commandWord finds the command of args: the first word that is not a global flag or its value.
 // ok is false when clowctl itself has a command of that name, or there is none.
@@ -41,7 +51,7 @@ func commandWord(root *cobra.Command, args []string) (i int, ok bool) {
 	for i = 0; i < len(args); i++ {
 		arg := args[i]
 		if strings.HasPrefix(arg, "-") {
-			if valueFlags[arg] {
+			if takesValue(root, arg) {
 				i++
 			}
 			continue
