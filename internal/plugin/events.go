@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -113,10 +114,14 @@ func (h *Host) broadcast(e pluginsdk.Event) {
 func (h *Host) Run(ctx context.Context) {
 	t := time.NewTicker(syncEvery)
 	defer t.Stop()
+	idle := time.NewTicker(time.Minute)
+	defer idle.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-idle.C:
+			h.sleepIdle(ctx)
 		case <-t.C:
 			h.mu.Lock()
 			names := make([]string, 0, len(h.running))
@@ -138,12 +143,17 @@ func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) {
 	if e.Kind == pluginsdk.EventNotify {
 		want = pluginsdk.CapNotifyDeliver
 	}
-	in := h.instance(name)
-	if in == nil || !has(in.manifest, want) {
+	if in := h.instance(name); in == nil || !has(in.manifest, want) {
 		return
 	}
+	in, done, err := h.use(ctx, name)
+	if err != nil || in == nil {
+		h.log().Warn("plugin did not take an event", "plugin", name, "event", e.Kind, "err", cmp.Or(err, errGone))
+		return
+	}
+	defer done()
 	body, _ := json.Marshal(e)
-	var err error
+	err = nil
 	for try := 0; try < eventTries; try++ {
 		if try > 0 {
 			select {

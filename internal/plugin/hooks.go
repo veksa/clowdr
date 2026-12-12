@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,12 +51,14 @@ func (h *Host) Prepare(ctx context.Context, project string, s spec.Service) (spe
 	}
 	s.Routes = slices.Clone(s.Routes)
 	for _, name := range names {
-		in, err := h.hook(name)
+		in, done, err := h.hook(ctx, name)
 		if err != nil {
 			return s, fmt.Errorf("service %s: plugins.%s: %w", s.Name, name, err)
 		}
 		var out pluginsdk.Prepared
-		if err := in.callJSON(ctx, prepareTimeout, pluginsdk.PathPrepare, hookService(project, name, s), &out); err != nil {
+		err = in.callJSON(ctx, prepareTimeout, pluginsdk.PathPrepare, hookService(project, name, s), &out)
+		done()
+		if err != nil {
 			return s, fmt.Errorf("service %s: plugins.%s: %w", s.Name, name, err)
 		}
 		for _, r := range out.Routes {
@@ -65,16 +68,19 @@ func (h *Host) Prepare(ctx context.Context, project string, s spec.Service) (spe
 	return s, nil
 }
 
-// hook is the running instance of a plugin with hooks:deploy.
-func (h *Host) hook(name string) (*instance, error) {
-	in := h.instance(name)
-	switch {
-	case in == nil:
-		return nil, fmt.Errorf("plugin %s does not run on this server (clowctl plugin install %s, clowctl plugin ls)", name, name)
-	case !has(in.manifest, pluginsdk.CapDeploy):
-		return nil, fmt.Errorf("plugin %s has no deploy hooks (%s)", name, pluginsdk.CapDeploy)
+// hook is the running instance of a plugin with hooks:deploy, for one call that done ends.
+func (h *Host) hook(ctx context.Context, name string) (*instance, func(), error) {
+	if in := h.instance(name); in != nil && !has(in.manifest, pluginsdk.CapDeploy) {
+		return nil, nil, fmt.Errorf("plugin %s has no deploy hooks (%s)", name, pluginsdk.CapDeploy)
 	}
-	return in, nil
+	in, done, err := h.use(ctx, name)
+	switch {
+	case err != nil:
+		return nil, nil, err
+	case in == nil:
+		return nil, nil, fmt.Errorf("plugin %s does not run on this server (clowctl plugin install %s, clowctl plugin ls)", name, name)
+	}
+	return in, done, nil
 }
 
 // Live runs the live hook of each plugin the release's spec has a block for, once it is live,
@@ -82,13 +88,15 @@ func (h *Host) hook(name string) (*instance, error) {
 // or fails is a warning line.
 func (h *Host) Live(ctx context.Context, project string, rel store.Release, rollback bool, progress func(format string, args ...any)) {
 	for _, name := range hooked(rel.Spec) {
-		in, err := h.hook(name)
+		in, done, err := h.hook(ctx, name)
 		if err != nil {
 			progress("! %s: %v", name, err)
 			continue
 		}
 		r := pluginsdk.Release{Service: hookService(project, name, rel.Spec), ID: rel.ID, Version: rel.Version, Rollback: rollback}
-		if err := in.stream(ctx, liveTimeout, pluginsdk.PathLive, r, func(line string) { progress("%s: %s", name, line) }); err != nil {
+		err = in.stream(ctx, liveTimeout, pluginsdk.PathLive, r, func(line string) { progress("%s: %s", name, line) })
+		done()
+		if err != nil {
 			progress("! %s: %v", name, err)
 		}
 	}
@@ -96,15 +104,19 @@ func (h *Host) Live(ctx context.Context, project string, rel store.Release, roll
 
 // CLI runs clowctl <name> <args…> in plugin name; the answer is its NDJSON frames.
 func (h *Host) CLI(ctx context.Context, name string, call pluginsdk.CLICall) (io.ReadCloser, error) {
-	in := h.instance(name)
-	if in == nil || !has(in.manifest, pluginsdk.CapCLI) {
+	if in := h.instance(name); in == nil || !has(in.manifest, pluginsdk.CapCLI) {
 		return nil, fmt.Errorf("no plugin %s with a command line runs on this server (clowctl plugin ls)", name)
+	}
+	in, done, err := h.use(ctx, name)
+	if err != nil || in == nil {
+		return nil, fmt.Errorf("plugin %s: %w", name, cmp.Or(err, errGone))
 	}
 	resp, err := in.do(ctx, pluginsdk.PathCLI, call)
 	if err != nil {
+		done()
 		return nil, fmt.Errorf("plugin %s: %w", name, err)
 	}
-	return resp.Body, nil
+	return closeWith{resp.Body, done}, nil
 }
 
 // HookServices are the services of project with a block for plugin name, as deployed now.

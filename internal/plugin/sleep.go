@@ -1,0 +1,114 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+// A plugin whose manifest says OnDemand does nothing between calls, so it need not run between
+// them: clowdrd stops its container once no call came for idleAfter, and starts it again on the
+// next call — a route, a hook, a command, an event, a notification. A stopped container counts
+// nothing against the server. Developer plugins never sleep.
+
+// errGone is a plugin that stopped running while a call was on its way to it.
+var errGone = errors.New("it does not run now")
+
+// idleAfter is how long an on-demand plugin runs without a call before it is stopped.
+const idleAfter = 10 * time.Minute
+
+// use returns the instance of plugin name, woken if it sleeps, for one call; done ends the call.
+// It returns nil when the plugin does not run (or did not wake).
+func (h *Host) use(ctx context.Context, name string) (in *instance, done func(), err error) {
+	in = h.instance(name)
+	if in == nil {
+		return nil, nil, nil
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.asleep {
+		if err := h.wake(ctx, name, in); err != nil {
+			return nil, nil, err
+		}
+	}
+	in.active++
+	return in, func() {
+		in.mu.Lock()
+		in.active--
+		in.used = time.Now()
+		in.mu.Unlock()
+	}, nil
+}
+
+// wake starts the container of a sleeping plugin and waits for its manifest; in.mu is held.
+func (h *Host) wake(ctx context.Context, name string, in *instance) error {
+	if err := h.Docker.ContainerStart(ctx, ContainerName(name)); err != nil {
+		return fmt.Errorf("plugin %s did not wake: %w", name, err)
+	}
+	deadline := time.Now().Add(h.wait())
+	for {
+		_, err := in.fetchManifest(ctx)
+		if err == nil {
+			in.asleep = false
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("plugin %s did not wake within %s: %w (clowctl plugin logs %s)", name, h.wait(), err, name)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// sleepIdle stops the on-demand plugins that had no call for idleAfter.
+func (h *Host) sleepIdle(ctx context.Context) {
+	h.mu.Lock()
+	ins := make(map[string]*instance, len(h.running))
+	for name, in := range h.running {
+		if _, dev := h.Dev[name]; !dev && in.manifest.OnDemand {
+			ins[name] = in
+		}
+	}
+	h.mu.Unlock()
+	now := time.Now()
+	for name, in := range ins {
+		in.mu.Lock()
+		if !in.asleep && in.active == 0 && now.Sub(in.used) >= idleAfter {
+			if err := h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace); err != nil {
+				h.log().Warn("plugin: stop an idle plugin", "plugin", name, "err", err)
+			} else {
+				in.asleep = true
+				h.log().Info("plugin sleeps until its next call", "plugin", name)
+			}
+		}
+		in.mu.Unlock()
+	}
+}
+
+// asleep reports whether plugin name sleeps now.
+func (h *Host) asleep(name string) bool {
+	in := h.instance(name)
+	if in == nil {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.asleep
+}
+
+// closeWith ends a call when body is closed.
+type closeWith struct {
+	io.ReadCloser
+	done func()
+}
+
+func (c closeWith) Close() error {
+	err := c.ReadCloser.Close()
+	c.done()
+	return err
+}

@@ -104,7 +104,14 @@ memory: a deploy that would not fit beside the plugins is refused. It is also th
 limit: under memory pressure the kernel reclaims from a plugin above its reserve first. Without a
 reserve the whole limit counts. The official plugins idle at about 6 MB and reserve 8–32 MB
 (`clowctl plugin ls` shows `reserve/limit`); `--reserve` and `reserve:` under `install:` set
-another. On the host, the socket folder is `/run/clowdr-plugins/<name>`.
+another.
+
+A plugin whose manifest says `"on_demand": true` does nothing between calls, so it does not run
+between them: clowdrd stops its container after 10 minutes without a call and starts it on the
+next one — a route, a hook, a command, an event, a notification — which waits the fraction of a
+second it takes to start. A stopped plugin counts nothing against the server; `clowctl plugin
+ls` shows it as `sleeping`. npm, telegram and indexnow are on demand; analytics, which follows
+the streams, is not. In Go: `pluginsdk.Plugin{OnDemand: true}`. On the host, the socket folder is `/run/clowdr-plugins/<name>`.
 
 ## Protocol (API 1)
 
@@ -114,7 +121,8 @@ The plugin is an HTTP/1.1 server on its socket.
 
 ```json
 { "name": "ota", "version": "1.4.0", "api": 1, "description": "…",
-  "capabilities": ["http:public", "http:project", "events:projects"], "memory": 33554432, "reserve": 8388608 }
+  "capabilities": ["http:public", "http:project", "events:projects"], "memory": 33554432, "reserve": 8388608,
+  "on_demand": true }
 ```
 
 The same JSON in the image's label `io.clowdr.plugin.manifest` lets clowdrd know what a plugin asks

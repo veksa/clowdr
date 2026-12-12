@@ -124,6 +124,12 @@ type instance struct {
 	manifest pluginsdk.Manifest
 	socket   string
 	client   *http.Client
+
+	// a plugin OnDemand sleeps when idle (sleep.go)
+	mu     sync.Mutex
+	asleep bool
+	active int       // calls in progress
+	used   time.Time // when the last call ended
 }
 
 func (h *Host) runDir() string {
@@ -295,7 +301,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 // connect waits for the plugin's manifest on its socket and checks it.
 func (h *Host) connect(ctx context.Context, name string, grants []string) (pluginsdk.Manifest, error) {
 	sock := h.socket(name)
-	in := &instance{socket: sock, client: unixClient(sock)}
+	in := &instance{socket: sock, client: unixClient(sock), used: time.Now()}
 	deadline := time.Now().Add(h.wait())
 	var last error
 	for {
@@ -511,6 +517,8 @@ func (h *Host) List(ctx context.Context) ([]Status, error) {
 			st.Restarts = ci.RestartCount
 			if ci.State.Running && !ci.State.Restarting && h.instance(p.Name) != nil {
 				st.State = "running"
+			} else if h.asleep(p.Name) {
+				st.State = "sleeping"
 			}
 		}
 		if in := h.instance(p.Name); in != nil {

@@ -1,0 +1,61 @@
+package plugin
+
+import (
+	"context"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/veksa/clowdr/internal/store"
+	"github.com/veksa/clowdr/pluginsdk"
+)
+
+// TestOnDemandPluginSleepsAndWakes stops an on-demand plugin once it had no call for a while
+// (not while a call is in progress), and starts it again for the next call.
+func TestOnDemandPluginSleepsAndWakes(t *testing.T) {
+	h, d, _ := newHost(t)
+	m := pluginsdk.Manifest{Name: "reg", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapPublic}, OnDemand: true}
+	d.image("reg:1", m)
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "reg", Image: "reg:1", Grants: []string{pluginsdk.CapPublic}, Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	in := h.instance("reg")
+	state := func() string {
+		ls, _ := h.List(ctx)
+		return ls[0].State
+	}
+	h.sleepIdle(ctx)
+	if state() != "running" {
+		t.Fatal("a plugin that was just used went to sleep")
+	}
+	// a call in progress keeps it up, however long ago the last one ended
+	_, done, _ := h.use(ctx, "reg")
+	in.mu.Lock()
+	in.used = time.Now().Add(-2 * idleAfter)
+	in.mu.Unlock()
+	h.sleepIdle(ctx)
+	if state() != "running" {
+		t.Fatal("a plugin went to sleep in the middle of a call")
+	}
+	done()
+	in.mu.Lock()
+	in.used = time.Now().Add(-2 * idleAfter)
+	in.mu.Unlock()
+	h.sleepIdle(ctx)
+	if state() != "sleeping" || d.ByName[ContainerName("reg")].Running {
+		t.Fatalf("an idle plugin did not sleep: %s", state())
+	}
+	if rs := h.Running(); len(rs) != 1 {
+		t.Fatalf("a sleeping plugin is still one the server runs: %v", rs)
+	}
+
+	w := httptest.NewRecorder()
+	h.Serve(w, httptest.NewRequest("GET", "/x/reg/a", nil), Call{Plugin: "reg", Kind: pluginsdk.RoutePublic, Prefix: "/x/reg"})
+	if w.Code != 200 || w.Body.String() != "plugin saw /public/a" {
+		t.Fatalf("the call that wakes it: %d %s", w.Code, w.Body)
+	}
+	if state() != "running" {
+		t.Fatalf("after the call: %s", state())
+	}
+}

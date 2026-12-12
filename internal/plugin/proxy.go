@@ -71,7 +71,11 @@ func (h *Host) checkMountsFree(name string, mounts []string) error {
 // "/projects/<project>" or "/admin", so one kind of route never reaches the handlers of
 // another; the token never reaches it.
 func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
-	in := h.instance(c.Plugin)
+	in, done, err := h.use(r.Context(), c.Plugin)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	if in == nil {
 		if _, err := h.Store.Plugin(c.Plugin); err != nil {
 			if _, dev := h.Dev[c.Plugin]; !dev {
@@ -82,6 +86,7 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 		http.Error(w, "plugin "+c.Plugin+" is not running", http.StatusServiceUnavailable)
 		return
 	}
+	defer done()
 	if !has(in.manifest, routeCaps[c.Kind]) {
 		http.Error(w, "plugin "+c.Plugin+" has no "+c.Kind+" routes", http.StatusNotFound)
 		return

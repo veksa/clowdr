@@ -295,7 +295,7 @@ func main() {
 	}
 	sp := &pluginsdk.Plugin{Name: "indexnow", Version: version, Description: "submits a site's pages to IndexNow after each deploy",
 		Public: http.HandlerFunc(p.keys.serveKey), Events: p.keys.event,
-		Prepare: p.prepare, Live: p.live, CLI: p.cli, ReadsSites: true, Egress: true, Memory: 32 << 20, Reserve: 8 << 20}
+		Prepare: p.prepare, Live: p.live, CLI: p.cli, ReadsSites: true, Egress: true, Memory: 32 << 20, Reserve: 8 << 20, OnDemand: true}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	if err := sp.ListenAndServe(ctx); err != nil {

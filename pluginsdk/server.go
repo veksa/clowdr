@@ -49,6 +49,9 @@ type Plugin struct {
 	// Memory is the memory limit it asks for (bytes); 0 leaves it to the admin. Reserve is what
 	// it takes as a rule, which is what counts against the server; 0 counts Memory.
 	Memory, Reserve int64
+	// OnDemand says it does nothing between calls (no work of its own in the background):
+	// clowdrd stops it when idle and starts it on the next call.
+	OnDemand bool
 	// Mounts are folders at the root of the deploy host that Public serves with the path as
 	// is ("/npm/" gets "/npm/a").
 	Mounts []string
@@ -61,7 +64,7 @@ type Plugin struct {
 
 // Manifest is what the plugin tells clowdrd: the capabilities follow from its handlers.
 func (p *Plugin) Manifest() Manifest {
-	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory, Reserve: p.Reserve, Mounts: p.Mounts}
+	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory, Reserve: p.Reserve, OnDemand: p.OnDemand, Mounts: p.Mounts}
 	for _, c := range []struct {
 		on  bool
 		cap string

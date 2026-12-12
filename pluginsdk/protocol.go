@@ -48,6 +48,9 @@ type Manifest struct {
 	// Reserve is what the plugin takes as a rule, in bytes: what counts against the server when
 	// a deploy checks for room, while Memory caps its peaks. 0 counts Memory.
 	Reserve int64 `json:"reserve,omitempty"`
+	// OnDemand says the plugin does nothing between calls: clowdrd stops its container when no
+	// call came for a while and starts it on the next one (in a fraction of a second).
+	OnDemand bool `json:"on_demand,omitempty"`
 	// Mounts are folders at the root of the deploy host the plugin serves (CapMounts), such as
 	// "/npm/": a request to /npm/a reaches its public routes as /npm/a. No two plugins share one,
 	// and clowdrd's own paths (/v1/, /v2/, /x/, …) are not to be had.

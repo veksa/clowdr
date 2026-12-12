@@ -16,11 +16,13 @@ func Plugin(h *Handler, version string) *pluginsdk.Plugin {
 	BehindHost = true
 	return &pluginsdk.Plugin{Name: "npm", Version: version,
 		Description: "private npm registry at /npm/ and the Claude Code plugin marketplace at /plugins/",
-		Public:      h, Admin: h.AdminHandler(), Mounts: []string{"/npm/", "/plugins/"}, Memory: 192 << 20, Reserve: 16 << 20}
+		Public:      h, Admin: h.AdminHandler(), Mounts: []string{"/npm/", "/plugins/"}, Memory: 192 << 20, Reserve: 16 << 20, OnDemand: true}
 }
 
-// RunSweep runs retention every ten minutes until ctx ends.
+// RunSweep runs retention at once and then every ten minutes until ctx ends: an on-demand
+// plugin may run for less than ten minutes at a time.
 func (h *Handler) RunSweep(ctx context.Context) {
+	h.Sweep(ctx)
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
 	for {

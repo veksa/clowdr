@@ -35,7 +35,7 @@ type sender struct {
 func main() {
 	s := &sender{}
 	p := &pluginsdk.Plugin{Name: "telegram", Version: version, Description: "notifications and the server's alerts to a Telegram chat",
-		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true, Memory: 16 << 20, Reserve: 8 << 20}
+		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true, Memory: 16 << 20, Reserve: 8 << 20, OnDemand: true}
 	if len(os.Args) == 1 { // not "manifest", which needs no settings
 		var err error
 		if s, err = fromEnv(os.Getenv); err != nil {
