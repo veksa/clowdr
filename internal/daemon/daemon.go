@@ -525,9 +525,10 @@ func declared(name string, c config.InstallConf) (store.Plugin, error) {
 	return p, nil
 }
 
-// installDeclared installs the plugins platform.yml declares (install, notify.telegram) that are
-// not installed as declared, and returns how many failed. One that fails is logged; platform
-// status lists it as missing.
+// installDeclared installs the plugins platform.yml declares (install:, notify.telegram, npm,
+// analytics) that are not installed as declared, but the held ones, whose data is still to move
+// (moveToPlugin installs them with it), and returns how many failed. One that fails is logged
+// and alerted (Ensure); platform status lists it as missing.
 func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger, held []string) (failed int) {
 	installed, err := plugins.Store.Plugins()
 	if err != nil {

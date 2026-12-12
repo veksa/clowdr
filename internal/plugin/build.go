@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"strings"
 	"syscall"
@@ -64,6 +65,9 @@ func (h *Host) binDir() string {
 }
 
 func (h *Host) released() bool { return releaseRe.MatchString(h.Version) }
+
+// releaseRe is the version of a released clowdrd; another is built from a working tree.
+var releaseRe = regexp.MustCompile(`^\d+\.\d+\.\d+`)
 
 // officialTag is the tag of this clowdrd's image of official plugin name: v<version> for a
 // release; for a build of a working tree, its version and the hash of the binary in BinDir (two

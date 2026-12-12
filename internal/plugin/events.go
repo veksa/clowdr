@@ -239,7 +239,6 @@ func (h *Host) post(ctx context.Context, name string, e pluginsdk.Event) bool {
 	}
 	defer done()
 	body, _ := json.Marshal(e)
-	err = nil
 	for try := 0; try < eventTries; try++ {
 		if try > 0 {
 			select {

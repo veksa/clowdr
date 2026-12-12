@@ -65,8 +65,8 @@ type Limits struct {
 }
 
 const (
-	// DefaultRunDir holds one folder per plugin (dirs.go), only root's.
-	DefaultRunDir = "/run/clowdr-plugins"
+	// defaultRunDir holds one folder per plugin (dirs.go), only root's.
+	defaultRunDir = "/run/clowdr-plugins"
 	// socketName is the socket a plugin serves on, in the folder it may write.
 	socketName = "plugin.sock"
 	// socketInside is where the plugin finds its folder, read-only, with the host API's socket;
@@ -97,7 +97,7 @@ type Host struct {
 	Docker Docker
 	Store  Store
 	Log    *slog.Logger
-	// RunDir holds the plugins' sockets; DefaultRunDir when empty.
+	// RunDir holds the plugins' sockets; defaultRunDir when empty.
 	RunDir string
 	// Limits returns the container limits of platform.yml; nil = none.
 	Limits func() Limits
@@ -172,7 +172,7 @@ func (h *Host) runDir() string {
 	if h.RunDir != "" {
 		return h.RunDir
 	}
-	return DefaultRunDir
+	return defaultRunDir
 }
 
 func (h *Host) socket(name string) string {

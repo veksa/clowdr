@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 
 	"github.com/veksa/clowdr/internal/runtime"
@@ -15,11 +14,9 @@ import (
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
-// clowdr's own plugins are released with clowdrd and built into images on the server (build.go). What each asks for comes with its image
-// (pluginsdk.LabelManifest), like for any other plugin. An installed one follows the version of
-// clowdrd.
-
-var releaseRe = regexp.MustCompile(`^\d+\.\d+\.\d+`)
+// clowdr's own plugins are released with clowdrd and built into images on the server
+// (build.go). What each asks for comes with its image (pluginsdk.LabelManifest), like for any
+// other plugin. An installed one follows the version of clowdrd.
 
 // officialImage is the image of official plugin name with tag.
 func officialImage(name, tag string) string { return officialRepo + name + ":" + tag }
