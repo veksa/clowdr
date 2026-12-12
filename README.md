@@ -233,13 +233,13 @@ needs `plugins:read` and read rights on the package; it sees only what it may re
 
 ```sh
 clowctl npm login --scope plugins:read --scope @acme  # a token that may see @acme's plugins
-clowctl plugins setup                                  # the marketplace in ~/.claude/settings.json
+clowctl npm marketplace setup                          # the marketplace in ~/.claude/settings.json
 claude                                                 # start it once, so it adds the marketplace
 claude plugin install tool@clowdr-example-com
-clowctl plugins ls
+clowctl npm marketplace ls
 ```
 
-`setup` stores no token in Claude Code's settings: Claude Code runs `clowctl plugins headers`,
+`setup` stores no token in Claude Code's settings: Claude Code runs `clowctl npm marketplace headers`,
 which prints the machine's npm token, on every fetch. A plugin name never passes from one package
 to another: two packages a token reads that have ever been plugins of one name are both left out
 for that token, so no scope can replace another's plugin. Publish rules,
@@ -298,7 +298,7 @@ yarn 4 over nginx and TLS (login, publish, re-publish, dist-tags, installs, audi
 rotation, revocation) and an access matrix with curl: no, garbage, expired, revoked, project
 and admin tokens, a token of another scope, `%2f`, dot segments, double encoding, guessed
 tarball URLs, the ACME path, the brute-force limit, and no token in any log. It then publishes a
-Claude Code plugin and checks its marketplace entry, the zip and its sha256, `clowctl plugins
+Claude Code plugin and checks its marketplace entry, the zip and its sha256, `clowctl npm marketplace
 setup` with the headers helper it writes, and the 401 and 404 answers for under-scoped tokens.
 
 ### Local stand

@@ -27,9 +27,9 @@ func main() {
 	var cfg config.NPMPluginConfig
 	data := pluginsdk.DataDir()
 	h := &npm.Handler{Dir: filepath.Join(data, "npm"), Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		Config:  func() config.NPMConf { return cfg.NPM },
-		Plugins: func() config.PluginsConf { return cfg.Marketplace },
-		Domain:  func() string { return os.Getenv(pluginsdk.EnvDomain) }}
+		Config:      func() config.NPMConf { return cfg.NPM },
+		Marketplace: func() config.MarketplaceConf { return cfg.Marketplace },
+		Domain:      func() string { return os.Getenv(pluginsdk.EnvDomain) }}
 	p := npm.Plugin(h, version)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()

@@ -9,8 +9,8 @@ it like any other package, and every machine with the right token installs it in
   version of every plugin package that token may read;
 - `https://deploy.<domain>/plugins/@acme/tool/1.2.0.zip` serves one version as the zip Claude
   Code installs, with its sha256 in the marketplace;
-- `clowctl plugins setup` adds the marketplace to Claude Code once per machine; Claude Code then
-  asks `clowctl plugins headers` for the token on every fetch.
+- `clowctl npm marketplace setup` adds the marketplace to Claude Code once per machine; Claude Code then
+  asks `clowctl npm marketplace headers` for the token on every fetch.
 
 It is part of the `npm` [server plugin](plugin-host.md) (clowdrd 0.10.0 or newer; 0.5.0 to 0.9.x
 served it themselves), and needs `domain` in `platform.yml`: Claude Code fetches over https
@@ -77,7 +77,7 @@ unless:
   `readme.md`, or a file `skills` beside a folder `Skills/`), which a case-insensitive file system
   (macOS, Windows) would make one;
 - at most 100 000 files (Claude Code's extraction limit), and the zip comes out at most
-  `plugins.max_zip` (default 64 MiB, at most 256 MiB, Claude Code's download limit).
+  `npm.marketplace.max_zip` (default 64 MiB, at most 256 MiB, Claude Code's download limit).
 
 Every package, plugin or not, is also refused when its tarball has a sparse file or an entry that
 is neither a file, a folder nor a link (a device, a FIFO): a sparse entry of a few hundred bytes
@@ -126,17 +126,22 @@ Everything else is the npm registry's: one version per publish, immutable versio
   with the domain. To choose it, set it in `platform.yml`:
 
   ```yaml
-  plugins:
-    name: acme-tools   # letters, digits, '.', '_', '-'; no "claude" or "anthropic" in it
-    owner: Acme Inc.   # shown as the owner (default: the domain)
-    max_zip: 64m       # largest plugin zip a publish may make (default 64m, at most 256m)
+  npm:
+    marketplace:
+      name: acme-tools   # letters, digits, '.', '_', '-'; no "claude" or "anthropic" in it
+      owner: Acme Inc.   # shown as the owner (default: the domain)
+      max_zip: 64m       # largest plugin zip a publish may make (default 64m, at most 256m)
   ```
 
+  Before 0.10.0 this section was the top-level `plugins:`, which is still read (one of the two,
+  not both). Keep the older name while a rollback to 0.9.x is possible: 0.9.x refuses
+  `npm.marketplace`.
+
   clowdrd refuses to start with a name Claude Code would not take, the default one too: a domain
-  with `claude` or `anthropic` in it needs `plugins.name`.
+  with `claude` or `anthropic` in it needs `npm.marketplace.name`.
 
   Users type the name after `@` (`claude plugin install tool@acme-tools`) and their settings are
-  keyed by it, so changing it later means every machine runs `clowctl plugins setup` again and
+  keyed by it, so changing it later means every machine runs `clowctl npm marketplace setup` again and
   removes the old entry (setup warns about it).
 - A token that may read no plugin gets a valid, empty marketplace (`"plugins": []`).
 
@@ -160,7 +165,7 @@ takes, per plugin name, the claimants among the packages that token may read:
 - **one claimant whose `latest` version is a plugin with its zip:** listed;
 - **more than one claimant, whatever their `latest` versions are now:** nothing under that name.
   The clash is logged once as a warning, both packages are named in the audit entry of each
-  listing (`skipped plugin name tool in @acme/tool and @beta/tool`), and `clowctl plugins ls`
+  listing (`skipped plugin name tool in @acme/tool and @beta/tool`), and `clowctl npm marketplace ls`
   and `setup` say which names are hidden (from `/plugins/-/clashes`, which answers only about
   packages the token reads);
 - **one claimant whose `latest` version is not a plugin, or whose zip is unavailable:** nothing
@@ -214,7 +219,7 @@ through the admin API with `"scopes": ["plugins:read", "npm:read:@acme/*"]`.
 ## Machines
 
 ```sh
-clowctl plugins setup                 # once per machine (--context picks the server)
+clowctl npm marketplace setup         # once per machine (--context picks the server)
 claude                                # start it once (or, in a running session: /plugin marketplace update clowdr-example-com)
 claude plugin install tool@clowdr-example-com
 ```
@@ -237,7 +242,7 @@ lacks `plugins:read` or the server is older than 0.5.0) and writes Claude Code's
       "source": {
         "source": "url",
         "url": "https://deploy.example.com/plugins/marketplace.json",
-        "headersHelper": "/usr/local/bin/clowctl plugins headers --registry https://deploy.example.com/npm/"
+        "headersHelper": "/usr/local/bin/clowctl npm marketplace headers --registry https://deploy.example.com/npm/"
       },
       "autoUpdate": true
     }
@@ -247,10 +252,12 @@ lacks `plugins:read` or the server is older than 0.5.0) and writes Claude Code's
 
 - **The token stays out of the settings.** Claude Code runs the `headersHelper` before each fetch
   of the marketplace and of each zip, with no prompt (it is in user settings), also on its
-  background refresh. `clowctl plugins headers` prints `{"Authorization":"Bearer clwn_…"}` from
+  background refresh. `clowctl npm marketplace headers` prints `{"Authorization":"Bearer clwn_…"}` from
   `~/.clowdr/config` and nothing else on stdout, makes no request, and prints no expiry warning;
   without a token for the registry it exits non-zero with the reason on stderr. A rotated token
-  (`clowctl npm token rotate`) is picked up on the next fetch.
+  (`clowctl npm token rotate`) is picked up on the next fetch. Before 0.10.0 the commands were
+  `clowctl plugins …`; that name still answers, so a helper written by an older `setup` keeps
+  working, and `setup` run again writes the new one.
 - **The helper is the absolute path of the clowctl that ran `setup`**: Claude Code runs it with
   `sh` (`cmd.exe` on Windows) from `~/.claude`, where `PATH` may differ. It is the path clowctl was
   started by (as typed, or as found on `PATH`) when that is the same file, so a link survives an
@@ -275,7 +282,7 @@ lacks `plugins:read` or the server is older than 0.5.0) and writes Claude Code's
   folder or into a git work tree.
 
 ```sh
-clowctl plugins ls        # what the marketplace offers this machine's token, and which names it hides
+clowctl npm marketplace ls  # what the marketplace offers this machine's token, and which names it hides
 ```
 
 ### Updates
@@ -296,8 +303,8 @@ plugin lives in `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`.
 ## The zip
 
 The server builds a version's zip once, when it is published, from the tarball, before it stores
-either: a zip that cannot be built (over `plugins.max_zip`) refuses the publish and leaves
-nothing behind. `plugins.max_zip` judges publishes only: a zip rebuilt later for a version
+either: a zip that cannot be built (over `npm.marketplace.max_zip`) refuses the publish and leaves
+nothing behind. `npm.marketplace.max_zip` judges publishes only: a zip rebuilt later for a version
 already accepted is allowed the hard cap of 256 MiB, so lowering the setting never delists a
 published plugin.
 

@@ -80,7 +80,7 @@ func helperPath() (path, warn string, err error) {
 		return "", "", fmt.Errorf("%s is a temporary build, gone after it exits; install clowctl and run setup with the installed one", path)
 	}
 	if strings.Contains(slash, "/Cellar/") {
-		warn = path + " is inside a Homebrew version folder, which an upgrade removes: run setup again after brew upgrade, or run it as the linked clowctl (`$(brew --prefix)/bin/clowctl plugins setup`)"
+		warn = path + " is inside a Homebrew version folder, which an upgrade removes: run setup again after brew upgrade, or run it as the linked clowctl (`$(brew --prefix)/bin/clowctl npm marketplace setup`)"
 	}
 	return path, warn, nil
 }
@@ -109,9 +109,14 @@ func within(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (a *app) pluginsCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "plugins", Short: "Claude Code plugin marketplace: set it up in Claude Code, list what it offers"}
+// marketplaceCmd is clowctl npm marketplace; clowctl plugins, its older name, is kept hidden
+// (not to be confused with clowctl plugin, the server's plugins).
+func (a *app) marketplaceCmd(use string) *cobra.Command {
+	cmd := &cobra.Command{Use: use, Short: "Claude Code plugin marketplace: set it up in Claude Code, list what it offers"}
 	cmd.AddCommand(a.pluginsSetupCmd(), a.pluginsHeadersCmd(), a.pluginsLsCmd())
+	// the older name stays: Claude Code settings written by an older setup run
+	// `clowctl plugins headers`, whose output must stay the bare headers
+	cmd.Hidden = use != "marketplace"
 	return cmd
 }
 
@@ -195,7 +200,7 @@ func (a *app) pluginsSetupCmd() *cobra.Command {
 (~/.claude/settings.json, or $CLAUDE_CONFIG_DIR/settings.json), under the marketplace's own name:
 
   "<name>": {"source": {"source": "url", "url": "https://deploy.example.com/plugins/marketplace.json",
-             "headersHelper": "/usr/local/bin/clowctl plugins headers --registry https://deploy.example.com/npm/"},
+             "headersHelper": "/usr/local/bin/clowctl npm marketplace headers --registry https://deploy.example.com/npm/"},
              "autoUpdate": true}
 
 Claude Code runs the helper for every fetch of the marketplace and of its plugin zips; it prints
@@ -298,7 +303,7 @@ func (a *app) pluginsHeadersCmd() *cobra.Command {
 		Short: "Print the HTTP headers for this server's marketplace (Claude Code's headersHelper)",
 		Long: `Prints {"Authorization":"Bearer <npm token>"} with the npm token ~/.clowdr/config keeps for the
 registry, and nothing else on stdout. It makes no request. Claude Code runs it, as set up by
-clowctl plugins setup, before every fetch of the marketplace and its plugin zips.`,
+clowctl npm marketplace setup, before every fetch of the marketplace and its plugin zips.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{quietAnnotation: "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -384,9 +389,9 @@ func headersHelperCommand(exe, reg, goos string) (string, error) {
 		if strings.ContainsAny(exe, "\"%!$`") {
 			return "", fmt.Errorf("%s: cmd.exe or a POSIX shell reads %%, !, $, ` and \" in a path as their own; install clowctl under a path without them", exe)
 		}
-		cmd = `"` + strings.ReplaceAll(exe, `\`, "/") + `" plugins headers --registry ` + reg
+		cmd = `"` + strings.ReplaceAll(exe, `\`, "/") + `" npm marketplace headers --registry ` + reg
 	} else {
-		cmd = shQuote(exe) + " plugins headers --registry " + shQuote(reg)
+		cmd = shQuote(exe) + " npm marketplace headers --registry " + shQuote(reg)
 	}
 	for _, r := range cmd {
 		if r < 0x20 || r > 0x7e {

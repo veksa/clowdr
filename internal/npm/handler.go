@@ -38,9 +38,9 @@ type Handler struct {
 	Dir    string
 	Config func() config.NPMConf
 	// Plugins and Domain name the plugin marketplace (MarketplaceName); nil means defaults.
-	Plugins func() config.PluginsConf
-	Domain  func() string
-	Log     *slog.Logger
+	Marketplace func() config.MarketplaceConf
+	Domain      func() string
+	Log         *slog.Logger
 	// Now is the clock, replaced in tests.
 	Now func() time.Time
 

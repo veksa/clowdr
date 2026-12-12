@@ -20,12 +20,12 @@ func TestHeadersHelperCommand(t *testing.T) {
 	for _, c := range []struct {
 		exe, goos, want string
 	}{
-		{"/usr/local/bin/clowctl", "linux", "/usr/local/bin/clowctl plugins headers --registry https://deploy.example.com/npm/"},
-		{"/Users/a b/bin/clowctl", "darwin", "'/Users/a b/bin/clowctl' plugins headers --registry https://deploy.example.com/npm/"},
-		{"/home/o'neil/clowctl", "linux", `'/home/o'\''neil/clowctl' plugins headers --registry https://deploy.example.com/npm/`},
-		{`C:\tools\clowctl.exe`, "windows", `"C:/tools/clowctl.exe" plugins headers --registry https://deploy.example.com/npm/`},
-		{`C:\Program Files\clowdr\clowctl.exe`, "windows", `"C:/Program Files/clowdr/clowctl.exe" plugins headers --registry https://deploy.example.com/npm/`},
-		{`C:\a&b (x86)^\clowctl.exe`, "windows", `"C:/a&b (x86)^/clowctl.exe" plugins headers --registry https://deploy.example.com/npm/`},
+		{"/usr/local/bin/clowctl", "linux", "/usr/local/bin/clowctl npm marketplace headers --registry https://deploy.example.com/npm/"},
+		{"/Users/a b/bin/clowctl", "darwin", "'/Users/a b/bin/clowctl' npm marketplace headers --registry https://deploy.example.com/npm/"},
+		{"/home/o'neil/clowctl", "linux", `'/home/o'\''neil/clowctl' npm marketplace headers --registry https://deploy.example.com/npm/`},
+		{`C:\tools\clowctl.exe`, "windows", `"C:/tools/clowctl.exe" npm marketplace headers --registry https://deploy.example.com/npm/`},
+		{`C:\Program Files\clowdr\clowctl.exe`, "windows", `"C:/Program Files/clowdr/clowctl.exe" npm marketplace headers --registry https://deploy.example.com/npm/`},
+		{`C:\a&b (x86)^\clowctl.exe`, "windows", `"C:/a&b (x86)^/clowctl.exe" npm marketplace headers --registry https://deploy.example.com/npm/`},
 	} {
 		got, err := headersHelperCommand(c.exe, reg, c.goos)
 		if err != nil || got != c.want {
@@ -282,7 +282,7 @@ func TestPluginsWorkflow(t *testing.T) {
 
 	// A login without plugins:read is told how to get one.
 	h.ok("npm", "login", "--context", "test", "--name", "plain", "--scope", "@acme")
-	contains(t, h.fails("plugins", "setup", "--context", "test"), "has no plugins:read", "--scope plugins:read")
+	contains(t, h.fails("npm", "marketplace", "setup", "--context", "test"), "has no plugins:read", "--scope plugins:read")
 	h.ok("npm", "token", "revoke", "plain", "--context", "test")
 	cfg, _ := loadUserConfig()
 	cfg.NPM = nil
@@ -294,13 +294,13 @@ func TestPluginsWorkflow(t *testing.T) {
 	os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"name":"@acme/hello","version":"1.2.0","claude-plugin":true,"publishConfig":{"registry":"`+reg+`"}}`), 0o644)
 	contains(t, h.ok("npm", "publish", "plugin", "--context", "test"), "published @acme/hello@1.2.0")
 
-	out, _, err := h.run("plugins", "ls", "--context", "test")
+	out, _, err := h.run("npm", "marketplace", "ls", "--context", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	contains(t, out, "hello@clowdr-127-0-0-1", "1.2.0", "Says hello")
 
-	errOut := h.ok("plugins", "setup", "--context", "test")
+	errOut := h.ok("npm", "marketplace", "setup", "--context", "test")
 	contains(t, errOut, "marketplace clowdr-127-0-0-1 added to", "start claude once", "/plugin marketplace update clowdr-127-0-0-1",
 		"claude plugin install hello@clowdr-127-0-0-1", "claude plugin marketplace update clowdr-127-0-0-1, then claude plugin update hello@clowdr-127-0-0-1",
 		"marketplace add with the URL is refused")
@@ -320,10 +320,10 @@ func TestPluginsWorkflow(t *testing.T) {
 	// helperPath makes the stubbed path absolute, which on Windows adds the drive letter.
 	stubExe, _ := filepath.Abs("/opt/clowdr tools/clowctl")
 	if m.Source.URL != h.srv.URL+"/plugins/marketplace.json" || !m.AutoUpdate ||
-		m.Source.HeadersHelper != shQuote(stubExe)+" plugins headers --registry "+reg {
+		m.Source.HeadersHelper != shQuote(stubExe)+" npm marketplace headers --registry "+reg {
 		t.Fatalf("%s", b)
 	}
-	contains(t, h.ok("plugins", "setup", "--context", "test"), "already set up")
+	contains(t, h.ok("npm", "marketplace", "setup", "--context", "test"), "already set up")
 
 	// The helper: one JSON object on stdout, nothing on stderr (not even the expiry warning other
 	// commands print), and no request: the second registry does not exist.
@@ -332,21 +332,22 @@ func TestPluginsWorkflow(t *testing.T) {
 	cfg.npmLogin(reg).Expires = time.Now().Add(24 * time.Hour)
 	cfg.setNPMLogin(&NPMLogin{Registry: "https://deploy.example.invalid/npm/", Name: "x", Token: "clwn_x_y", Expires: time.Now().Add(time.Hour)})
 	cfg.Save()
-	_, warn, _ := h.run("plugins", "ls", "--context", "test")
+	_, warn, _ := h.run("npm", "marketplace", "ls", "--context", "test")
 	contains(t, warn, "expires in")
+	// the older name, which Claude Code settings written by an older setup run, answers the same
 	stdout, stderr, err := h.run("plugins", "headers", "--registry", reg)
 	if err != nil || stderr != "" || stdout != `{"Authorization":"Bearer `+tok+`"}`+"\n" {
 		t.Fatalf("stdout %q stderr %q err %v", stdout, stderr, err)
 	}
-	stdout, stderr, err = h.run("plugins", "headers", "--registry", "https://deploy.example.invalid/npm")
+	stdout, stderr, err = h.run("npm", "marketplace", "headers", "--registry", "https://deploy.example.invalid/npm")
 	if err != nil || stderr != "" || stdout != `{"Authorization":"Bearer clwn_x_y"}`+"\n" {
 		t.Fatalf("stdout %q stderr %q err %v", stdout, stderr, err)
 	}
-	stdout, _, err = h.run("plugins", "headers", "--registry", "https://other.example/npm/")
+	stdout, _, err = h.run("npm", "marketplace", "headers", "--registry", "https://other.example/npm/")
 	if err == nil || stdout != "" || !strings.Contains(err.Error(), "no npm token for https://other.example/npm/") {
 		t.Fatalf("missing token: %q %v", stdout, err)
 	}
-	contains(t, h.fails("plugins", "headers"), "--registry is required")
+	contains(t, h.fails("npm", "marketplace", "headers"), "--registry is required")
 
 	// A token that reads two packages that are plugins of one name is told which name it does
 	// not get, and why.
@@ -357,12 +358,12 @@ func TestPluginsWorkflow(t *testing.T) {
 	h.ok("npm", "login", "--context", "test", "--name", "two-scopes", "--scope", "plugins:read", "--scope", "npm:publish:@acme/*", "--scope", "npm:publish:@beta/*")
 	os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"name":"@beta/hello","version":"1.2.0","claude-plugin":true,"publishConfig":{"registry":"`+reg+`"}}`), 0o644)
 	contains(t, h.ok("npm", "publish", "plugin", "--context", "test"), "published @beta/hello@1.2.0")
-	out, warn, err = h.run("plugins", "ls", "--context", "test")
+	out, warn, err = h.run("npm", "marketplace", "ls", "--context", "test")
 	if err != nil || strings.Contains(out, "hello@") {
 		t.Fatalf("ls: %q %v", out, err)
 	}
 	contains(t, warn, "1 plugin name(s) hidden", "hello (@acme/hello, @beta/hello)", "never passes from one package to another")
-	contains(t, h.ok("plugins", "setup", "--context", "test"), "1 plugin name(s) hidden")
+	contains(t, h.ok("npm", "marketplace", "setup", "--context", "test"), "1 plugin name(s) hidden")
 }
 
 // Against a server without the marketplace the commands say so.
@@ -388,7 +389,7 @@ func TestPluginsOldServer(t *testing.T) {
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"plugins", "ls"}, {"plugins", "setup"}} {
+	for _, args := range [][]string{{"npm", "marketplace", "ls"}, {"npm", "marketplace", "setup"}, {"plugins", "ls"}} {
 		contains(t, h.fails(args...), "server too old for plugins (needs clowdrd "+pluginsMinServer)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".claude", "settings.json")); !os.IsNotExist(err) {

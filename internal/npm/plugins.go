@@ -736,15 +736,15 @@ type ArchiveSource struct {
 }
 
 // MarketplaceName is the marketplace's name (config.MarketplaceName).
-func MarketplaceName(c config.PluginsConf, domain, host string) string {
+func MarketplaceName(c config.MarketplaceConf, domain, host string) string {
 	return config.MarketplaceName(c, domain, host)
 }
 
-func (h *Handler) pluginsConfig() config.PluginsConf {
-	if h.Plugins != nil {
-		return h.Plugins()
+func (h *Handler) pluginsConfig() config.MarketplaceConf {
+	if h.Marketplace != nil {
+		return h.Marketplace()
 	}
-	return config.PluginsConf{}
+	return config.MarketplaceConf{}
 }
 
 func (h *Handler) domain() string {

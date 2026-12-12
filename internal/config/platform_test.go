@@ -124,15 +124,15 @@ func TestPlatformNPM(t *testing.T) {
 	}
 }
 
-func TestPlatformPlugins(t *testing.T) {
-	p, err := ParsePlatform([]byte("plugins: {name: acme-tools, owner: Acme Inc.}"))
+func TestPlatformMarketplace(t *testing.T) {
+	p, err := ParsePlatform([]byte("npm: {marketplace: {name: acme-tools, owner: Acme Inc.}}"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Plugins.Name != "acme-tools" || p.Plugins.Owner != "Acme Inc." {
-		t.Fatalf("%+v", p.Plugins)
+	if p.NPM.Marketplace.Name != "acme-tools" || p.NPM.Marketplace.Owner != "Acme Inc." {
+		t.Fatalf("%+v", p.NPM.Marketplace)
 	}
-	if p, err := ParsePlatform([]byte(DefaultPlatform)); err != nil || p.Plugins.Name != "" {
+	if p, err := ParsePlatform([]byte(DefaultPlatform)); err != nil || p.NPM.Marketplace.Name != "" {
 		t.Fatalf("defaults: %+v %v", p, err)
 	}
 	for _, bad := range []string{
@@ -140,7 +140,8 @@ func TestPlatformPlugins(t *testing.T) {
 		"plugins: {name: claude-tools}", "plugins: {name: claudeai-x}", "plugins: {name: Anthropic-x}", "plugins: {name: inline}",
 		"plugins: {name: toString}", "plugins: {name: café}", "plugins: {unknown: 1}",
 		"plugins: {name: " + strings.Repeat("a", 129) + "}",
-		"plugins: {max_zip: 0}", "plugins: {max_zip: 300m}",
+		"plugins: {max_zip: 0}", "plugins: {max_zip: 300m}", "npm: {marketplace: {max_zip: 0}}", "npm: {marketplace: {max_zip: 300m}}",
+		"plugins: {name: a}\nnpm: {marketplace: {name: b}}",
 		// a default name Claude Code would refuse
 		"domain: claude-tools.example", "domain: " + strings.Repeat("a", 60) + "." + strings.Repeat("b", 60) + ".example.com",
 	} {
@@ -148,16 +149,20 @@ func TestPlatformPlugins(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	_, err = ParsePlatform([]byte("plugins: {name: claude-x}"))
-	if err == nil || !strings.Contains(err.Error(), `plugins.name "claude-x"`) || !strings.Contains(err.Error(), "claude") {
+	_, err = ParsePlatform([]byte("npm: {marketplace: {name: claude-x}}"))
+	if err == nil || !strings.Contains(err.Error(), `npm.marketplace.name "claude-x"`) || !strings.Contains(err.Error(), "claude") {
 		t.Fatalf("the error must name the key and the rule: %v", err)
 	}
 	_, err = ParsePlatform([]byte("domain: anthropic-fans.example"))
-	if err == nil || !strings.Contains(err.Error(), "set plugins.name") {
-		t.Fatalf("a refused default name must point at plugins.name: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "set npm.marketplace.name") {
+		t.Fatalf("a refused default name must point at npm.marketplace.name: %v", err)
 	}
-	if p, err := ParsePlatform([]byte("domain: anthropic-fans.example\nplugins: {name: fans}")); err != nil || p.Plugins.MaxZip != DefaultPluginMaxZip {
-		t.Fatalf("plugins.name fixes it: %v", err)
+	if p, err := ParsePlatform([]byte("domain: anthropic-fans.example\nnpm: {marketplace: {name: fans}}")); err != nil || p.NPM.Marketplace.MaxZip != DefaultPluginMaxZip {
+		t.Fatalf("npm.marketplace.name fixes it: %v", err)
+	}
+	// the older top-level plugins: section still sets the marketplace
+	if p, err := ParsePlatform([]byte("plugins: {name: acme-tools}")); err != nil || p.NPM.Marketplace.Name != "acme-tools" || (p.Plugins != MarketplaceConf{}) {
+		t.Fatalf("plugins: as the older name: %+v %v", p, err)
 	}
 	for _, ok := range []string{"acme", "clowdr-example-com", "Acme_Tools.v2", strings.Repeat("a", 128)} {
 		if err := ValidMarketplaceName(ok); err != nil {

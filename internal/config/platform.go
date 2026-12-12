@@ -41,8 +41,9 @@ type Platform struct {
 	Install        map[string]InstallConf  `yaml:"install"`
 	Limits         LimitsConf              `yaml:"limits"`
 	NPM            NPMConf                 `yaml:"npm"`
-	Plugins        PluginsConf             `yaml:"plugins"`
-	Analytics      PlatformAnalyticsConf   `yaml:"analytics"`
+	// Plugins is the older name of npm.marketplace, read when that is not set.
+	Plugins   MarketplaceConf       `yaml:"plugins"`
+	Analytics PlatformAnalyticsConf `yaml:"analytics"`
 }
 
 // PlatformAnalyticsConf is the server's side of product analytics (docs/analytics.md).
@@ -57,9 +58,9 @@ type PlatformAnalyticsConf struct {
 	RollupCache Bytes `yaml:"rollup_cache"`
 }
 
-// PluginsConf configures the Claude Code plugin marketplace at /plugins/ on the deploy host
-// (docs/plugins.md). Every key is optional.
-type PluginsConf struct {
+// MarketplaceConf configures the Claude Code plugin marketplace of the npm plugin, at /plugins/
+// on the deploy host (npm.marketplace, docs/plugins.md). Every key is optional.
+type MarketplaceConf struct {
 	// Name is the marketplace's name, typed after "@" when a plugin is installed. Default:
 	// MarketplaceName. Changing it later makes every user set the marketplace up again.
 	Name string `yaml:"name" json:"name,omitempty"`
@@ -84,7 +85,7 @@ var (
 // MarketplaceName is the marketplace's name: c.Name, else "clowdr-" and the domain with every
 // run of other characters than a-z and 0-9 made one dash ("example.com" → "clowdr-example-com").
 // Without a domain, the host the client used stands in, without its port.
-func MarketplaceName(c PluginsConf, domain, host string) string {
+func MarketplaceName(c MarketplaceConf, domain, host string) string {
 	if c.Name != "" {
 		return c.Name
 	}
@@ -133,6 +134,8 @@ type NPMConf struct {
 	Grace Duration `yaml:"grace" json:"grace,omitempty"`
 	// MaxPublish caps one publish request body (the tarball travels base64-encoded in it).
 	MaxPublish Bytes `yaml:"max_publish" json:"max_publish,omitempty"`
+	// Marketplace is the Claude Code plugin marketplace built from the registry.
+	Marketplace MarketplaceConf `yaml:"marketplace" json:"-"`
 }
 
 // DefaultNginxImage is the ingress image when platform.yml names none. It carries a version:
@@ -199,13 +202,13 @@ type InstallConf struct {
 // NPMPluginConfig is the config of the official npm plugin, which npm and plugins of
 // platform.yml (from before it) give too.
 type NPMPluginConfig struct {
-	NPM         NPMConf     `json:"npm"`
-	Marketplace PluginsConf `json:"marketplace"`
+	NPM         NPMConf         `json:"npm"`
+	Marketplace MarketplaceConf `json:"marketplace"`
 }
 
 // LegacyNPM is the npm plugin's config from npm and plugins of platform.yml.
 func (p *Platform) LegacyNPM() map[string]any {
-	b, _ := json.Marshal(NPMPluginConfig{NPM: p.NPM, Marketplace: p.Plugins})
+	b, _ := json.Marshal(NPMPluginConfig{NPM: p.NPM, Marketplace: p.NPM.Marketplace})
 	var m map[string]any
 	json.Unmarshal(b, &m)
 	return m
@@ -258,7 +261,7 @@ func (p *Platform) DeclaredPlugins() map[string]InstallConf {
 	for name, c := range p.Install {
 		out[name] = c
 	}
-	if (p.NPM != NPMConf{} || p.Plugins != PluginsConf{}) {
+	if (p.NPM != NPMConf{}) {
 		if _, ok := out["npm"]; !ok {
 			out["npm"], _ = p.OfficialConfig("npm")
 		}
@@ -342,25 +345,25 @@ limits:
 # notify:
 #   telegram: { token: "...", chat_id: "..." }
 
-# Private npm registry at https://deploy.<domain>/npm/ (tokens: clowctl npm token).
+# The npm plugin (installed when this section is set): a private npm registry at
+# https://deploy.<domain>/npm/ (tokens: clowctl npm token), and the Claude Code plugin
+# marketplace at https://deploy.<domain>/plugins/marketplace.json, built from the packages marked
+# "claude-plugin": true (users: clowctl npm marketplace setup).
 # npm:
 #   publish: true       # only on the one server that accepts publishes
 #   keep: 3             # versions kept per package, besides dist-tagged ones
 #   grace: 14d          # how long an old version stays deprecated before it is deleted
 #   max_publish: 64m    # largest publish request
+#   marketplace:
+#     name: clowdr-example-com   # marketplace name (default: clowdr-<domain, dots as dashes>)
+#     owner: Example Inc.        # shown as the owner (default: the domain)
+#     max_zip: 64m               # largest plugin zip a publish may make (at most 256m)
 
-# Claude Code plugin marketplace at https://deploy.<domain>/plugins/marketplace.json, built from
-# the npm packages marked "claude-plugin": true (users: clowctl plugins setup).
-# Product analytics (docs/analytics.md).
+# The analytics plugin (installed when this section is set), product analytics (docs/analytics.md).
 # analytics:
 #   archive:
 #     allow_private: [127.0.0.1:9000]   # archive endpoints allowed on private addresses (an S3 on this host)
 #   rollup_cache: 256m                  # decoded rollups kept for queries
-#
-# plugins:
-#   name: clowdr-example-com   # marketplace name (default: clowdr-<domain, dots as dashes>)
-#   owner: Example Inc.        # shown as the owner (default: the domain)
-#   max_zip: 64m               # largest plugin zip a publish may make (at most 256m)
 `
 
 func LoadPlatform(path string) (*Platform, error) {
@@ -385,6 +388,13 @@ func ParsePlatform(b []byte) (*Platform, error) {
 	if err := checkSetNPM(b); err != nil {
 		return nil, err
 	}
+	// the older top-level plugins: section is the marketplace's when npm.marketplace is not set
+	if (p.Plugins != MarketplaceConf{}) {
+		if (p.NPM.Marketplace != MarketplaceConf{}) {
+			return nil, errors.New("plugins: and npm.marketplace: are the same settings, the older name and the new one: keep npm.marketplace only")
+		}
+		p.NPM.Marketplace, p.Plugins = p.Plugins, MarketplaceConf{}
+	}
 	p.defaults()
 	if err := p.validate(); err != nil {
 		return nil, err
@@ -397,9 +407,12 @@ func ParsePlatform(b []byte) (*Platform, error) {
 func checkSetNPM(b []byte) error {
 	var probe struct {
 		NPM struct {
-			Keep       *int      `yaml:"keep"`
-			Grace      *Duration `yaml:"grace"`
-			MaxPublish *Bytes    `yaml:"max_publish"`
+			Keep        *int      `yaml:"keep"`
+			Grace       *Duration `yaml:"grace"`
+			MaxPublish  *Bytes    `yaml:"max_publish"`
+			Marketplace struct {
+				MaxZip *Bytes `yaml:"max_zip"`
+			} `yaml:"marketplace"`
 		} `yaml:"npm"`
 		Plugins struct {
 			MaxZip *Bytes `yaml:"max_zip"`
@@ -419,6 +432,9 @@ func checkSetNPM(b []byte) error {
 	}
 	if m := probe.Plugins.MaxZip; m != nil && *m <= 0 {
 		return errors.New("plugins.max_zip: must be larger than 0")
+	}
+	if m := probe.NPM.Marketplace.MaxZip; m != nil && *m <= 0 {
+		return errors.New("npm.marketplace.max_zip: must be larger than 0")
 	}
 	return nil
 }
@@ -445,8 +461,8 @@ func (p *Platform) defaults() {
 	if p.NPM.MaxPublish == 0 {
 		p.NPM.MaxPublish = 64 << 20
 	}
-	if p.Plugins.MaxZip == 0 {
-		p.Plugins.MaxZip = DefaultPluginMaxZip
+	if p.NPM.Marketplace.MaxZip == 0 {
+		p.NPM.Marketplace.MaxZip = DefaultPluginMaxZip
 	}
 	if p.Limits.Pids == 0 {
 		p.Limits.Pids = 1024
@@ -518,18 +534,19 @@ func (p *Platform) validate() error {
 			return fmt.Errorf("addons.%s: image is required", name)
 		}
 	}
-	if p.Plugins.Name != "" {
-		if err := ValidMarketplaceName(p.Plugins.Name); err != nil {
-			return fmt.Errorf("plugins.name %q: %v", p.Plugins.Name, err)
+	m := p.NPM.Marketplace
+	if m.Name != "" {
+		if err := ValidMarketplaceName(m.Name); err != nil {
+			return fmt.Errorf("npm.marketplace.name %q: %v", m.Name, err)
 		}
 	} else if p.Domain != "" {
-		n := MarketplaceName(p.Plugins, p.Domain, "")
+		n := MarketplaceName(m, p.Domain, "")
 		if err := ValidMarketplaceName(n); err != nil {
-			return fmt.Errorf("plugins.name: the plugin marketplace's default name %q, made from domain %q, will not do: %v; set plugins.name in platform.yml", n, p.Domain, err)
+			return fmt.Errorf("npm.marketplace.name: the plugin marketplace's default name %q, made from domain %q, will not do: %v; set npm.marketplace.name in platform.yml", n, p.Domain, err)
 		}
 	}
-	if p.Plugins.MaxZip < 0 || p.Plugins.MaxZip > PluginMaxZipCap {
-		return fmt.Errorf("plugins.max_zip: from 1 byte to %d (Claude Code downloads at most 256 MiB)", PluginMaxZipCap)
+	if m.MaxZip < 0 || m.MaxZip > PluginMaxZipCap {
+		return fmt.Errorf("npm.marketplace.max_zip: from 1 byte to %d (Claude Code downloads at most 256 MiB)", PluginMaxZipCap)
 	}
 	if p.NPM.MaxPublish < 0 {
 		return fmt.Errorf("npm.max_publish: must be positive")

@@ -462,8 +462,8 @@ func parseExpiry(s string) (time.Duration, error) {
 }
 
 func (a *app) npmCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "npm", Short: "Private npm registry: login, project setup, publish, checks, tokens"}
-	cmd.AddCommand(a.npmLoginCmd(), a.npmSetupCmd(), a.npmPublishCmd(), a.npmCheckCmd(), a.npmAuditCmd(), a.npmTokenCmd())
+	cmd := &cobra.Command{Use: "npm", Short: "Private npm registry: login, project setup, publish, checks, tokens, the Claude Code marketplace"}
+	cmd.AddCommand(a.npmLoginCmd(), a.npmSetupCmd(), a.npmPublishCmd(), a.npmCheckCmd(), a.npmAuditCmd(), a.npmTokenCmd(), a.marketplaceCmd("marketplace"))
 	return cmd
 }
 

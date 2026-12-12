@@ -234,8 +234,8 @@ tarball answers 404 on download.
 clowdrd 0.10.0 moves the registry of an older clowdrd into the `npm` plugin by itself, on its first
 start: tokens, packages, versions, dist-tags, plugin claims and the audit log are copied into the
 plugin's `state.db`, the tarballs and zips are hard-linked into its volume (copied where links do
-not reach, which costs their size on disk once), and the plugin is installed with the `npm:` and
-`plugins:` sections of `platform.yml`. Tokens, `.yarnrc.yml` files and URLs stay as they are.
+not reach, which costs their size on disk once), and the plugin is installed with the `npm:` section of
+`platform.yml` (and `plugins:`, the older name of `npm.marketplace`). Tokens, `.yarnrc.yml` files and URLs stay as they are.
 
 - The move runs once. clowdrd leaves its own copy untouched, so **a rollback to 0.9.x serves the
   registry as it was before the upgrade**; what was published or created after the upgrade is in

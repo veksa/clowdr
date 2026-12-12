@@ -376,7 +376,7 @@ func TestPluginZipLimits(t *testing.T) {
 	}
 
 	e := newEnv(t)
-	e.h.Plugins = func() config.PluginsConf { return config.PluginsConf{MaxZip: 1 << 20} }
+	e.h.Marketplace = func() config.MarketplaceConf { return config.MarketplaceConf{MaxZip: 1 << 20} }
 	pub := e.token("ci", "npm:publish:@acme/*", "plugins:read")
 	r := e.publishData(pub, "@acme/big", "1.0.0", zeros, pubOpts{})
 	if r.status != 400 || !strings.Contains(string(r.body), "plugins.max_zip") {
@@ -444,7 +444,7 @@ func TestPluginMaxZipOnlyAtPublish(t *testing.T) {
 	v, _ := e.st.NPMVersion("@acme/tool", "1.0.0")
 	zp, _ := e.h.zipPath(v.SHA512)
 	os.Remove(zp)
-	e.h.Plugins = func() config.PluginsConf { return config.PluginsConf{MaxZip: 16 << 10} }
+	e.h.Marketplace = func() config.MarketplaceConf { return config.MarketplaceConf{MaxZip: 16 << 10} }
 	mustStatus(t, e.do("GET", "/plugins/@acme/tool/1.0.0.zip", pub, nil), 200)
 	if m := e.marketplace(pub); len(m.Plugins) != 1 {
 		t.Fatalf("delisted by a lower max_zip: %+v", m)
@@ -965,7 +965,7 @@ func TestMarketplace(t *testing.T) {
 		t.Fatalf("no domain: %+v", m.Plugins[0])
 	}
 	// plugins.name and plugins.owner win.
-	e.h.Plugins = func() config.PluginsConf { return config.PluginsConf{Name: "acme-tools", Owner: "Acme"} }
+	e.h.Marketplace = func() config.MarketplaceConf { return config.MarketplaceConf{Name: "acme-tools", Owner: "Acme"} }
 	if m := e.marketplace(reader); m.Name != "acme-tools" || m.Owner.Name != "Acme" {
 		t.Fatalf("configured: %+v", m)
 	}
@@ -1204,15 +1204,15 @@ func TestPluginAudit(t *testing.T) {
 
 func TestMarketplaceName(t *testing.T) {
 	for _, c := range []struct {
-		conf         config.PluginsConf
+		conf         config.MarketplaceConf
 		domain, host string
 		want         string
 	}{
-		{config.PluginsConf{}, "example.com", "deploy.example.com", "clowdr-example-com"},
-		{config.PluginsConf{}, "Sub.Example.co.uk", "", "clowdr-sub-example-co-uk"},
-		{config.PluginsConf{}, "", "203.0.113.10:7443", "clowdr-203-0-113-10"},
-		{config.PluginsConf{}, "", "[2001:db8::1]:7443", "clowdr-2001-db8-1"},
-		{config.PluginsConf{Name: "acme"}, "example.com", "", "acme"},
+		{config.MarketplaceConf{}, "example.com", "deploy.example.com", "clowdr-example-com"},
+		{config.MarketplaceConf{}, "Sub.Example.co.uk", "", "clowdr-sub-example-co-uk"},
+		{config.MarketplaceConf{}, "", "203.0.113.10:7443", "clowdr-203-0-113-10"},
+		{config.MarketplaceConf{}, "", "[2001:db8::1]:7443", "clowdr-2001-db8-1"},
+		{config.MarketplaceConf{Name: "acme"}, "example.com", "", "acme"},
 	} {
 		got := MarketplaceName(c.conf, c.domain, c.host)
 		if got != c.want {
