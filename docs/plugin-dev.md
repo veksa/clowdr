@@ -58,7 +58,9 @@ through), the analytics plugin which projects' archives fail.
 
 clowdrd has one notification bus. Into it go the server's alerts and what plugins with
 `notify:send` post to the host API; out of it every notification goes to each plugin with
-`notify:deliver`, as an event (at most 32 on their way at once; more are dropped and logged):
+`notify:deliver`, as an event (at most 32 on their way at once; more are dropped and logged).
+While no deliverer is up yet (clowdrd starting, the one there restarting), up to 32 wait for the
+first that comes up; with no deliverer installed at all, a notification is only logged:
 
 ```json
 { "kind": "notify", "notify": { "time": "2026-12-11T10:00:00Z", "project": "shop", "service": "api",

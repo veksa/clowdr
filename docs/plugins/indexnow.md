@@ -37,6 +37,14 @@ is refused while the plugin is not installed.
 - The block needs a web service (`port`). In an env where the service has no domain it does
   nothing.
 
+## Upgrading from 0.9
+
+Before 0.10.0 clowdrd submitted the sitemaps itself. Since, nothing is submitted, and a deploy of
+a service with an `indexnow` block is refused, until the plugin is installed: run
+`clowctl plugin install indexnow` once after the upgrade. The key file of a release deployed
+before keeps being served by nginx, from that release, so a rollback to it still passes
+IndexNow's check.
+
 ## The key file
 
 The plugin claims `/<key>.txt` on every domain of the service when it is deployed (an exact
