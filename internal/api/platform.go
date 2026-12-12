@@ -33,6 +33,8 @@ type PlatformStatus struct {
 	// Missing are the plugins platform.yml declares that are not installed: their install
 	// failed (the clowdrd log says why).
 	Missing []string `json:"missing,omitempty"`
+	// PluginProblems are what the plugins say is wrong with them.
+	PluginProblems []plugin.Problem `json:"plugin_problems,omitempty"`
 	// Warnings are what went wrong when clowdrd started, such as moving data of an older
 	// clowdrd into a plugin.
 	Warnings []string `json:"warnings,omitempty"`
@@ -101,6 +103,7 @@ func (s *Server) platformStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		slices.Sort(st.Missing)
+		st.PluginProblems = s.Plugins.Problems(ctx)
 	}
 	if s.Warnings != nil {
 		st.Warnings = s.Warnings()

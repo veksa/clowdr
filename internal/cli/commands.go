@@ -1150,6 +1150,13 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 	for _, w := range st.Warnings {
 		fmt.Fprintf(a.out, "! %s\n", w)
 	}
+	for _, p := range st.PluginProblems {
+		if p.Project != "" {
+			fmt.Fprintf(a.out, "! plugin %s, project %s: %s\n", p.Plugin, p.Project, p.Text)
+		} else {
+			fmt.Fprintf(a.out, "! plugin %s: %s\n", p.Plugin, p.Text)
+		}
+	}
 	for _, name := range st.Missing {
 		fmt.Fprintf(a.out, "! plugin %s is in platform.yml but not installed: its install failed (journalctl -u clowdrd)\n", name)
 	}

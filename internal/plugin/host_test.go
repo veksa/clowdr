@@ -24,6 +24,7 @@ import (
 // fakePlugin is what an image runs: a manifest, and a record of what reached it.
 type fakePlugin struct {
 	manifest pluginsdk.Manifest
+	problems []pluginsdk.Problem // its answer to pluginsdk.PathStatus
 	mu       sync.Mutex
 	requests []*http.Request
 	events   []pluginsdk.Event
@@ -33,6 +34,10 @@ func (p *fakePlugin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/_clowdr/manifest":
 		json.NewEncoder(w).Encode(p.manifest)
+	case pluginsdk.PathStatus:
+		p.mu.Lock()
+		json.NewEncoder(w).Encode(pluginsdk.Report{Problems: p.problems})
+		p.mu.Unlock()
 	case "/_clowdr/events":
 		var e pluginsdk.Event
 		json.NewDecoder(r.Body).Decode(&e)

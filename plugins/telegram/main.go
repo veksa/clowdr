@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -30,12 +32,14 @@ var version = "dev"
 type sender struct {
 	api, token, chat string
 	hc               *http.Client
+	data             string // where the last failure is kept
 }
 
 func main() {
 	s := &sender{}
 	p := &pluginsdk.Plugin{Name: "telegram", Version: version, Description: "notifications and the server's alerts to a Telegram chat",
-		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true, Memory: 16 << 20, Reserve: 8 << 20, OnDemand: true}
+		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true,
+		Status: func(ctx context.Context) []pluginsdk.Problem { return s.status(ctx) }, Memory: 16 << 20, Reserve: 8 << 20, OnDemand: true}
 	if len(os.Args) == 1 { // not "manifest", which needs no settings
 		var err error
 		if s, err = fromEnv(os.Getenv); err != nil {
@@ -50,7 +54,7 @@ func main() {
 }
 
 func fromEnv(get func(string) string) (*sender, error) {
-	s := &sender{api: get("TELEGRAM_API"), token: get("TELEGRAM_TOKEN"), chat: get("TELEGRAM_CHAT_ID"), hc: &http.Client{Timeout: 15 * time.Second}}
+	s := &sender{api: get("TELEGRAM_API"), token: get("TELEGRAM_TOKEN"), chat: get("TELEGRAM_CHAT_ID"), hc: &http.Client{Timeout: 15 * time.Second}, data: pluginsdk.DataDir()}
 	if s.token == "" || s.chat == "" {
 		return nil, errors.New("TELEGRAM_TOKEN and TELEGRAM_CHAT_ID are required: clowctl plugin install telegram --env TELEGRAM_TOKEN=… --env TELEGRAM_CHAT_ID=…")
 	}
@@ -88,7 +92,40 @@ func text(n pluginsdk.Notification) string {
 
 // deliver sends one notification; an error has clowdrd try again.
 func (s *sender) deliver(ctx context.Context, n pluginsdk.Notification) error {
-	return s.send(ctx, text(n))
+	err := s.send(ctx, text(n))
+	s.record(err)
+	return err
+}
+
+// failedFile keeps the last delivery that failed, until one succeeds: the plugin sleeps when idle
+// and restarts with clowdrd, and platform status shows it either way.
+func (s *sender) failedFile() string { return filepath.Join(s.data, "failed.json") }
+
+type failure struct {
+	At    time.Time `json:"at"`
+	Error string    `json:"error"`
+}
+
+func (s *sender) record(err error) {
+	if err == nil {
+		os.Remove(s.failedFile())
+		return
+	}
+	b, _ := json.Marshal(failure{At: time.Now().UTC(), Error: err.Error()})
+	os.WriteFile(s.failedFile(), b, 0o600)
+}
+
+// status says when a notification last failed to reach the chat, if none got through since.
+func (s *sender) status(context.Context) []pluginsdk.Problem {
+	b, err := os.ReadFile(s.failedFile())
+	if err != nil {
+		return nil
+	}
+	var f failure
+	if json.Unmarshal(b, &f) != nil {
+		return nil
+	}
+	return []pluginsdk.Problem{{Text: fmt.Sprintf("a notification did not reach the Telegram chat at %s: %s", f.At.Format(time.RFC3339), f.Error)}}
 }
 
 func (s *sender) send(ctx context.Context, text string) error {

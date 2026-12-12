@@ -24,6 +24,7 @@ func TestAlertReachesTheChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.data = t.TempDir()
 	h := (&pluginsdk.Plugin{Name: "telegram", Deliver: s.deliver, Egress: true}).Handler()
 	post := func(body string) int {
 		r := httptest.NewRequest("POST", pluginsdk.PathEvents, strings.NewReader(body))
@@ -44,8 +45,22 @@ func TestAlertReachesTheChat(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	s.chat = "7" // telegram refuses: clowdrd tries again
+	if ps := s.status(context.Background()); ps != nil {
+		t.Fatalf("problems before a failure: %v", ps)
+	}
 	if c := post(`{"kind":"notify","notify":{"project":"_platform","source":"clowdrd","kind":"disk","severity":"warn","text":"disk 91% full"}}`); c != 500 {
 		t.Fatal(c)
+	}
+	// platform status says so until a notification gets through
+	if ps := s.status(context.Background()); len(ps) != 1 || !strings.Contains(ps[0].Text, "did not reach the Telegram chat") || strings.Contains(ps[0].Text, "T0K") {
+		t.Fatalf("problems after a failure: %v", ps)
+	}
+	s.chat = "42"
+	if c := post(`{"kind":"notify","notify":{"project":"shop","source":"reports","kind":"digest","severity":"info","text":"back"}}`); c != 204 {
+		t.Fatal(c)
+	}
+	if ps := s.status(context.Background()); ps != nil {
+		t.Fatalf("problems after a delivery: %v", ps)
 	}
 	m := (&pluginsdk.Plugin{Name: "telegram", Deliver: s.deliver, Egress: true}).Manifest()
 	if strings.Join(m.Capabilities, ",") != "notify:deliver,net:egress" {

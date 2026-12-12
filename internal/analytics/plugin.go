@@ -102,6 +102,7 @@ func Plugin(m *Manager, version string) *pluginsdk.Plugin {
 		// the archive is the project's S3, the notifications go to its Telegram chat
 		Egress: true,
 		Memory: PluginMemory, Reserve: 32 << 20,
+		Status: func(context.Context) []pluginsdk.Problem { return m.Problems() },
 	}
 }
 

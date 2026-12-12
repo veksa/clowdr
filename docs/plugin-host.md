@@ -151,6 +151,24 @@ tried three times and then dropped:
 `projects` comes when the plugin starts and every hour after: a plugin that missed a removal drops
 the data of every project the list no longer has.
 
+### Status
+
+A plugin whose manifest says `"status": true` answers `GET /_clowdr/status` with what is wrong with
+it, for `clowctl platform status`: a setting it lacks, a delivery that failed, an archive it
+could not write. It answers at once, from what it knows already:
+
+```json
+{ "problems": [ { "project": "shop", "text": "no mail server set: clowctl reports config" },
+                { "text": "the last report did not go out at 2026-05-01T07:00:00Z: timeout" } ] }
+```
+
+`clowctl platform status` prints each as `! plugin <name>[, project <project>]: <text>` (at most 50
+per plugin). A plugin is asked when the status is, with 3 seconds to answer; one that does not
+answer is a problem itself. A sleeping on-demand plugin is not woken: clowdrd asks it before it
+goes to sleep and shows that answer while it sleeps. In Go: `Status func(ctx) []pluginsdk.Problem`.
+The telegram plugin says when a notification last failed to reach the chat (until one gets
+through), the analytics plugin which projects' archives fail.
+
 ### Notifications
 
 clowdrd has one notification bus. Into it go the server's alerts and what plugins with

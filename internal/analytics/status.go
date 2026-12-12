@@ -1,11 +1,13 @@
 package analytics
 
 import (
+	"fmt"
 	"sort"
 	"time"
 
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/logs"
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // Status is GET /v1/projects/{project}/analytics/status.
@@ -104,4 +106,28 @@ func (p *Project) Status() Status {
 		}
 	}
 	return s
+}
+
+// Problems are what is wrong with the analytics of every project, for clowctl platform status:
+// an archive that cannot be written. It reads only what is kept already.
+func (m *Manager) Problems() []pluginsdk.Problem {
+	var out []pluginsdk.Problem
+	for _, name := range m.Projects() {
+		p, err := m.Project(name)
+		if err != nil {
+			continue
+		}
+		cfg := p.Config()
+		if cfg == nil || !cfg.ArchiveOn() {
+			continue
+		}
+		if _, _, err := p.S3(); err != nil {
+			out = append(out, pluginsdk.Problem{Project: name, Text: "the archive is not set up: " + err.Error()})
+			continue
+		}
+		if a := p.archiveState(); a.LastError != "" && a.LastErrorAt > a.LastOK {
+			out = append(out, pluginsdk.Problem{Project: name, Text: fmt.Sprintf("the archive failed at %s: %s (clowctl analytics status)", a.LastErrorAt, a.LastError)})
+		}
+	}
+	return out
 }

@@ -51,6 +51,8 @@ type Manifest struct {
 	// OnDemand says the plugin does nothing between calls: clowdrd stops its container when no
 	// call came for a while and starts it on the next one (in a fraction of a second).
 	OnDemand bool `json:"on_demand,omitempty"`
+	// Status says the plugin answers PathStatus with what is wrong with it.
+	Status bool `json:"status,omitempty"`
 	// Mounts are folders at the root of the deploy host the plugin serves (CapMounts), such as
 	// "/npm/": a request to /npm/a reaches its public routes as /npm/a. No two plugins share one,
 	// and clowdrd's own paths (/v1/, /v2/, /x/, …) are not to be had.

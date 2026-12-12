@@ -44,6 +44,9 @@ type Plugin struct {
 	Live func(ctx context.Context, r Release, out io.Writer) error
 	// CLI runs clowctl <name> <args…> and returns its exit code.
 	CLI func(ctx context.Context, c CLICall, stdout, stderr io.Writer) int
+	// Status is what is wrong with the plugin now, shown by clowctl platform status (status.go);
+	// it should answer at once, from what the plugin knows already.
+	Status func(ctx context.Context) []Problem
 	// ReadsSites asks to read the server's sites with Host.Fetch.
 	ReadsSites bool
 	// Memory is the memory limit it asks for (bytes); 0 leaves it to the admin. Reserve is what
@@ -64,7 +67,7 @@ type Plugin struct {
 
 // Manifest is what the plugin tells clowdrd: the capabilities follow from its handlers.
 func (p *Plugin) Manifest() Manifest {
-	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory, Reserve: p.Reserve, OnDemand: p.OnDemand, Mounts: p.Mounts}
+	m := Manifest{Name: p.Name, Version: p.Version, API: API, Description: p.Description, Memory: p.Memory, Reserve: p.Reserve, OnDemand: p.OnDemand, Status: p.Status != nil, Mounts: p.Mounts}
 	for _, c := range []struct {
 		on  bool
 		cap string
@@ -92,6 +95,8 @@ func (p *Plugin) Handler() http.Handler {
 			p.serveLive(w, r)
 		case path == PathCLI && r.Method == http.MethodPost && p.CLI != nil:
 			p.serveCLI(w, r)
+		case path == PathStatus && r.Method == http.MethodGet && p.Status != nil:
+			p.serveStatus(w, r)
 		case under(path, PrefixPublic) && p.Public != nil && Route(r) == RoutePublic:
 			serveUnder(w, r, p.Public, PrefixPublic)
 		case under(path, PrefixAdmin) && p.Admin != nil && Route(r) == RouteAdmin:

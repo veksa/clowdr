@@ -139,6 +139,8 @@ type instance struct {
 	asleep bool
 	active int       // calls in progress
 	used   time.Time // when the last call ended
+	// problems are what it said was wrong before it went to sleep (status.go)
+	problems []pluginsdk.Problem
 }
 
 func (h *Host) runDir() string {

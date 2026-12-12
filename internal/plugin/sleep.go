@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/veksa/clowdr/pluginsdk"
 )
 
 // A plugin whose manifest says OnDemand does nothing between calls, so it need not run between
@@ -79,6 +81,14 @@ func (h *Host) sleepIdle(ctx context.Context) {
 	for name, in := range ins {
 		in.mu.Lock()
 		if !in.asleep && in.active == 0 && now.Sub(in.used) >= idleAfter {
+			if in.manifest.Status {
+				// what it says while it sleeps
+				ps, err := in.status(ctx)
+				if err != nil {
+					ps = []pluginsdk.Problem{{Text: "it did not say what is wrong with it before it went to sleep: " + err.Error()}}
+				}
+				in.problems = ps
+			}
 			if err := h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace); err != nil {
 				h.log().Warn("plugin: stop an idle plugin", "plugin", name, "err", err)
 			} else {
