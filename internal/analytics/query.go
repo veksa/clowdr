@@ -314,8 +314,8 @@ func (q *qctx) loadExclude() {
 // ─── Rollup reading ──────────────────────────────────────────────────────────
 
 // DefaultRollupCache is how much decoded rollups the query cache keeps unless platform.yml
-// says otherwise (analytics.rollup_cache).
-const DefaultRollupCache = 256 << 20
+// says otherwise (analytics.rollup_cache); the plugin's memory holds it (pluginMemory).
+const DefaultRollupCache = 64 << 20
 
 // rollupCache keeps decoded rollups, least recently used out first, within a byte budget
 // estimated by their JSON size: a busy project's day is megabytes, an idle one's kilobytes, so

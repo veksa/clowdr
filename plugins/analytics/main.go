@@ -27,13 +27,8 @@ func main() {
 	lg := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	streams := &analytics.HostLogs{Host: &pluginsdk.Host{}, Log: lg}
 	m := &analytics.Manager{Dir: filepath.Join(pluginsdk.DataDir(), "analytics"), Log: lg, Logs: streams,
-		Retention: func() time.Duration { return cfg.Retention.D() }, // 0: the manager's default
-		RollupCache: func() int64 {
-			if cfg.RollupCache > 0 {
-				return int64(cfg.RollupCache)
-			}
-			return analytics.PluginRollupCache
-		},
+		Retention:    func() time.Duration { return cfg.Retention.D() }, // 0: the manager's default
+		RollupCache:  func() int64 { return int64(cfg.RollupCache) },    // 0: DefaultRollupCache
 		AllowPrivate: func() []string { return cfg.AllowPrivate }}
 	p := analytics.Plugin(m, version)
 	started := false

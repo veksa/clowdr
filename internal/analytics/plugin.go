@@ -48,12 +48,9 @@ type Progress struct {
 // maxImportBody bounds the body of an import (compressed, usually).
 const maxImportBody = 1 << 30
 
-// PluginRollupCache is the rollup cache unless platform.yml says otherwise; pluginMemory the
-// memory limit the plugin asks for, which holds it and the plugin's headroom.
-const (
-	PluginRollupCache = 64 << 20
-	pluginMemory      = PluginRollupCache + config.AnalyticsHeadroom
-)
+// pluginMemory is the memory limit the plugin asks for: the default rollup cache and the
+// plugin's headroom.
+const pluginMemory = DefaultRollupCache + config.AnalyticsHeadroom
 
 // Plugin is the analytics plugin over m.
 func Plugin(m *Manager, version string) *pluginsdk.Plugin {
