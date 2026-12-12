@@ -72,8 +72,21 @@ func (h *Host) followVersion(ctx context.Context, ps []store.Plugin) {
 		if !h.outdated(p) {
 			continue
 		}
+		tag := h.officialTag(p.Name)
+		h.mu.Lock()
+		failed := h.failedTag[p.Name] == tag
+		h.mu.Unlock()
+		if failed {
+			continue
+		}
 		if _, err := h.toVersion(ctx, p); err != nil {
-			h.log().Error("official plugin not upgraded with clowdrd: it runs its old version", "plugin", p.Name, "image", p.Image, "err", err)
+			h.log().Error("official plugin not upgraded with clowdrd: it runs its old version until clowdrd restarts or clowctl plugin upgrade", "plugin", p.Name, "image", p.Image, "err", err)
+			h.mu.Lock()
+			if h.failedTag == nil {
+				h.failedTag = map[string]string{}
+			}
+			h.failedTag[p.Name] = tag
+			h.mu.Unlock()
 		}
 	}
 }
@@ -88,13 +101,40 @@ func (h *Host) toVersion(ctx context.Context, p store.Plugin) (pluginsdk.Manifes
 			next.Grants, next.Memory, next.Reserve = p.Grants, p.Memory, p.Reserve
 		}
 	}
+	next.Memory, next.Reserve = h.adminMemory(ctx, p)
 	m, err := h.Install(ctx, next)
 	if err != nil {
 		return m, err
 	}
+	h.mu.Lock()
+	delete(h.failedTag, p.Name)
+	h.mu.Unlock()
 	h.log().Info("official plugin upgraded with clowdrd", "plugin", p.Name, "image", next.Image)
 	h.removeOfficialImage(ctx, p.Image)
 	return m, nil
+}
+
+// adminMemory is the memory and reserve of plugin p the admin chose (--memory, --reserve), which
+// an upgrade keeps; 0 is the one the plugin's image asks for, which the new version may change.
+// A memory that differs from what p's image asks for is the admin's, with the reserve that went
+// with it (none: the whole limit counts); else a reserve that differs is. Without p's image both
+// are kept.
+func (h *Host) adminMemory(ctx context.Context, p store.Plugin) (memory, reserve int64) {
+	img, err := h.Docker.ImageInspect(ctx, p.ImageID)
+	if err != nil {
+		return p.Memory, p.Reserve
+	}
+	m, ok := imageManifest(img)
+	if !ok {
+		return p.Memory, p.Reserve
+	}
+	if p.Memory != m.Memory {
+		return p.Memory, p.Reserve
+	}
+	if p.Reserve != m.Reserve {
+		return 0, p.Reserve
+	}
+	return 0, 0
 }
 
 // removeOfficialImage removes an image clowdrd built of an official plugin, once nothing runs it:

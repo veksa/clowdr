@@ -133,7 +133,9 @@ func (h *Host) Run(ctx context.Context) {
 			}
 			h.mu.Unlock()
 			for _, name := range names {
-				h.Sync(ctx, name)
+				if !h.asleep(name) { // it is told on waking
+					h.Sync(ctx, name)
+				}
 			}
 		}
 	}

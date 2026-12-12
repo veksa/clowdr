@@ -170,6 +170,34 @@ func TestOfficialPluginsComeWithWhatTheyAskFor(t *testing.T) {
 	}
 	// and still delivers, through a host API that came back with it
 	h3.Notify(pluginsdk.Notification{Text: "still here"})
+	// the hourly round does not try that version again: each try stops the plugin
+	updated := ls[0].Updated
+	h3.followVersion(ctx, []store.Plugin{func() store.Plugin { p, _ := st.Plugin("telegram"); return p }()})
+	if p, _ := st.Plugin("telegram"); !p.Updated.Equal(updated) {
+		t.Fatal("tried the failed version again")
+	}
+}
+
+// TestUpgradeWithClowdrdKeepsTheAdminsMemory: memory the admin gave stays, counted whole as
+// before; what the image asked for follows the new version.
+func TestUpgradeWithClowdrdKeepsTheAdminsMemory(t *testing.T) {
+	h, d, st := newHost(t)
+	ctx := context.Background()
+	h.Version = "0.10.0"
+	d.officialImage("telegram", "0.10.0", deliverManifest)
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram", Memory: 48 << 20})); err != nil {
+		t.Fatal(err)
+	}
+	next := deliverManifest
+	next.Memory, next.Reserve = 20<<20, 6<<20
+	d.officialImage("telegram", "0.11.0", next)
+	h.Version = "0.11.0"
+	if _, err := h.Upgrade(ctx, "telegram", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Plugin("telegram"); p.Memory != 48<<20 || p.Reserve != 0 {
+		t.Fatalf("memory %d reserve %d", p.Memory, p.Reserve)
+	}
 }
 
 func TestAnOfficialNameWithoutAnImage(t *testing.T) {
@@ -342,5 +370,25 @@ func TestImageArchiveLayer(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "data/ 755 65534 |plugin 755 0 a build" {
 		t.Fatalf("layer %v", got)
+	}
+}
+
+func TestUpgradeWithClowdrdFollowsTheImagesMemory(t *testing.T) {
+	h, d, st := newHost(t)
+	ctx := context.Background()
+	h.Version = "0.10.0"
+	d.officialImage("telegram", "0.10.0", deliverManifest)
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	next := deliverManifest
+	next.Memory, next.Reserve = 20<<20, 6<<20
+	d.officialImage("telegram", "0.11.0", next)
+	h.Version = "0.11.0"
+	if _, err := h.Upgrade(ctx, "telegram", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Plugin("telegram"); p.Memory != 20<<20 || p.Reserve != 6<<20 {
+		t.Fatalf("memory %d reserve %d", p.Memory, p.Reserve)
 	}
 }

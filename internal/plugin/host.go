@@ -118,6 +118,10 @@ type Host struct {
 	running map[string]*instance
 	// installing serialises installs and removals: one at a time on a small server.
 	installing sync.Mutex
+	// failedTag is, per official plugin, the version its upgrade with clowdrd failed to: the
+	// hourly round does not try it again (each try stops the plugin), a restart of clowdrd or
+	// clowctl plugin upgrade does.
+	failedTag map[string]string
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
 	// Domain is the server's domain, for pluginsdk.EnvDomain.
@@ -446,13 +450,15 @@ func (h *Host) restart(ctx context.Context, name string) (pluginsdk.Manifest, er
 
 // Start brings up every installed plugin and the developer ones, at clowdrd start. A plugin that
 // fails is logged and left down: the rest of clowdrd does not depend on it.
+//
+// The plugins come up first, as they are; the official ones then move to this clowdrd's version,
+// which may download and build their images.
 func (h *Host) Start(ctx context.Context) {
 	ps, err := h.Store.Plugins()
 	if err != nil {
 		h.log().Error("plugins", "err", err)
 	}
-	h.followVersion(ctx, ps)
-	ps, _ = h.Store.Plugins()
+	defer h.followVersion(ctx, ps)
 	for _, p := range ps {
 		if _, dev := h.Dev[p.Name]; dev {
 			continue

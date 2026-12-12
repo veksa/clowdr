@@ -54,6 +54,8 @@ func (h *Host) wake(ctx context.Context, name string, in *instance) error {
 		_, err := in.fetchManifest(ctx)
 		if err == nil {
 			in.asleep = false
+			// the projects it was not told about while it slept
+			go h.Sync(context.WithoutCancel(ctx), name)
 			return nil
 		}
 		if time.Now().After(deadline) {
