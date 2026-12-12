@@ -29,15 +29,29 @@ func (h *Host) use(ctx context.Context, name string) (in *instance, done func(),
 		return nil, nil, nil
 	}
 	in.mu.Lock()
-	defer in.mu.Unlock()
 	if in.asleep {
-		// a caller that goes away does not cut the wake short: the container would run while
-		// taken for asleep, never put to sleep again (waitManifest is bounded by h.wait())
-		if err := h.wake(context.WithoutCancel(ctx), name, in); err != nil {
-			return nil, nil, err
+		in.mu.Unlock()
+		in.waking.Lock()
+		in.mu.Lock()
+		if in.asleep { // not woken by the call this one waited for
+			in.mu.Unlock()
+			// a caller that goes away does not cut the wake short: the container would run
+			// while taken for asleep, never put to sleep again (waitManifest is bounded)
+			err := h.wake(context.WithoutCancel(ctx), name, in)
+			in.mu.Lock()
+			if err != nil {
+				in.mu.Unlock()
+				in.waking.Unlock()
+				return nil, nil, err
+			}
+			in.asleep = false
+			// the projects it was not told about while it slept
+			go h.Sync(context.WithoutCancel(ctx), name)
 		}
+		in.waking.Unlock()
 	}
 	in.active++
+	in.mu.Unlock()
 	return in, func() {
 		in.mu.Lock()
 		in.active--
@@ -46,18 +60,14 @@ func (h *Host) use(ctx context.Context, name string) (in *instance, done func(),
 	}, nil
 }
 
-// wake starts the container of a sleeping plugin and waits for its manifest; in.mu is held.
+// wake starts the container of a sleeping plugin and waits for its manifest; in.waking is held.
+// sleepIdle leaves it alone meanwhile: it is still asleep for it.
 func (h *Host) wake(ctx context.Context, name string, in *instance) error {
 	if err := h.Docker.ContainerStart(ctx, containerName(name)); err != nil {
 		return fmt.Errorf("plugin %s did not wake: %w", name, err)
 	}
-	if _, err := h.waitManifest(ctx, in, "did not wake", name); err != nil {
-		return err
-	}
-	in.asleep = false
-	// the projects it was not told about while it slept
-	go h.Sync(context.WithoutCancel(ctx), name)
-	return nil
+	_, err := h.waitManifest(ctx, in, "did not wake", name)
+	return err
 }
 
 // sleepIdle stops the on-demand plugins that had no call for idleAfter. It waits for no install,

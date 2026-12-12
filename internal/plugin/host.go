@@ -161,7 +161,9 @@ type instance struct {
 	socket   string
 	client   *http.Client
 
-	// a plugin OnDemand sleeps when idle (sleep.go)
+	// a plugin OnDemand sleeps when idle (sleep.go); waking is held while one call wakes it, so
+	// the others wait for that wake and status does not
+	waking sync.Mutex
 	mu     sync.Mutex
 	asleep bool
 	active int       // calls in progress
