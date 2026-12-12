@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -431,5 +432,38 @@ func TestNotificationsAreRateLimited(t *testing.T) {
 	}
 	if n != notifyPerMinute+1 || err == nil || !strings.Contains(err.Error(), "429") {
 		t.Fatalf("refused after %d: %v", n, err)
+	}
+}
+
+// TestHostAPIConnectionsAreBounded: a plugin that opens connections to the host API and leaves
+// them idle holds at most hostConns; past that its calls wait for one to close.
+func TestHostAPIConnectionsAreBounded(t *testing.T) {
+	h, d, _ := newHost(t)
+	d.image("reports:1", pluginsdk.Manifest{Name: "reports", Version: "1", API: pluginsdk.API, Capabilities: []string{pluginsdk.CapNotifySend}})
+	ctx := context.Background()
+	if _, err := h.Install(ctx, store.Plugin{Name: "reports", Image: "reports:1", Grants: []string{pluginsdk.CapNotifySend}, Memory: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(h.RunDir, "reports", hostSocketName)
+	var held []net.Conn
+	for range hostConns {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	host := &pluginsdk.Host{Socket: sock}
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if err := host.Notify(short, pluginsdk.Notification{Text: "x"}); err == nil {
+		t.Fatal("a call past the bound was served")
+	}
+	held[0].Close()
+	if err := host.Notify(ctx, pluginsdk.Notification{Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range held[1:] {
+		c.Close()
 	}
 }

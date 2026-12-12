@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/veksa/clowdr/pluginsdk"
+	"golang.org/x/net/netutil"
 )
 
 // The host API: clowdrd listens on a socket of its own in each plugin's folder, next to the
@@ -32,6 +33,10 @@ type hostAPI struct {
 	window time.Time
 	sent   int
 }
+
+// hostConns is how many connections to the host API one plugin may hold at once: its follows
+// (maxFollows) and calls beside them. One past it waits for one to close.
+const hostConns = 16
 
 // listenHost starts the host API of plugin name on path, replacing one that ran.
 func (h *Host) listenHost(name, path string) error {
@@ -70,8 +75,10 @@ func (h *Host) listenHost(name, path string) error {
 		}
 	})
 	h.serveLogs(mux, name)
-	api.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go api.srv.Serve(l)
+	// a plugin holds at most hostConns connections, and one it leaves idle is closed: what
+	// clowdrd keeps for its calls (goroutines, buffers, descriptors) is bounded, whatever it does
+	api.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	go api.srv.Serve(netutil.LimitListener(l, hostConns))
 	h.mu.Lock()
 	if h.hosts == nil {
 		h.hosts = map[string]*hostAPI{}
