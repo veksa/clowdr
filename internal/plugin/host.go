@@ -149,6 +149,9 @@ type Host struct {
 	hosts map[string]*hostAPI
 	// followers are the open follow calls of the host API (logs.go).
 	followers []*follower
+	// sums are the hashes of the official plugins' binaries of a working-tree build (binarySum).
+	sumsMu sync.Mutex
+	sums   map[string]binSum
 }
 
 // instance is a plugin that answered its manifest.

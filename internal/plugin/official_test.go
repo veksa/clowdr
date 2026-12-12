@@ -49,6 +49,16 @@ func TestOfficialTag(t *testing.T) {
 	if got := (&Host{Version: "stand-dev", BinDir: dir}).officialTag("nope"); got != "stand-dev" {
 		t.Errorf("no binary: %s", got)
 	}
+	// a binary built again gets a new tag from the same host; the hash is kept meanwhile
+	h := &Host{Version: "stand-dev", BinDir: dir}
+	first := h.officialTag("telegram")
+	if again := h.officialTag("telegram"); again != first || len(h.sums) != 1 {
+		t.Fatalf("again: %s, %d kept", again, len(h.sums))
+	}
+	os.WriteFile(filepath.Join(dir, binaryName("telegram")), []byte("another build"), 0o755)
+	if got := h.officialTag("telegram"); got == first || !strings.HasPrefix(got, "stand-dev-") {
+		t.Fatalf("after a rebuild: %s", got)
+	}
 }
 
 func notifications(p *fakePlugin) []pluginsdk.Notification {

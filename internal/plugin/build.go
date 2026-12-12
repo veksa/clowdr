@@ -80,10 +80,43 @@ func (h *Host) officialTag(name string) string {
 	if v == "" {
 		v = "dev"
 	}
-	if sum, err := fileSum(filepath.Join(h.binDir(), binaryName(name))); err == nil {
+	if sum, ok := h.binarySum(filepath.Join(h.binDir(), binaryName(name))); ok {
 		v += "-" + sum[:12]
 	}
 	return v
+}
+
+// binarySum is the hash of the binary at path, hashed again only when the file changed: every
+// plugin ls and platform status asks for each official plugin's tag.
+func (h *Host) binarySum(path string) (string, bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", false
+	}
+	h.sumsMu.Lock()
+	c, ok := h.sums[path]
+	h.sumsMu.Unlock()
+	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
+		return c.sum, true
+	}
+	sum, err := fileSum(path)
+	if err != nil {
+		return "", false
+	}
+	h.sumsMu.Lock()
+	if h.sums == nil {
+		h.sums = map[string]binSum{}
+	}
+	h.sums[path] = binSum{size: fi.Size(), mod: fi.ModTime(), sum: sum}
+	h.sumsMu.Unlock()
+	return sum, true
+}
+
+// binSum is the hash of a binary as it was when hashed.
+type binSum struct {
+	size int64
+	mod  time.Time
+	sum  string
 }
 
 // official is the name of the official plugin image ref is of, if it is one.
