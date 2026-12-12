@@ -60,7 +60,16 @@ func TestExternalCommandGetsTheTarget(t *testing.T) {
 
 func TestPlainTextDropsTerminalControls(t *testing.T) {
 	in := "ok\x1b]52;c;ZXZpbA==\x07 done\x1b[2J\u009b1m\n\tnext\r\n"
-	if got := plainText(in); got != "ok]52;c;ZXZpbA== done[2J1m\n\tnext\r\n" {
+	if got := plainText(in); got != "ok]52;c;ZXZpbA== done[2J1m\n\tnext\n" {
 		t.Fatalf("%q", got)
+	}
+	// a carriage return writes over what came before; bidi controls show text in another order
+	if got := plainText("all fine\rhidden \u202egnp.exe\u2066x\u2069"); got != "all finehidden gnp.exex" {
+		t.Fatalf("%q", got)
+	}
+	var out strings.Builder
+	w := plainWriter{&out}
+	if n, err := w.Write([]byte("a\x1b[2Jb")); n != 6 || err != nil || out.String() != "a[2Jb" {
+		t.Fatalf("writer: %d %v %q", n, err, out.String())
 	}
 }

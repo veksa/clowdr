@@ -95,7 +95,7 @@ func Execute(version string) int {
 		if errors.As(err, &code) {
 			return int(code)
 		}
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", plainText(err.Error())) // a plugin may have written it
 		return 1
 	}
 	return 0
@@ -218,5 +218,5 @@ func (a *app) table(header ...string) *tabwriter.Writer {
 }
 
 func (a *app) progress(ev api.Event) {
-	fmt.Fprintf(a.err, "  %s\n", ev.Message)
+	fmt.Fprintf(a.err, "  %s\n", plainText(ev.Message)) // a plugin's deploy hook writes some
 }

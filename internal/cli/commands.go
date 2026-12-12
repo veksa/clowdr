@@ -1152,9 +1152,9 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 	}
 	for _, p := range st.PluginProblems {
 		if p.Project != "" {
-			fmt.Fprintf(a.out, "! plugin %s, project %s: %s\n", p.Plugin, p.Project, p.Text)
+			fmt.Fprintf(a.out, "! plugin %s, project %s: %s\n", p.Plugin, plainText(p.Project), plainText(p.Text))
 		} else {
-			fmt.Fprintf(a.out, "! plugin %s: %s\n", p.Plugin, p.Text)
+			fmt.Fprintf(a.out, "! plugin %s: %s\n", p.Plugin, plainText(p.Text))
 		}
 	}
 	for _, name := range st.Missing {

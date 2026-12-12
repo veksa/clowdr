@@ -167,9 +167,29 @@ func (a *app) runExternal(ctx context.Context, root *cobra.Command, bin string, 
 // not move the cursor, rewrite the terminal's title or clipboard, or hide a line it wrote.
 func plainText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' || r == '\r' || !unicode.IsControl(r) {
+		if r == '\n' || r == '\t' {
 			return r
 		}
-		return -1
+		// control characters steer the terminal (escape sequences, a carriage return that writes
+		// over a line); bidi controls show text in another order than it is
+		if unicode.IsControl(r) || bidi(r) {
+			return -1
+		}
+		return r
 	}, s)
+}
+
+func bidi(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
+}
+
+// plainWriter writes to w what plainText leaves of each write; a sequence split between two
+// writes loses its escape character, which is what makes it act.
+type plainWriter struct{ w io.Writer }
+
+func (p plainWriter) Write(b []byte) (int, error) {
+	if _, err := io.WriteString(p.w, plainText(string(b))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }

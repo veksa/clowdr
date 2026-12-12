@@ -367,7 +367,7 @@ func (a *app) pluginLogsCmd() *cobra.Command {
 				return err
 			}
 			defer rc.Close()
-			_, err = io.Copy(a.out, rc)
+			_, err = io.Copy(plainWriter{a.out}, rc)
 			return err
 		},
 	}
