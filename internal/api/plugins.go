@@ -261,11 +261,7 @@ func (s *Server) pluginLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	rc, err := s.Plugins.Logs(r.Context(), r.PathValue("name"), q.Get("follow") == "1", tail)
 	if err != nil {
-		status := 500
-		if errors.Is(err, store.ErrNotFound) || errors.Is(err, runtime.ErrNotFound) {
-			status = 404
-		}
-		writeErr(w, status, err.Error())
+		writeErr(w, statusOr(err, http.StatusInternalServerError), err.Error())
 		return
 	}
 	defer rc.Close()

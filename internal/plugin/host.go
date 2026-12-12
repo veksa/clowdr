@@ -221,7 +221,9 @@ func (h *Host) install(ctx context.Context, p store.Plugin) (pluginsdk.Manifest,
 		return pluginsdk.Manifest{}, err
 	}
 	back := func(err error) (pluginsdk.Manifest, error) {
-		h.remove(ctx, p.Name)
+		if rerr := h.remove(ctx, p.Name); rerr != nil {
+			h.log().Error("plugin: the new version's container is still there", "plugin", p.Name, "err", rerr)
+		}
 		if oldErr == nil {
 			if _, rerr := h.start(ctx, old); rerr != nil {
 				h.log().Error("plugin: the previous version did not start again either", "plugin", p.Name, "err", rerr)

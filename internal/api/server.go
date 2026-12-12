@@ -221,12 +221,14 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, Error{Error: msg})
 }
 
-func errStatus(err error) int {
-	switch {
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, runtime.ErrNotFound):
+func errStatus(err error) int { return statusOr(err, http.StatusBadRequest) }
+
+// statusOr is 404 for something that is not there, other for any other error.
+func statusOr(err error, other int) int {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, runtime.ErrNotFound) {
 		return http.StatusNotFound
 	}
-	return http.StatusBadRequest
+	return other
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool { return pluginsdk.ReadJSON(w, r, v) }
