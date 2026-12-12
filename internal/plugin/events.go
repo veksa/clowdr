@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
@@ -71,6 +73,10 @@ func (h *Host) Notify(n pluginsdk.Notification) {
 		}
 	}
 	h.mu.Unlock()
+	if len(names) == 0 {
+		h.hold(n)
+		return
+	}
 	for _, name := range names {
 		select {
 		case h.inFlight <- struct{}{}:
@@ -82,6 +88,26 @@ func (h *Host) Notify(n pluginsdk.Notification) {
 			h.log().Warn("notification dropped: too many on their way", "plugin", name, "source", n.Source, "kind", n.Kind)
 		}
 	}
+}
+
+// waitingMax bounds the notifications held for a deliverer that is not up yet.
+const waitingMax = 32
+
+// hold keeps n for a plugin granted notify:deliver that is installed but not up; with none, n
+// goes nowhere, and the log says so.
+func (h *Host) hold(n pluginsdk.Notification) {
+	ps, _ := h.Store.Plugins()
+	if !slices.ContainsFunc(ps, func(p store.Plugin) bool { return hasGrant(p.Grants, pluginsdk.CapNotifyDeliver) }) {
+		h.log().Info("notification not delivered: no plugin delivers notifications", "source", n.Source, "kind", n.Kind, "project", n.Project)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.waiting) >= waitingMax {
+		h.log().Warn("notification dropped: too many wait for a plugin to deliver them", "source", n.Source, "kind", n.Kind)
+		return
+	}
+	h.waiting = append(h.waiting, n)
 }
 
 // Deliverers are the running plugins that deliver notifications.

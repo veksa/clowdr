@@ -392,3 +392,23 @@ func TestUpgradeWithClowdrdFollowsTheImagesMemory(t *testing.T) {
 		t.Fatalf("memory %d reserve %d", p.Memory, p.Reserve)
 	}
 }
+
+// TestNotificationsWaitForTheirDeliverer: an alert that comes while the plugin that delivers it
+// is not up (clowdrd starting, the plugin restarting) reaches it once it is.
+func TestNotificationsWaitForTheirDeliverer(t *testing.T) {
+	h, d, _ := newHost(t)
+	h.Version = "0.10.0"
+	tg := d.officialImage("telegram", "0.10.0", deliverManifest)
+	ctx := context.Background()
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	delete(h.running, "telegram")
+	h.mu.Unlock()
+	h.Notify(pluginsdk.Notification{Source: pluginsdk.SourceServer, Kind: "disk", Text: "disk 91% full"})
+	if _, err := h.Restart(ctx, "telegram"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(notifications(tg)) == 1 })
+}

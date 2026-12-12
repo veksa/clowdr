@@ -125,6 +125,9 @@ type Host struct {
 	// hourly round does not try it again (each try stops the plugin), a restart of clowdrd or
 	// clowctl plugin upgrade does.
 	failedTag map[string]string
+	// waiting are notifications that came while the plugins that deliver them were not up yet
+	// (clowdrd starting, one restarting): the first that comes up gets them.
+	waiting []pluginsdk.Notification
 	// inFlight holds a place for each notification on its way.
 	inFlight chan struct{}
 	// Domain is the server's domain, for pluginsdk.EnvDomain.
@@ -357,7 +360,14 @@ func (h *Host) connect(ctx context.Context, name string, grants []string) (plugi
 				h.running = map[string]*instance{}
 			}
 			h.running[name] = in
+			var waiting []pluginsdk.Notification
+			if has(m, pluginsdk.CapNotifyDeliver) {
+				waiting, h.waiting = h.waiting, nil
+			}
 			h.mu.Unlock()
+			for _, n := range waiting {
+				h.Notify(n)
+			}
 			return m, nil
 		}
 		last = err
