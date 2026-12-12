@@ -623,21 +623,54 @@ func hasGrant(grants []string, c string) bool {
 	return false
 }
 
+// ErrOwnData is a plugin volume that holds data the plugin wrote itself, which Seed does not
+// overwrite.
+var ErrOwnData = errors.New("the plugin has data of its own")
+
+// seededFile marks a volume Seed filled: filled once, it is the plugin's from then on.
+// seedingFile marks one it began to fill: what is there is its own, from a try that failed.
+const (
+	seededFile  = ".clowdr-seeded"
+	seedingFile = ".clowdr-seeding"
+)
+
 // Seed fills the data volume of plugin name from outside it (a migration of data clowdrd kept
 // before the plugin existed): fn gets the volume's folder on the host, and what it leaves there
 // is given to uid:gid, the user the plugin's image runs as. A running plugin is stopped first;
-// the caller installs or restarts it after.
-func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir string) error) error {
+// the caller installs or restarts it after. It fills a volume once: one it filled before is left
+// as the plugin has it since (seeded false), and one with data the plugin wrote without it is
+// ErrOwnData.
+func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir string) error) (seeded bool, err error) {
 	labels := map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: RolePlugin, runtime.LabelPlugin: name}
 	if err := h.Docker.VolumeEnsure(ctx, VolumeName(name), labels); err != nil {
-		return err
+		return false, err
 	}
 	v, err := h.Docker.VolumeInspect(ctx, VolumeName(name))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if v.Mountpoint == "" {
-		return fmt.Errorf("volume %s has no folder on this host", VolumeName(name))
+		return false, fmt.Errorf("volume %s has no folder on this host", VolumeName(name))
+	}
+	es, err := os.ReadDir(v.Mountpoint)
+	if err != nil {
+		return false, err
+	}
+	names := make([]string, 0, len(es))
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	switch {
+	case slices.Contains(names, seededFile):
+		return false, nil
+	case slices.Contains(names, seedingFile):
+		for _, n := range names { // a try that failed halfway: its own files, links among them
+			if err := os.RemoveAll(filepath.Join(v.Mountpoint, n)); err != nil {
+				return false, err
+			}
+		}
+	case len(names) > 0:
+		return false, fmt.Errorf("%w in volume %s", ErrOwnData, VolumeName(name))
 	}
 	h.mu.Lock()
 	delete(h.running, name)
@@ -645,25 +678,20 @@ func (h *Host) Seed(ctx context.Context, name string, uid, gid int, fn func(dir 
 	if _, err := h.Docker.ContainerInspect(ctx, ContainerName(name)); err == nil {
 		h.Docker.ContainerStop(ctx, ContainerName(name), stopGrace)
 	}
-	if err := h.dropLinks(v.Mountpoint); err != nil {
-		return err
+	seeding := filepath.Join(v.Mountpoint, seedingFile)
+	if err := os.WriteFile(seeding, nil, 0o644); err != nil {
+		return false, err
 	}
 	if err := fn(v.Mountpoint); err != nil {
-		return err
+		return false, err
 	}
-	return giveAway(v.Mountpoint, uid, gid)
-}
-
-// dropLinks removes the symbolic links in a plugin's volume before clowdrd writes to it as root:
-// one the plugin left would send a write outside. The data Seed is for has none of its own.
-func (h *Host) dropLinks(dir string) error {
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink == 0 {
-			return err
-		}
-		h.log().Warn("plugin volume: a link removed before a move", "path", path)
-		return os.Remove(path)
-	})
+	if err := giveAway(v.Mountpoint, uid, gid); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(filepath.Join(v.Mountpoint, seededFile), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+		return false, err
+	}
+	return true, os.Remove(seeding)
 }
 
 // giveAway gives what is in dir to uid:gid. A file with other hard links (one clowdrd's own

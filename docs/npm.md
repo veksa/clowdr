@@ -246,7 +246,7 @@ not reach, which costs their size on disk once), and the plugin is installed wit
   the plugin only, and what 0.9.x stores after a rollback is not moved again.
 - clowdrd downloads the plugin from its release on github.com on that start. If the move fails,
   the registry is not served, `clowctl platform status` says why, and the next start of clowdrd
-  tries again.
+  tries again. The data goes only into an empty volume: a plugin installed by hand before the move (with data of its own by then) is not overwritten, and `platform status` says so; `clowctl plugin rm npm --purge` and a restart of clowdrd move the older data in instead.
 - `clowctl npm` of 0.10.0 talks to either; `clowctl npm` of 0.9.x needs a 0.9.x server.
 - After the upgrade, `/var/lib/clowdr/npm` and the `npm_*` buckets of clowdrd's `state.db` are
   only what a rollback needs; nothing deletes them.

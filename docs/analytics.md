@@ -51,7 +51,7 @@ rollups hard-linked (no copy on one file system), and the plugin reads the strea
 start, so no record goes unindexed. The move runs once; clowdrd leaves its own copy under
 `/var/lib/clowdr/analytics` untouched, so a rollback to 0.9.x still answers with what it had, and
 what either side indexes after the move stays on that side. If the move fails, analytics is not
-served, `clowctl platform status` says why, and the next start of clowdrd tries again.
+served, `clowctl platform status` says why, and the next start of clowdrd tries again. The data goes only into an empty volume: a plugin installed by hand before the move (with data of its own by then) is not overwritten, and `platform status` says so; `clowctl plugin rm analytics --purge` and a restart of clowdrd move the older data in instead.
 `clowctl analytics` of 0.10.0 talks to a server of either kind.
 
 ## Records

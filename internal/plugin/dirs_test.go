@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -81,29 +82,51 @@ func TestDialRefusesALink(t *testing.T) {
 	c.Close()
 }
 
-// TestSeedDoesNotWriteThroughALink: a link a plugin left in its volume is gone before clowdrd
-// writes the moved data there as root.
-func TestSeedDoesNotWriteThroughALink(t *testing.T) {
+// TestSeedFillsAVolumeOnce: an empty volume is filled; one filled before is the plugin's and
+// left alone; one with the plugin's own data is refused; what a try that failed halfway left
+// (a link among it) is cleared, never written through.
+func TestSeedFillsAVolumeOnce(t *testing.T) {
 	h, d, _ := newHost(t)
 	d.VolumeRoot = t.TempDir()
-	outside := t.TempDir()
 	vol := filepath.Join(d.VolumeRoot, VolumeName("npm"))
-	os.MkdirAll(vol, 0o755)
-	os.Symlink(outside, filepath.Join(vol, "npm"))
-	err := h.Seed(context.Background(), "npm", 65534, 65534, func(dir string) error {
+	write := func(dir string) error {
 		if err := os.MkdirAll(filepath.Join(dir, "npm"), 0o755); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "npm", "a.tgz"), []byte("x"), 0o644)
-	})
-	if err != nil {
-		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if seeded, err := h.Seed(ctx, "npm", 65534, 65534, write); err != nil || !seeded {
+		t.Fatalf("an empty volume: %v %v", seeded, err)
+	}
+	os.WriteFile(filepath.Join(vol, "npm", "b.tgz"), []byte("published since"), 0o644)
+	if seeded, err := h.Seed(ctx, "npm", 65534, 65534, write); err != nil || seeded {
+		t.Fatalf("a volume filled before: %v %v", seeded, err)
+	}
+	if _, err := os.Stat(filepath.Join(vol, "npm", "b.tgz")); err != nil {
+		t.Fatal("what the plugin wrote since is gone")
+	}
+
+	other := filepath.Join(d.VolumeRoot, VolumeName("analytics"))
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "state.db"), []byte("its own"), 0o644)
+	if _, err := h.Seed(ctx, "analytics", 65534, 65534, write); !errors.Is(err, ErrOwnData) {
+		t.Fatalf("a volume with the plugin's own data: %v", err)
+	}
+
+	outside := t.TempDir()
+	third := filepath.Join(d.VolumeRoot, VolumeName("third"))
+	os.MkdirAll(third, 0o755)
+	os.WriteFile(filepath.Join(third, seedingFile), nil, 0o644)
+	os.Symlink(outside, filepath.Join(third, "npm"))
+	if seeded, err := h.Seed(ctx, "third", 65534, 65534, write); err != nil || !seeded {
+		t.Fatalf("after a failed try: %v %v", seeded, err)
 	}
 	if es, _ := os.ReadDir(outside); len(es) != 0 {
 		t.Fatalf("written outside the volume: %v", es)
 	}
-	if _, err := os.Stat(filepath.Join(vol, "npm", "a.tgz")); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(third, seedingFile)); err == nil {
+		t.Fatal("still marked as being filled")
 	}
 }
 

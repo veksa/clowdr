@@ -90,22 +90,6 @@ func TestSeedNPM(t *testing.T) {
 	}
 	check()
 
-	// a second move keeps the plugin's state of before aside
-	if err := seedNPM(st, root, vol); err != nil {
-		t.Fatal(err)
-	}
-	check()
-	entries, _ := os.ReadDir(vol)
-	aside := 0
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "state.db.before-") {
-			aside++
-		}
-	}
-	if aside != 1 {
-		t.Fatalf("%d states kept aside: %v", aside, entries)
-	}
-
 	if err := st.MarkMoved("npm", digest); err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +107,6 @@ func TestSeedAnalytics(t *testing.T) {
 	os.MkdirAll(days, 0o755)
 	os.WriteFile(filepath.Join(from, "shop", "state.db"), []byte("state"), 0o600)
 	os.WriteFile(filepath.Join(days, "2026-12-01.roll.zst"), []byte("rollup"), 0o640)
-	os.MkdirAll(to, 0o755)
-	os.WriteFile(filepath.Join(to, "left-over"), []byte("x"), 0o640)
 	started := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	if err := seedAnalytics(from, to, started); err != nil {
 		t.Fatal(err)
@@ -142,9 +124,6 @@ func TestSeedAnalytics(t *testing.T) {
 	}
 	if !same("shop/days/2026-12-01.roll.zst") {
 		t.Error("a rollup was copied, not linked")
-	}
-	if _, err := os.Stat(filepath.Join(to, "left-over")); err == nil {
-		t.Error("what a failed move left stayed")
 	}
 	b, _ := os.ReadFile(filepath.Join(to, analytics.FollowedFile))
 	if strings.TrimSpace(string(b)) != "2026-12-11T09:59:00Z" {

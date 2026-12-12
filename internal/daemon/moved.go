@@ -92,12 +92,19 @@ func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.
 		return err
 	}
 	log.Info("moving data of an older clowdrd into its plugin", "plugin", m.plugin)
-	if err := plugins.Seed(ctx, m.plugin, pluginUser, pluginUser, m.seed); err != nil {
+	seeded, err := plugins.Seed(ctx, m.plugin, pluginUser, pluginUser, m.seed)
+	if errors.Is(err, plugin.ErrOwnData) {
+		return fmt.Errorf("%w: it ran before the data moved and was not overwritten; to serve the older data instead, clowctl plugin rm %s --purge and restart clowdrd", err, m.plugin)
+	}
+	if err != nil {
 		return err
 	}
 	if _, err := st.Plugin(m.plugin); err == nil {
-		if _, err := plugins.Restart(ctx, m.plugin); err != nil {
-			return fmt.Errorf("restart the %s plugin: %w", m.plugin, err)
+		// one filled at an earlier start has served it since: nothing to restart for
+		if seeded {
+			if _, err := plugins.Restart(ctx, m.plugin); err != nil {
+				return fmt.Errorf("restart the %s plugin: %w", m.plugin, err)
+			}
 		}
 	} else {
 		c, ok := plat.DeclaredPlugins()[m.plugin]
@@ -123,9 +130,6 @@ func moveToPlugin(ctx context.Context, st *store.Store, m move, plugins *plugin.
 // plugin's manager: every project's state.db copied, its rollups linked. The plugin reads the
 // streams back from started on, when this clowdrd began to collect records nobody indexed.
 func seedAnalytics(from, to string, started time.Time) error {
-	if err := os.RemoveAll(to); err != nil { // a move that failed halfway
-		return err
-	}
 	if err := linkTree(from, to, func(path string) bool { return filepath.Base(path) == "state.db" }); err != nil {
 		return err
 	}
@@ -133,17 +137,10 @@ func seedAnalytics(from, to string, started time.Time) error {
 	return os.WriteFile(filepath.Join(to, analytics.FollowedFile), []byte(t), 0o640)
 }
 
-// seedNPM writes the registry of st and stateDir into dir, the npm plugin's volume: a state
-// there from before is kept aside.
+// seedNPM writes the registry of st and stateDir into dir, the npm plugin's volume.
 func seedNPM(st *store.Store, stateDir, dir string) error {
 	db := filepath.Join(dir, "state.db")
-	if _, err := os.Stat(db); err == nil {
-		if err := os.Rename(db, db+".before-"+time.Now().UTC().Format("20060102T150405")); err != nil {
-			return err
-		}
-	}
 	tmp := db + ".moving"
-	os.Remove(tmp)
 	if err := st.ExportNPM(tmp); err != nil {
 		return fmt.Errorf("copy the registry's state: %w", err)
 	}
