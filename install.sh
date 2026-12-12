@@ -153,6 +153,21 @@ while [ ! -s /var/lib/clowdr/admin-token ]; do
 	sleep 1
 done
 TOKEN="$(cat /var/lib/clowdr/admin-token)"
+# On an update the token is already there: wait for the API itself, which answers only after
+# clowdrd has moved data into plugins and built their images (several seconds, longer for a big archive).
+# Its local address is listen in platform.yml; a wildcard host is reached on loopback.
+LISTEN="$(sed -n 's/^listen:[[:space:]]*\([^[:space:]#]*\).*/\1/p' /etc/clowdr/platform.yml | tr -d "\"'")"
+LISTEN="${LISTEN:-127.0.0.1:7070}"
+case "$LISTEN" in 0.0.0.0:* | :*) LISTEN="127.0.0.1:${LISTEN##*:}" ;; "[::]:"*) LISTEN="[::1]:${LISTEN##*:}" ;; esac
+i=0
+until curl -fsS -o /dev/null --max-time 5 -H "Authorization: Bearer $TOKEN" "http://$LISTEN/v1/version" 2>/dev/null; do
+	i=$((i + 1))
+	if [ $i -gt 300 ]; then
+		journalctl -u clowdrd -n 30 --no-pager >&2 || true
+		die "clowdrd does not answer on $LISTEN"
+	fi
+	sleep 1
+done
 
 if [ -n "$DOMAIN" ]; then
 	SERVER="https://deploy.$DOMAIN"

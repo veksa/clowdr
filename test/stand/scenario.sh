@@ -95,7 +95,8 @@ install_and_wait() {
 	local want=$1
 	shift
 	sh "$SRC/install.sh" --domain "$BASE" "$@" >/dev/null
-	within 60 is_version "$want" || fail "the server is not $want"
+	# install.sh returns only once the API answers: no waiting here, so an early return fails
+	is_version "$want" || fail "install.sh returned before the server answered as $want"
 }
 publish_version() { # publish_version VERSION: with clowctl npm publish from $W/pkg
 	(cd "$W/pkg" && jq --arg v "$1" '.version = $v' package.json >p.json && mv p.json package.json && clowctl --context stand npm publish)
