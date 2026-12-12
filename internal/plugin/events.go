@@ -96,6 +96,15 @@ func (h *Host) hold(n pluginsdk.Notification) {
 		return
 	}
 	h.mu.Lock()
+	for name, in := range h.running {
+		if delivers(name, in) {
+			// one came up since Notify looked, and took what was waiting already: this one
+			// goes to it as well
+			h.mu.Unlock()
+			h.Notify(n)
+			return
+		}
+	}
 	defer h.mu.Unlock()
 	if len(h.waiting) >= waitingMax {
 		h.log().Warn("notification dropped: too many wait for a plugin to deliver them", "source", n.Source, "kind", n.Kind)
