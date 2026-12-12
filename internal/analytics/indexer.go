@@ -187,6 +187,7 @@ type indexer struct {
 	sync    chan chan struct{}
 	dropped int64     // records the queue had no room for (indexed later from the stream)
 	catchUp time.Time // receive time of the first record not queued; zero when none
+	reading time.Time // the catchUp a catch-up reads back from now; zero when none
 	done    chan struct{}
 }
 
@@ -268,8 +269,13 @@ func (p *Project) catchUp() {
 		p.mu.Unlock()
 		return
 	}
-	p.idx.catchUp = time.Time{}
+	p.idx.catchUp, p.idx.reading = time.Time{}, since
 	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.idx.reading = time.Time{}
+		p.mu.Unlock()
+	}()
 	recs, err := p.readRecords(since.Add(-time.Second), time.Time{}, nil)
 	if err == nil {
 		p.indexMu.Lock()

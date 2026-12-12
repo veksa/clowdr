@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -239,6 +241,25 @@ func (m *Manager) Missed(project string, t time.Time) {
 		p.idx.catchUp = t
 	}
 	p.mu.Unlock()
+}
+
+// Unindexed is the receive time of the first record of any project the manager knows of but has
+// not indexed yet, as it was not queued; zero when there is none.
+func (m *Manager) Unindexed() time.Time {
+	m.mu.Lock()
+	ps := slices.Collect(maps.Values(m.projects))
+	m.mu.Unlock()
+	var first time.Time
+	for _, p := range ps {
+		p.mu.Lock()
+		for _, t := range []time.Time{p.idx.catchUp, p.idx.reading} {
+			if !t.IsZero() && (first.IsZero() || t.Before(first)) {
+				first = t
+			}
+		}
+		p.mu.Unlock()
+	}
+	return first
 }
 
 // RenameProject moves a project's analytics to its new name (clowctl project rename).

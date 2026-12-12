@@ -128,8 +128,13 @@ func (h *HostLogs) Follow(ctx context.Context, m *Manager) {
 				case <-fctx.Done():
 					return
 				case <-t.C:
-					// what came before a minute ago is in the manager or marked missed
-					saveFollowed(path, time.Now().Add(-time.Minute), h.Log)
+					// what came before a minute ago is in the manager, or marked missed and not
+					// indexed yet: a restart reads it back from the first of those
+					t := time.Now().Add(-time.Minute)
+					if u := m.Unindexed(); !u.IsZero() && u.Before(t) {
+						t = u
+					}
+					saveFollowed(path, t, h.Log)
 				}
 			}
 		}()

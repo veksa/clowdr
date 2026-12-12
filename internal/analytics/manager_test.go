@@ -849,3 +849,23 @@ func TestManagerProjectsAndRename(t *testing.T) {
 	}
 	e.m.RemoveProject("ghost") // nothing to remove: no error
 }
+
+// TestUnindexedIsTheFirstRecordNotIndexed: records marked missed keep the followed time before
+// them until a catch-up indexed them, so a restart in between reads them back.
+func TestUnindexedIsTheFirstRecordNotIndexed(t *testing.T) {
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	e := newEnv(t, now)
+	p := e.project()
+	if u := e.m.Unindexed(); !u.IsZero() {
+		t.Fatalf("nothing missed: %v", u)
+	}
+	e.m.Missed("shop", now.Add(-time.Hour))
+	e.m.Missed("shop", now.Add(-time.Minute))
+	if u := e.m.Unindexed(); !u.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("unindexed %v", u)
+	}
+	p.catchUp()
+	if u := e.m.Unindexed(); !u.IsZero() {
+		t.Fatalf("after the catch-up: %v", u)
+	}
+}
