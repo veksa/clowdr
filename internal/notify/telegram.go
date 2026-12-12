@@ -1,12 +1,11 @@
-// Package notify sends Telegram messages for analytics (digests, installs). The server's alerts
-// go through the official telegram plugin (plugins/telegram).
+// Package notify sends Telegram messages: the telegram plugin's (the server's alerts and other
+// plugins' notifications) and the analytics plugin's own (digests, installs).
 package notify
 
 import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,7 +19,6 @@ type Telegram struct {
 	API string
 	// ParseMode is Telegram's parse_mode ("HTML"); empty sends plain text.
 	ParseMode string
-	Log       *slog.Logger
 
 	hc http.Client
 }

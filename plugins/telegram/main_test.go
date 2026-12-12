@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/veksa/clowdr/internal/notify"
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
@@ -44,7 +45,7 @@ func TestAlertReachesTheChat(t *testing.T) {
 	if len(got) != 2 || got[0] != "🔥 shop/api: exited with 1\n\npanic: boom" || got[1] != "📣 shop: Daily report\n\n12 signups" {
 		t.Fatalf("%q", got)
 	}
-	s.chat = "7" // telegram refuses: clowdrd tries again
+	s.tg.ChatID = "7" // telegram refuses: clowdrd tries again
 	if ps := s.status(context.Background()); ps != nil {
 		t.Fatalf("problems before a failure: %v", ps)
 	}
@@ -55,7 +56,7 @@ func TestAlertReachesTheChat(t *testing.T) {
 	if ps := s.status(context.Background()); len(ps) != 1 || !strings.Contains(ps[0].Text, "did not reach the Telegram chat") || strings.Contains(ps[0].Text, "T0K") {
 		t.Fatalf("problems after a failure: %v", ps)
 	}
-	s.chat = "42"
+	s.tg.ChatID = "42"
 	if c := post(`{"kind":"notify","notify":{"project":"shop","source":"reports","kind":"digest","severity":"info","text":"back"}}`); c != 204 {
 		t.Fatal(c)
 	}
@@ -72,7 +73,7 @@ func TestNeedsTokenAndChat(t *testing.T) {
 	if _, err := fromEnv(env{"TELEGRAM_TOKEN": "x"}.get); err == nil {
 		t.Fatal("started without a chat")
 	}
-	if err := (&sender{api: "http://[::1", token: "secret", chat: "1", hc: http.DefaultClient}).send(context.Background(), "x"); err == nil || strings.Contains(err.Error(), "secret") {
+	if err := (&notify.Telegram{API: "http://[::1", Token: "secret", ChatID: "1"}).Deliver(context.Background(), "x"); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatal("the token leaked into an error:", err)
 	}
 }

@@ -140,7 +140,7 @@ func (m *Manager) sender(token, chat string) Sender {
 	if m.Telegram != nil {
 		return m.Telegram(token, chat)
 	}
-	return &notify.Telegram{Token: token, ChatID: chat, ParseMode: "HTML", Log: m.log()}
+	return &notify.Telegram{Token: token, ChatID: chat, ParseMode: "HTML"}
 }
 
 // Project opens (or returns) the analytics of a project.
