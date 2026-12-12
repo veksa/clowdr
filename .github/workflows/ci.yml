@@ -100,13 +100,14 @@ jobs:
         with:
           go-version-file: go.mod
       - run: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=e2e" -o clowdrd ./cmd/clowdr
-      - run: sudo CLOWDR_BINARY="$PWD/clowdrd" test/e2e/run.sh
+      - run: test/e2e/build-plugins.sh plugin-bin
+      - run: sudo CLOWDR_BINARY="$PWD/clowdrd" CLOWDR_PLUGINS="$PWD/plugin-bin" test/e2e/run.sh
       # The registry against docker's containerd content store (root-only socket).
       - run: |
           go test -c -o registry.test ./internal/registry
           sudo CLOWDR_CONTAINERD=/run/containerd/containerd.sock ./registry.test -test.run Containerd -test.v
 
-  # The npm registry on a real host: a domain with a Pebble certificate, real npm and yarn 4
+  # The npm registry (the npm plugin) on a real host: a domain with a Pebble certificate, real npm and yarn 4
   # through nginx and TLS, the access matrix, no token in the logs (test/e2e/npm.sh).
   e2e-npm:
     runs-on: ubuntu-24.04
@@ -122,7 +123,8 @@ jobs:
       # Node 25+ no longer ships corepack, which yarn 4 comes through.
       - run: npm install -g corepack && corepack enable
       - run: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=e2e" -o clowdrd ./cmd/clowdr
-      - run: sudo env "PATH=$PATH" CLOWDR_BINARY="$PWD/clowdrd" test/e2e/npm.sh
+      - run: test/e2e/build-plugins.sh plugin-bin
+      - run: sudo env "PATH=$PATH" CLOWDR_BINARY="$PWD/clowdrd" CLOWDR_PLUGINS="$PWD/plugin-bin" test/e2e/npm.sh
 
   # The release build, without publishing or signing: a broken .goreleaser.yaml shows up here,
   # not when a tag is pushed.

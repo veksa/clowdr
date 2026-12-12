@@ -2,6 +2,8 @@
 # clowdr server install: curl -fsSL https://github.com/veksa/clowdr/releases/latest/download/install.sh | sh
 # Options (sh -s -- ...): --domain example.com  --version v0.1.0
 #   --binary ./clowdrd   install a local build instead of downloading a release
+#   --plugins ./dir      with --binary: the official plugins of that build, files
+#                        clowdr-plugin-<name>_linux_<arch> (a release's clowdrd downloads its own)
 set -eu
 
 # Everything runs from main, called on the last line: a download cut short by curl | sh runs nothing.
@@ -13,6 +15,7 @@ RELEASE_KEY="${CLOWDR_RELEASE_KEY:-trLPx8MgJq3bXtfnnh2STD05iZqqL8msJ8UFlUJBbDU=}
 VERSION="latest"
 DOMAIN=""
 BINARY=""
+PLUGINS=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -22,6 +25,8 @@ while [ $# -gt 0 ]; do
 	--version=*) VERSION="${1#*=}"; shift ;;
 	--binary) BINARY="$2"; shift 2 ;;
 	--binary=*) BINARY="${1#*=}"; shift ;;
+	--plugins) PLUGINS="$2"; shift 2 ;;
+	--plugins=*) PLUGINS="${1#*=}"; shift ;;
 	*) echo "unknown option $1" >&2; exit 2 ;;
 	esac
 done
@@ -83,6 +88,17 @@ else
 fi
 
 install -m 0755 "$TMP/clowdrd" /usr/local/bin/clowdrd
+if [ -n "$PLUGINS" ]; then
+	[ -n "$BINARY" ] || die "--plugins goes with --binary: a release's clowdrd downloads its plugins"
+	mkdir -p /usr/local/lib/clowdr/plugins
+	found=""
+	for f in "$PLUGINS"/clowdr-plugin-*_linux_"$ARCH"; do
+		[ -f "$f" ] || continue
+		install -m 0755 "$f" "/usr/local/lib/clowdr/plugins/$(basename "$f")"
+		found=1
+	done
+	[ -n "$found" ] || die "no clowdr-plugin-*_linux_$ARCH in $PLUGINS"
+fi
 ln -sf /usr/local/bin/clowdrd /usr/local/bin/clowctl
 
 mkdir -p /etc/clowdr

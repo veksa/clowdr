@@ -285,14 +285,19 @@ stopped first and started again if the new one fails.
 go test ./...
 go build -o bin/clowctl ./cmd/clowdr
 GOOS=linux go build -o bin/linux/clowdrd ./cmd/clowdr
+test/e2e/build-plugins.sh bin/linux/plugins     # the official plugins of this build
+sudo sh install.sh --binary bin/linux/clowdrd --plugins bin/linux/plugins
 ```
+
+A build that is not a release does not download its official plugins: it takes them from
+`/usr/local/lib/clowdr/plugins`, where `install.sh --plugins` puts them.
 
 `examples/shop` is a minimal project. `test/e2e/run.sh` deploys it on a real Linux host with
 Docker 29 (installs clowdrd system-wide, takes ports 80/443/7443): deploys under load with zero
 failed requests, a failed health check, rollback, scale, restarts, logs. CI runs it on every
 push; fuzz targets (`go test -fuzz`) run nightly.
 
-`test/e2e/npm.sh` does the same for the npm registry: install with a domain whose certificate
+`test/e2e/npm.sh` does the same for the npm registry (the npm plugin): install with a domain whose certificate
 comes from Pebble (Let's Encrypt's test CA) through clowdrd's own ACME flow, then real npm and
 yarn 4 over nginx and TLS (login, publish, re-publish, dist-tags, installs, audit, retention,
 rotation, revocation) and an access matrix with curl: no, garbage, expired, revoked, project

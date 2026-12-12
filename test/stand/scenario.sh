@@ -214,11 +214,7 @@ else
 	(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=stand-dev" -o "$W/clowdrd" ./cmd/clowdr)
 	# the official plugins, where a clowdrd that is not a release takes them from (a release's
 	# clowdrd downloads them from the release)
-	mkdir -p /usr/local/lib/clowdr/plugins
-	for p in analytics indexnow npm telegram; do
-		(cd "$SRC" && CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=stand-dev" \
-			-o "/usr/local/lib/clowdr/plugins/clowdr-plugin-${p}_linux_$(go env GOARCH)" "./plugins/$p")
-	done
+	GOFLAGS=-buildvcs=false sh "$SRC/test/e2e/build-plugins.sh" /usr/local/lib/clowdr/plugins stand-dev
 fi
 upgrade
 # the registry is the npm plugin's since 0.10.0: platform.yml's npm section installs it, from an

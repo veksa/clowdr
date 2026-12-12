@@ -143,7 +143,13 @@ install_clowdrd() {
 		BINARY="$WORK/clowdrd"
 		(cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=e2e" -o "$BINARY" ./cmd/clowdr)
 	fi
-	sh "$ROOT/install.sh" --binary "$BINARY" "$@"
+	# a build that is not a release takes its official plugins from install.sh --plugins
+	PLUGINS="${CLOWDR_PLUGINS:-}"
+	if [ -z "$PLUGINS" ]; then
+		PLUGINS="$WORK/plugins"
+		(cd "$ROOT" && sh test/e2e/build-plugins.sh "$PLUGINS")
+	fi
+	sh "$ROOT/install.sh" --binary "$BINARY" --plugins "$PLUGINS" "$@"
 	ADMIN="$(cat /var/lib/clowdr/admin-token)"
 }
 
