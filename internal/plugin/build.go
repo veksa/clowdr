@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -110,12 +111,8 @@ func (h *Host) buildOfficial(ctx context.Context, ref, name string) error {
 	if m.Name != name {
 		return fmt.Errorf("%s is plugin %q", binaryName(name), m.Name)
 	}
-	sum, err := fileSum(path)
-	if err != nil {
-		return err
-	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(imageArchive(pw, ref, m, path, sum)) }()
+	go func() { pw.CloseWithError(imageArchive(pw, ref, m, path)) }()
 	err = h.Docker.ImageLoad(ctx, pr)
 	pr.CloseWithError(err) // stops the writer when docker gave up
 	if err != nil {
@@ -242,15 +239,16 @@ func fileSum(path string) (string, error) {
 }
 
 // imageArchive writes a `docker save` archive of image ref: one layer with the binary at path
-// and /data, run as nobody, manifest m in its label.
-func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path, sum string) error {
+// and /data, run as nobody, manifest m and the binary's sha256 in its labels.
+func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path string) error {
 	// the layer is written twice: once for its digest, which the config names, then into the
 	// archive; nothing of it is kept in memory or on disk
 	h := sha256.New()
-	size, err := writeLayer(h, path)
+	size, sum, err := writeLayer(h, path)
 	if err != nil {
 		return err
 	}
+	digest := h.Sum(nil)
 	mj, _ := json.Marshal(m)
 	config, _ := json.Marshal(map[string]any{
 		"architecture": goruntime.GOARCH,
@@ -265,7 +263,7 @@ func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path, sum strin
 				"org.opencontainers.image.version": m.Version,
 			},
 		},
-		"rootfs": map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + hex.EncodeToString(h.Sum(nil))}},
+		"rootfs": map[string]any{"type": "layers", "diff_ids": []string{"sha256:" + hex.EncodeToString(digest)}},
 	})
 	manifest, _ := json.Marshal([]map[string]any{{"Config": "config.json", "RepoTags": []string{ref}, "Layers": []string{"layer.tar"}}})
 
@@ -276,9 +274,10 @@ func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path, sum strin
 	if err := tw.WriteHeader(&tar.Header{Name: "layer.tar", Mode: 0o644, Size: size, ModTime: epoch, Typeflag: tar.TypeReg}); err != nil {
 		return err
 	}
-	if n, err := writeLayer(tw, path); err != nil {
+	again := sha256.New()
+	if _, _, err := writeLayer(io.MultiWriter(tw, again), path); err != nil {
 		return err
-	} else if n != size {
+	} else if !bytes.Equal(again.Sum(nil), digest) {
 		return errors.New("the plugin's binary changed while its image was built")
 	}
 	if err := tarFile(tw, "manifest.json", manifest); err != nil {
@@ -290,34 +289,35 @@ func imageArchive(w io.Writer, ref string, m pluginsdk.Manifest, path, sum strin
 // epoch is the time of every file in the image: the same binary makes the same layer.
 var epoch = time.Unix(0, 0)
 
-// writeLayer writes the layer's tar to w and returns its size.
-func writeLayer(w io.Writer, path string) (int64, error) {
+// writeLayer writes the layer's tar to w and returns its size and the sha256 of the binary.
+func writeLayer(w io.Writer, path string) (size int64, sum string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	cw := &counter{w: w}
 	tw := tar.NewWriter(cw)
 	if err := tw.WriteHeader(&tar.Header{Name: "data/", Mode: 0o755, Uid: OfficialUser, Gid: OfficialUser, ModTime: epoch, Typeflag: tar.TypeDir}); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	if err := tw.WriteHeader(&tar.Header{Name: strings.TrimPrefix(binaryInside, "/"), Mode: 0o755, Size: fi.Size(), ModTime: epoch, Typeflag: tar.TypeReg}); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	if n, err := io.Copy(tw, f); err != nil {
-		return 0, err
+	bin := sha256.New()
+	if n, err := io.Copy(io.MultiWriter(tw, bin), f); err != nil {
+		return 0, "", err
 	} else if n != fi.Size() {
-		return 0, fmt.Errorf("%s changed while it was read", path)
+		return 0, "", fmt.Errorf("%s changed while it was read", path)
 	}
 	if err := tw.Close(); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return cw.n, nil
+	return cw.n, hex.EncodeToString(bin.Sum(nil)), nil
 }
 
 func tarFile(tw *tar.Writer, name string, b []byte) error {

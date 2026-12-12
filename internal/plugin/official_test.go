@@ -351,8 +351,9 @@ func TestImageArchiveLayer(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "plugin")
 	os.WriteFile(bin, []byte("a build"), 0o755)
 	var a, b bytes.Buffer
-	if _, err := writeLayer(&a, bin); err != nil {
-		t.Fatal(err)
+	_, sum, err := writeLayer(&a, bin)
+	if want := sha256.Sum256([]byte("a build")); err != nil || sum != hex.EncodeToString(want[:]) {
+		t.Fatalf("sum %s: %v", sum, err)
 	}
 	writeLayer(&b, bin)
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {
