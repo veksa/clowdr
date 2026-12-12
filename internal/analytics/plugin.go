@@ -101,7 +101,7 @@ func Plugin(m *Manager, version string) *pluginsdk.Plugin {
 		ReadsLogs: true, WritesLogs: true,
 		// the archive is the project's S3, the notifications go to its Telegram chat
 		Egress: true,
-		Memory: PluginMemory,
+		Memory: PluginMemory, Reserve: 32 << 20,
 	}
 }
 

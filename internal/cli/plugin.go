@@ -43,7 +43,7 @@ func (a *app) pluginTarget(ctx context.Context) (*target, error) {
 }
 
 func (a *app) pluginInstallCmd() *cobra.Command {
-	var image, push, memory string
+	var image, push, memory, reserve string
 	var grants, env []string
 	cmd := &cobra.Command{
 		Use:   "install <name> [--image <ref> | --push <local image>]",
@@ -74,7 +74,13 @@ not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 			if image == "" && push == "" && !cmd.Flags().Changed("memory") {
 				mem = 0 // an official plugin's own
 			}
-			req := api.PluginRequest{Name: name, Image: image, Grants: grants, Memory: mem, Env: map[string]string{}}
+			var res int64
+			if reserve != "" {
+				if res, err = config.ParseBytes(reserve); err != nil || res <= 0 {
+					return fmt.Errorf("bad --reserve %q", reserve)
+				}
+			}
+			req := api.PluginRequest{Name: name, Image: image, Grants: grants, Memory: mem, Reserve: res, Env: map[string]string{}}
 			for _, kv := range env {
 				k, v, ok := strings.Cut(kv, "=")
 				if !ok || k == "" {
@@ -112,6 +118,7 @@ not granted (` + strings.Join(pluginsdk.Capabilities, ", ") + `).`,
 	f.StringVar(&push, "push", "", "local image to push to the server's registry")
 	f.StringSliceVar(&grants, "grant", nil, "capabilities the plugin may use, comma-separated")
 	f.StringVar(&memory, "memory", "32m", "memory limit of the plugin's container")
+	f.StringVar(&reserve, "reserve", "", "memory it counts against the server when a deploy checks for room (default: its manifest's, or --memory)")
 	f.StringArrayVar(&env, "env", nil, "KEY=value for the plugin's environment (repeatable)")
 	return cmd
 }
@@ -174,6 +181,9 @@ func (a *app) printPlugins(ls []plugin.Status) {
 		mem := "-"
 		if p.Memory > 0 {
 			mem = config.FormatBytes(p.Memory)
+		}
+		if p.Reserve > 0 && p.Reserve < p.Memory {
+			mem = config.FormatBytes(p.Reserve) + "/" + mem // counted / limit
 		}
 		caps := strings.Join(p.Capabilities, ",")
 		if caps == "" {

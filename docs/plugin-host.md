@@ -98,8 +98,13 @@ Every command is for the admin token.
 | environment | `CLOWDR_PLUGIN`, `CLOWDR_SOCKET`, `CLOWDR_HOST`, `CLOWDR_DATA`, `CLOWDR_DOMAIN` (the server's `domain`), `CLOWDR_CONFIG` (the `config` of `platform.yml`'s `install:`, JSON), and every `--env` |
 | restart | `unless-stopped`; clowdrd starts installed plugins when it starts, after nginx |
 
-The memory limit counts against the server like a service's: a deploy that would not fit beside
-the plugins is refused. On the host, the socket folder is `/run/clowdr-plugins/<name>`.
+A plugin has two amounts of memory: its limit (`memory`), which caps its peaks, and its reserve
+(`reserve`), what it takes as a rule. The reserve counts against the server like a service's
+memory: a deploy that would not fit beside the plugins is refused. It is also the container's soft
+limit: under memory pressure the kernel reclaims from a plugin above its reserve first. Without a
+reserve the whole limit counts. The official plugins idle at about 6 MB and reserve 8–32 MB
+(`clowctl plugin ls` shows `reserve/limit`); `--reserve` and `reserve:` under `install:` set
+another. On the host, the socket folder is `/run/clowdr-plugins/<name>`.
 
 ## Protocol (API 1)
 
@@ -109,11 +114,11 @@ The plugin is an HTTP/1.1 server on its socket.
 
 ```json
 { "name": "ota", "version": "1.4.0", "api": 1, "description": "…",
-  "capabilities": ["http:public", "http:project", "events:projects"], "memory": 33554432 }
+  "capabilities": ["http:public", "http:project", "events:projects"], "memory": 33554432, "reserve": 8388608 }
 ```
 
 The same JSON in the image's label `io.clowdr.plugin.manifest` lets clowdrd know what a plugin asks
-for before running it: an install without `--memory` takes its `memory`, and an official plugin
+for before running it: an install without `--memory` takes its `memory` and `reserve`, and an official plugin
 is granted its `capabilities`. A Go plugin prints it when run with the argument `manifest`
 (`docker build --label "io.clowdr.plugin.manifest=$(go run . manifest)"`).
 
@@ -326,4 +331,5 @@ it as `dev`, and `install` refuses its name until clowdrd restarts without the f
 
 clowdrd itself: one record per plugin, one hourly event and a listening socket per plugin for
 the host API; nothing for a server without plugins.
-Each plugin is its own process with the memory it is given: a Go plugin idles at 6–10 MB.
+Each plugin is its own process: a Go plugin idles at 6–10 MB, and what counts against the server
+is its reserve.

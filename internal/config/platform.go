@@ -185,10 +185,13 @@ type ExternalConf struct {
 // InstallConf declares a server plugin clowdrd keeps installed (docs/plugin-host.md): an
 // official one by its name alone, any other from Image.
 type InstallConf struct {
-	Image  string            `yaml:"image"`
-	Grants []string          `yaml:"grants"`
-	Memory Bytes             `yaml:"memory"`
-	Env    map[string]string `yaml:"env"`
+	Image  string   `yaml:"image"`
+	Grants []string `yaml:"grants"`
+	Memory Bytes    `yaml:"memory"`
+	// Reserve is what it counts against the server (the container's soft limit); 0 is its
+	// manifest's, or Memory.
+	Reserve Bytes             `yaml:"reserve"`
+	Env     map[string]string `yaml:"env"`
 	// Config is the plugin's own settings; it gets them as JSON in $CLOWDR_CONFIG.
 	Config map[string]any `yaml:"config"`
 }

@@ -45,6 +45,9 @@ type Manifest struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// Memory is the memory limit the plugin needs, in bytes, unless the admin gives another.
 	Memory int64 `json:"memory,omitempty"`
+	// Reserve is what the plugin takes as a rule, in bytes: what counts against the server when
+	// a deploy checks for room, while Memory caps its peaks. 0 counts Memory.
+	Reserve int64 `json:"reserve,omitempty"`
 	// Mounts are folders at the root of the deploy host the plugin serves (CapMounts), such as
 	// "/npm/": a request to /npm/a reaches its public routes as /npm/a. No two plugins share one,
 	// and clowdrd's own paths (/v1/, /v2/, /x/, …) are not to be had.

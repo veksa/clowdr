@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -142,5 +143,36 @@ func TestAnOfficialNameWithoutAnImage(t *testing.T) {
 	d.NoPull[OfficialImage("nope", "0.10.0")] = true
 	if _, err := h.Install(context.Background(), h.Official(store.Plugin{Name: "nope"})); err == nil {
 		t.Fatal("installed an official plugin that does not exist")
+	}
+}
+
+// TestReserveCountsAgainstTheServer installs an official plugin whose manifest asks for a
+// reserve below its limit: the container gets both, and counts the reserve; an admin's own
+// memory without a reserve counts whole.
+func TestReserveCountsAgainstTheServer(t *testing.T) {
+	h, d, st := newHost(t)
+	h.Version = "0.10.0"
+	m := deliverManifest
+	m.Reserve = 4 << 20
+	d.officialImage("telegram", "0.10.0", m)
+	ctx := context.Background()
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram"})); err != nil {
+		t.Fatal(err)
+	}
+	c := d.ByName[ContainerName("telegram")].Config
+	if c.Memory != 16<<20 || c.MemoryReservation != 4<<20 || c.Labels[runtime.LabelMemory] != "4194304" {
+		t.Fatalf("memory %d, reservation %d, counted %s", c.Memory, c.MemoryReservation, c.Labels[runtime.LabelMemory])
+	}
+	if ls, _ := h.List(ctx); len(ls) != 1 || ls[0].Reserve != 4<<20 {
+		t.Fatalf("list %+v", ls)
+	}
+	if _, err := h.Install(ctx, h.Official(store.Plugin{Name: "telegram", Memory: 64 << 20})); err != nil {
+		t.Fatal(err)
+	}
+	if c := d.ByName[ContainerName("telegram")].Config; c.MemoryReservation != 0 || c.Labels[runtime.LabelMemory] != "67108864" {
+		t.Fatalf("the admin's memory: reservation %d, counted %s", c.MemoryReservation, c.Labels[runtime.LabelMemory])
+	}
+	if p, _ := st.Plugin("telegram"); p.Counted() != 64<<20 {
+		t.Fatalf("stored %+v", p)
 	}
 }

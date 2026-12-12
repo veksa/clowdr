@@ -459,7 +459,7 @@ func (w *startWarnings) all() []string {
 // declared is the install of plugin name as platform.yml declares it: its config goes in the
 // environment, as JSON.
 func declared(name string, c config.InstallConf) (store.Plugin, error) {
-	p := store.Plugin{Name: name, Image: c.Image, Grants: c.Grants, Memory: int64(c.Memory), Env: maps.Clone(c.Env)}
+	p := store.Plugin{Name: name, Image: c.Image, Grants: c.Grants, Memory: int64(c.Memory), Reserve: int64(c.Reserve), Env: maps.Clone(c.Env)}
 	if c.Config != nil {
 		b, err := json.Marshal(c.Config)
 		if err != nil {

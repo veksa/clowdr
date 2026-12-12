@@ -24,10 +24,13 @@ type PluginRequest struct {
 	Name string `json:"name"`
 	// Image is any reference docker can pull, or clowdr.local/plugin/<name>:<tag> for an image
 	// pushed to this server's registry; empty for an official plugin, which the server picks.
-	Image  string            `json:"image"`
-	Grants []string          `json:"grants,omitempty"`
-	Memory int64             `json:"memory"`
-	Env    map[string]string `json:"env,omitempty"`
+	Image  string   `json:"image"`
+	Grants []string `json:"grants,omitempty"`
+	Memory int64    `json:"memory"`
+	// Reserve is what the plugin counts against the server (clowctl plugin install --reserve);
+	// 0 is its manifest's, or Memory.
+	Reserve int64             `json:"reserve,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
 }
 
 // FeaturePluginHost is the server plugin host: /v1/plugins and /x/, the plugins block of a spec
@@ -161,7 +164,7 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	p := store.Plugin{Name: req.Name, Image: req.Image, Grants: req.Grants, Memory: req.Memory, Env: req.Env}
+	p := store.Plugin{Name: req.Name, Image: req.Image, Grants: req.Grants, Memory: req.Memory, Reserve: req.Reserve, Env: req.Env}
 	if req.Image == "" {
 		p = s.Plugins.Official(p)
 	}

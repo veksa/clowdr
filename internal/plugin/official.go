@@ -58,6 +58,9 @@ func fillFromImage(p store.Plugin, img runtime.ImageInspect) store.Plugin {
 	}
 	if p.Memory == 0 {
 		p.Memory = m.Memory
+		if p.Reserve == 0 {
+			p.Reserve = m.Reserve
+		}
 	}
 	if p.Official && len(p.Grants) == 0 {
 		p.Grants = m.Capabilities
@@ -78,7 +81,7 @@ func (h *Host) followVersion(ctx context.Context, ps []store.Plugin) {
 		next := h.Official(store.Plugin{Name: p.Name, Env: p.Env})
 		if img, err := h.image(ctx, next.Image); err == nil {
 			if _, ok := imageManifest(img); !ok {
-				next.Grants, next.Memory = p.Grants, p.Memory
+				next.Grants, next.Memory, next.Reserve = p.Grants, p.Memory, p.Reserve
 			}
 		}
 		if _, err := h.Install(ctx, next); err != nil {
@@ -98,7 +101,7 @@ func (h *Host) Ensure(ctx context.Context, p store.Plugin) error {
 	}
 	old, err := h.Store.Plugin(p.Name)
 	same := err == nil && old.Official == p.Official && (p.Official || old.Image == p.Image) && maps.Equal(old.Env, p.Env) &&
-		(p.Memory == 0 || p.Memory == old.Memory)
+		(p.Memory == 0 || p.Memory == old.Memory) && (p.Reserve == 0 || p.Reserve == old.Reserve)
 	if same {
 		return nil
 	}

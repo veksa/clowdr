@@ -32,8 +32,9 @@ const (
 	LabelRole    = "clowdr.role" // service | nginx | addon | migrate | plugin
 	LabelAddon   = "clowdr.addon"
 	LabelPlugin  = "clowdr.plugin"
-	// LabelMemory is the memory limit of a container in bytes: the free memory a deploy checks
-	// is the host's minus what every running clowdr container may take.
+	// LabelMemory is the memory a container counts in bytes, its limit or, for a plugin, its
+	// reservation: the free memory a deploy checks is the host's minus what every running
+	// clowdr container counts.
 	LabelMemory = "clowdr.memory"
 )
 
@@ -248,20 +249,23 @@ func (d *Docker) Images(ctx context.Context, reference string) ([]ImageSummary, 
 // Containers
 
 type ContainerConfig struct {
-	Name     string
-	Image    string
-	Cmd      []string
-	Env      []string
-	Labels   map[string]string
-	Memory   int64
-	Restart  string // no | always | unless-stopped | on-failure
-	Network  string
-	Aliases  []string
-	Mounts   []Mount
-	Ports    []PortBinding
-	Log      *LogConfig
-	ReadOnly bool
-	Tmpfs    map[string]string
+	Name   string
+	Image  string
+	Cmd    []string
+	Env    []string
+	Labels map[string]string
+	Memory int64
+	// MemoryReservation is the soft limit: under memory pressure the kernel reclaims from a
+	// container above it first.
+	MemoryReservation int64
+	Restart           string // no | always | unless-stopped | on-failure
+	Network           string
+	Aliases           []string
+	Mounts            []Mount
+	Ports             []PortBinding
+	Log               *LogConfig
+	ReadOnly          bool
+	Tmpfs             map[string]string
 	// Pids and NanoCPUs cap processes and CPU time, 0 = none. Hardened drops NET_RAW (ARP and
 	// raw-socket tricks against neighbours in the network) and sets no-new-privileges.
 	Pids     int64
@@ -302,6 +306,9 @@ func (d *Docker) ContainerCreate(ctx context.Context, c ContainerConfig) (string
 	}
 	if c.Memory > 0 {
 		host["MemorySwap"] = c.Memory // no swap on top of the limit
+	}
+	if c.MemoryReservation > 0 {
+		host["MemoryReservation"] = c.MemoryReservation
 	}
 	if len(c.Mounts) > 0 {
 		host["Mounts"] = c.Mounts

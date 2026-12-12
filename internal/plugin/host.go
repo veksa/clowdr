@@ -252,7 +252,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	for _, k := range keys {
 		env = append(env, k+"="+p.Env[k])
 	}
-	cfgLabels := map[string]string{runtime.LabelMemory: fmt.Sprint(p.Memory)}
+	cfgLabels := map[string]string{runtime.LabelMemory: fmt.Sprint(p.Counted())}
 	for k, v := range labels {
 		cfgLabels[k] = v
 	}
@@ -265,13 +265,14 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		lim = h.Limits()
 	}
 	id, err := h.Docker.ContainerCreate(ctx, runtime.ContainerConfig{
-		Name:    ContainerName(p.Name),
-		Image:   p.ImageID,
-		Env:     env,
-		Labels:  cfgLabels,
-		Memory:  p.Memory,
-		Restart: "unless-stopped",
-		Network: network,
+		Name:              ContainerName(p.Name),
+		Image:             p.ImageID,
+		Env:               env,
+		Labels:            cfgLabels,
+		Memory:            p.Memory,
+		MemoryReservation: p.Reserve,
+		Restart:           "unless-stopped",
+		Network:           network,
 		Mounts: []runtime.Mount{
 			{Type: "bind", Source: dir, Target: socketInside},
 			{Type: "volume", Source: VolumeName(p.Name), Target: dataInside},
@@ -488,7 +489,8 @@ type Status struct {
 	Grants       []string  `json:"grants,omitempty"`
 	Capabilities []string  `json:"capabilities,omitempty"`
 	Memory       int64     `json:"memory,omitempty"`
-	State        string    `json:"state"` // running | down | dev
+	Reserve      int64     `json:"reserve,omitempty"` // what it counts against the server
+	State        string    `json:"state"`             // running | sleeping | down | dev
 	Restarts     int       `json:"restarts,omitempty"`
 	Updated      time.Time `json:"updated,omitzero"`
 }
@@ -504,7 +506,7 @@ func (h *Host) List(ctx context.Context) ([]Status, error) {
 		if _, dev := h.Dev[p.Name]; dev {
 			continue
 		}
-		st := Status{Name: p.Name, Version: p.Version, Image: p.Image, Grants: p.Grants, Memory: p.Memory, Updated: p.Updated, State: "down"}
+		st := Status{Name: p.Name, Version: p.Version, Image: p.Image, Grants: p.Grants, Memory: p.Memory, Reserve: p.Counted(), Updated: p.Updated, State: "down"}
 		if ci, err := h.Docker.ContainerInspect(ctx, ContainerName(p.Name)); err == nil {
 			st.Restarts = ci.RestartCount
 			if ci.State.Running && !ci.State.Restarting && h.instance(p.Name) != nil {

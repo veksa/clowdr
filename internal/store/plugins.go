@@ -11,6 +11,14 @@ import (
 var bPlugins = []byte("plugins") // key: plugin name
 
 // Plugin is an installed server plugin: the image it runs and what the admin let it do.
+// Counted is the memory p counts against the server: its reserve, or its limit.
+func (p Plugin) Counted() int64 {
+	if p.Reserve > 0 && p.Reserve < p.Memory {
+		return p.Reserve
+	}
+	return p.Memory
+}
+
 type Plugin struct {
 	Name string `json:"name"`
 	// Image is the reference the admin installed (a tag, a digest or clowdr.local/plugin/…);
@@ -20,9 +28,12 @@ type Plugin struct {
 	ImageID string `json:"image_id"`
 	// Grants are the capabilities the admin allowed; a plugin whose manifest asks for more
 	// does not start.
-	Grants []string          `json:"grants,omitempty"`
-	Memory int64             `json:"memory"`
-	Env    map[string]string `json:"env,omitempty"`
+	Grants []string `json:"grants,omitempty"`
+	Memory int64    `json:"memory"`
+	// Reserve is what counts against the server when a deploy checks for room (the container's
+	// soft limit); 0 counts Memory.
+	Reserve int64             `json:"reserve,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
 	// Official marks one of clowdr's own plugins, whose image follows the version of clowdrd.
 	Official bool `json:"official,omitempty"`
 	// Version is the plugin's own version, from its manifest at install.
