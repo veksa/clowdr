@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,7 +20,7 @@ import (
 // that kind of route out.
 //
 //	p := &pluginsdk.Plugin{Name: "hello", Version: "1.0.0", Public: mux}
-//	log.Fatal(p.ListenAndServe(ctx))
+//	p.Run(nil)
 type Plugin struct {
 	Name        string
 	Version     string
@@ -157,8 +160,8 @@ func (p *Plugin) ListenAndServe(ctx context.Context) error {
 	if PrintsManifest() {
 		return json.NewEncoder(os.Stdout).Encode(p.Manifest())
 	}
-	if len(os.Args) > 1 {
-		return fmt.Errorf("unknown arguments %q: a plugin takes none, or manifest", os.Args[1:])
+	if err := checkArgs(); err != nil {
+		return err
 	}
 	sock := os.Getenv(EnvSocket)
 	if sock == "" {
@@ -170,6 +173,34 @@ func (p *Plugin) ListenAndServe(ctx context.Context) error {
 // PrintsManifest tells whether the program was run to print its manifest (the argument
 // "manifest"), which needs none of the plugin's state or settings: open them only when not.
 func PrintsManifest() bool { return len(os.Args) == 2 && os.Args[1] == "manifest" }
+
+// checkArgs refuses arguments a plugin does not take: none, or manifest.
+func checkArgs() error {
+	if len(os.Args) > 1 && !PrintsManifest() {
+		return fmt.Errorf("unknown arguments %q: a plugin takes none, or manifest", os.Args[1:])
+	}
+	return nil
+}
+
+// Run is a plugin's main. setup (nil for none) gets the plugin ready unless the program only
+// prints its manifest: it reads the config, opens the data and starts background work that ends
+// with ctx. Then the plugin serves until SIGTERM or SIGINT, and Run returns once running
+// requests are done, for the caller to close what setup opened. An error ends the program.
+func (p *Plugin) Run(setup func(ctx context.Context) error) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := checkArgs(); err != nil {
+		log.Fatalf("%s: %v", p.Name, err)
+	}
+	if setup != nil && !PrintsManifest() {
+		if err := setup(ctx); err != nil {
+			log.Fatalf("%s: %v", p.Name, err)
+		}
+	}
+	if err := p.ListenAndServe(ctx); err != nil {
+		log.Fatalf("%s: %v", p.Name, err)
+	}
+}
 
 // Serve serves the plugin on the unix socket at path until ctx ends (clowdrd --plugin-dev
 // <name>=<path> during development).

@@ -196,10 +196,7 @@ package main
 import (
 	"context"
 	"io"
-	"log"
 	"net/http"
-	"os/signal"
-	"syscall"
 
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -211,11 +208,15 @@ func main() {
 	})
 	p := &pluginsdk.Plugin{Name: "hello", Version: "1.0.0", Public: public,
 		Events: func(ctx context.Context, e pluginsdk.Event) error { return nil }}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-	log.Fatal(p.ListenAndServe(ctx))
+	p.Run(nil)
 }
 ```
+
+`Run` is the plugin's whole `main`: it serves on the socket clowdrd gives it until SIGTERM, or prints
+the manifest when run with `manifest`. A plugin with state passes a setup function instead of `nil`,
+which reads `pluginsdk.Config`, opens its data and starts its background work with the context it
+gets. Setup does not run for `manifest`, so a build needs neither the config nor the data. Once `Run`
+returns, the plugin closes what setup opened.
 
 The capabilities follow from what is set:
 

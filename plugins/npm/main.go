@@ -8,12 +8,10 @@ package main
 
 import (
 	"context"
-	"log"
+	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/npm"
@@ -31,21 +29,20 @@ func main() {
 		Marketplace: func() config.MarketplaceConf { return cfg.Marketplace },
 		Domain:      func() string { return os.Getenv(pluginsdk.EnvDomain) }}
 	p := npm.Plugin(h, version)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-	if !pluginsdk.PrintsManifest() {
+	var st *store.Store
+	p.Run(func(ctx context.Context) error {
 		if err := pluginsdk.Config(&cfg); err != nil {
-			log.Fatalf("%s: %v", pluginsdk.EnvConfig, err)
+			return fmt.Errorf("%s: %w", pluginsdk.EnvConfig, err)
 		}
-		st, err := store.Open(filepath.Join(data, "state.db"))
-		if err != nil {
-			log.Fatal(err)
+		var err error
+		if st, err = store.Open(filepath.Join(data, "state.db")); err != nil {
+			return err
 		}
-		defer st.Close()
 		h.Store = st
 		go h.RunSweep(ctx)
-	}
-	if err := p.ListenAndServe(ctx); err != nil {
-		log.Fatal(err)
+		return nil
+	})
+	if st != nil {
+		st.Close()
 	}
 }

@@ -16,10 +16,8 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -68,11 +66,7 @@ func main() {
 			}
 			return nil
 		}}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-	if err := p.ListenAndServe(ctx); err != nil {
-		log.Fatal(err)
-	}
+	p.Run(nil)
 }
 
 func notes(project string) string { return filepath.Join(pluginsdk.DataDir(), project+".notes") }

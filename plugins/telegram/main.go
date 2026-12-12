@@ -10,11 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/veksa/clowdr/internal/notify"
@@ -36,17 +33,11 @@ func main() {
 	p := &pluginsdk.Plugin{Name: "telegram", Version: version, Description: "notifications and the server's alerts to a Telegram chat",
 		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true,
 		Status: func(ctx context.Context) []pluginsdk.Problem { return s.status(ctx) }, Memory: 16 << 20, Reserve: 8 << 20, OnDemand: true}
-	if !pluginsdk.PrintsManifest() {
+	p.Run(func(context.Context) error {
 		var err error
-		if s, err = fromEnv(os.Getenv); err != nil {
-			log.Fatal(err)
-		}
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-	if err := p.ListenAndServe(ctx); err != nil {
-		log.Fatal(err)
-	}
+		s, err = fromEnv(os.Getenv)
+		return err
+	})
 }
 
 func fromEnv(get func(string) string) (*sender, error) {

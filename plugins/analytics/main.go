@@ -9,12 +9,10 @@ package main
 
 import (
 	"context"
-	"log"
+	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/veksa/clowdr/internal/analytics"
@@ -38,17 +36,17 @@ func main() {
 		},
 		AllowPrivate: func() []string { return cfg.AllowPrivate }}
 	p := analytics.Plugin(m, version)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-	if !pluginsdk.PrintsManifest() {
+	started := false
+	p.Run(func(ctx context.Context) error {
 		if err := pluginsdk.Config(&cfg); err != nil {
-			log.Fatalf("%s: %v", pluginsdk.EnvConfig, err)
+			return fmt.Errorf("%s: %w", pluginsdk.EnvConfig, err)
 		}
-		defer m.Close()
+		started = true
 		go m.Run(ctx)
 		go streams.Follow(ctx, m)
-	}
-	if err := p.ListenAndServe(ctx); err != nil {
-		log.Fatal(err)
+		return nil
+	})
+	if started {
+		m.Close()
 	}
 }
