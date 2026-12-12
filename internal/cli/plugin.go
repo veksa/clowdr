@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -36,10 +37,8 @@ func (a *app) pluginTarget(ctx context.Context) (*target, error) {
 	if err := t.client.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
 		return nil, err
 	}
-	for _, f := range v.Features {
-		if f == api.FeaturePluginHost {
-			return t, nil
-		}
+	if slices.Contains(v.Features, api.FeaturePluginHost) {
+		return t, nil
 	}
 	return nil, &notServed{"this server has no plugin host: " + updateServer}
 }
@@ -307,14 +306,22 @@ func (a *app) pluginRmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			path := "/v1/plugins/" + args[0]
+			path := "/v1/plugins/" + url.PathEscape(args[0])
 			if purge {
 				if !confirm("remove plugin " + args[0] + " and delete its data?") {
 					return errors.New("cancelled")
 				}
 				path += "?purge=1"
 			}
-			return t.client.Do(cmd.Context(), "DELETE", path, nil, nil)
+			if err := t.client.Do(cmd.Context(), "DELETE", path, nil, nil); err != nil {
+				return err
+			}
+			if purge {
+				fmt.Fprintf(a.out, "%s removed with its data\n", args[0])
+			} else {
+				fmt.Fprintf(a.out, "%s removed; its data stays (clowctl plugin rm --purge %s deletes it)\n", args[0], args[0])
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&purge, "purge", false, "delete the plugin's data volume too")
@@ -331,7 +338,11 @@ func (a *app) pluginRestartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return t.client.Do(cmd.Context(), "POST", "/v1/plugins/"+args[0]+"/restart", nil, nil)
+			if err := t.client.Do(cmd.Context(), "POST", "/v1/plugins/"+url.PathEscape(args[0])+"/restart", nil, nil); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.out, "%s restarted\n", args[0])
+			return nil
 		},
 	}
 }
@@ -348,7 +359,7 @@ func (a *app) pluginLogsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			path := "/v1/plugins/" + args[0] + "/logs?tail=" + tail
+			path := "/v1/plugins/" + url.PathEscape(args[0]) + "/logs?tail=" + url.QueryEscape(tail)
 			if follow {
 				path += "&follow=1"
 			}
