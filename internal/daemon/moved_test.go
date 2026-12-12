@@ -271,3 +271,31 @@ func TestRoomForAMove(t *testing.T) {
 		t.Fatal("the extra bytes are not counted")
 	}
 }
+
+// TestMarkMoveStart: the first start with analytics to move records its time, before any line is
+// collected; a later start, the move still not run, keeps it; a server without analytics records
+// nothing.
+func TestMarkMoveStart(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	first := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := markMoveStart(st, root, first); err != nil {
+		t.Fatal(err)
+	}
+	if since, _ := st.MovingSince("analytics", first.Add(time.Hour)); !since.Equal(first.Add(time.Hour)) {
+		t.Fatalf("recorded without analytics: %v", since)
+	}
+	st2Dir := t.TempDir()
+	st2, _ := store.Open(filepath.Join(st2Dir, "state.db"))
+	defer st2.Close()
+	os.MkdirAll(filepath.Join(st2Dir, "analytics", "shop"), 0o755)
+	markMoveStart(st2, st2Dir, first)
+	markMoveStart(st2, st2Dir, first.Add(time.Hour)) // stopped before the move, started again
+	if since, _ := st2.MovingSince("analytics", first.Add(2*time.Hour)); !since.Equal(first) {
+		t.Fatalf("since %v, want the first start", since)
+	}
+}

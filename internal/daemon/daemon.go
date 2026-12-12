@@ -75,6 +75,9 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	if err := seedProjects(st, plat); err != nil {
 		return err
 	}
+	if err := markMoveStart(st, o.StateDir, started); err != nil {
+		return err
+	}
 
 	docker, err := runtime.New()
 	if err != nil {

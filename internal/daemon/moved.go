@@ -67,6 +67,18 @@ func moves(st *store.Store, stateDir string, started time.Time) []move {
 	}
 }
 
+// markMoveStart records, before this clowdrd collects any line, that analytics of an older
+// clowdrd are to move from started on: the move runs later, and a clowdrd stopped before it would
+// otherwise leave the records of its run to nobody.
+func markMoveStart(st *store.Store, stateDir string, started time.Time) error {
+	es, err := os.ReadDir(filepath.Join(stateDir, "analytics"))
+	if err != nil || len(es) == 0 {
+		return nil
+	}
+	_, err = st.MovingSince("analytics", started)
+	return err
+}
+
 // moveToPlugins runs the moves; one that fails is returned as a warning, with its plugin in
 // failed, and tried again (settle), the others go on.
 func moveToPlugins(ctx context.Context, st *store.Store, stateDir string, started time.Time, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) (warnings, failed []string) {
