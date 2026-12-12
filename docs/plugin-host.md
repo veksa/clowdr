@@ -134,7 +134,18 @@ The protocol, the host API, the Go SDK and how to develop one: [plugin-dev.md](p
 
 ## Cost
 
-clowdrd itself: one record per plugin, one hourly event and a listening socket per plugin for
-the host API; nothing for a server without plugins.
-Each plugin is its own process: a Go plugin idles at 6–10 MB, and what counts against the server
-is its reserve.
+clowdrd itself: one record per plugin, the last 1000 entries of `plugin history`, a one-minute
+and an hourly timer, and a listening socket per plugin for the host API; nothing for a server
+without plugins. Each plugin is its own process; what counts against the server when a deploy
+checks for room is its reserve, and nothing while it sleeps:
+
+| Official plugin | Limit | Reserve | Idle (running) | Asleep when idle | Disk |
+|---|---|---|---|---|---|
+| `npm` | 192 MB | 16 MB | ~6 MB | yes, after 10 min | image ~8 MB, the packages |
+| `analytics` | 160 MB (`rollup_cache` + 96 MB) | 32 MB | ~6 MB, plus the rollup cache as queries fill it (≤ 64 MB) | no: it follows the streams | image ~9 MB, index and rollups |
+| `telegram` | 16 MB | 8 MB | ~6 MB | yes, after 10 min | image ~7 MB |
+| `indexnow` | 32 MB | 8 MB | ~6 MB | yes, after 10 min | image ~8 MB, a key per project |
+
+Measured on Docker 29 (arm64), RSS of the container at rest. A woken plugin runs for 10 minutes
+after its last call. Each running container also has its containerd shim, a few MB outside the
+container.

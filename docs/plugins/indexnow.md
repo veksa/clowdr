@@ -92,5 +92,6 @@ of the service as deployed, and exits with 1 when the submission did not go thro
 
 ## Cost
 
-A container that idles at about 6 MB (limit 32 MB), and a key file of a few bytes per project in
-its volume. The run of a submission reads the sitemap into memory: some 100 bytes per URL.
+A container limited to 32 MB with 8 MB reserved, on demand: between deploys it is stopped and
+counts nothing (it starts for a deploy, a key file request or `clowctl indexnow`, and idles at about
+6 MB for the 10 minutes after). A key file of a few bytes per project in its volume. The run of a submission reads the sitemap into memory: some 100 bytes per URL.

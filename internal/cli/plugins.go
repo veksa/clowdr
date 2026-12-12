@@ -26,7 +26,7 @@ import (
 // pluginsMinServer is the first clowdrd with the Claude Code plugin marketplace.
 const pluginsMinServer = "v0.5.0"
 
-var errPluginsTooOld = fmt.Errorf("server too old for plugins (needs clowdrd %s or newer: clowdr self-update on the server)", pluginsMinServer)
+var errPluginsTooOld = fmt.Errorf("server too old for plugins (needs clowdrd %s or newer: run install.sh again on the server)", pluginsMinServer)
 
 // quietAnnotation marks a command whose output another program reads: no expiry warnings.
 const quietAnnotation = "clowdr/quiet"

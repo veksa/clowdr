@@ -54,7 +54,8 @@ type PlatformAnalyticsConf struct {
 		// other endpoint that resolves there is refused, since a project token sets it.
 		AllowPrivate []string `yaml:"allow_private"`
 	} `yaml:"archive"`
-	// RollupCache is how much decoded rollups queries keep in memory (default 256m).
+	// RollupCache is how much decoded rollups queries keep in memory (default 64m); the
+	// plugin's memory limit is this plus AnalyticsHeadroom.
 	RollupCache Bytes `yaml:"rollup_cache"`
 }
 
@@ -363,7 +364,7 @@ limits:
 # analytics:
 #   archive:
 #     allow_private: [127.0.0.1:9000]   # archive endpoints allowed on private addresses (an S3 on this host)
-#   rollup_cache: 256m                  # decoded rollups kept for queries
+#   rollup_cache: 64m                   # decoded rollups kept for queries (the plugin gets it + 96m)
 `
 
 func LoadPlatform(path string) (*Platform, error) {

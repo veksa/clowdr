@@ -21,8 +21,10 @@ with its title in front of its text.
 | `TELEGRAM_CHAT_ID` | the chat it writes to; the bot must be a member |
 | `TELEGRAM_API` | another Bot API server (default `https://api.telegram.org`) |
 
-It runs with `notify:deliver` and `net:egress` in 16 MB. A message Telegram refuses is tried three
-times, then dropped and logged (`clowctl plugin logs telegram`).
+It runs with `notify:deliver` and `net:egress`, limited to 16 MB with 8 MB reserved, and on demand:
+stopped after 10 minutes without a notification and started by the next one. A message Telegram
+refuses is tried three times, then dropped and logged (`clowctl plugin logs telegram`);
+`clowctl platform status` says when one last failed, until one gets through.
 
 ## From `notify.telegram`
 

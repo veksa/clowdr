@@ -18,7 +18,7 @@ type notServed struct{ msg string }
 func (e *notServed) Error() string { return e.msg }
 
 // errNoPluginHost is a server that neither serves the feature itself nor runs plugins.
-var errNoPluginHost = &notServed{"the server is too old for this: clowdr self-update on the server"}
+var errNoPluginHost = &notServed{"the server is too old for this: run install.sh again on the server"}
 
 // movedServed tells who serves a feature that moved into plugin name: the core of an older
 // clowdrd (legacy, which lists feature), or the plugin, which must run.

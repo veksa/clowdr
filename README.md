@@ -70,7 +70,7 @@ one that is not in some project's network, and an image with no version.
 clowctl context add prod https://deploy.example.com --token <admin token>
 clowctl project create shop --domains example.com,*.example.com --platform redis --memory 600m
 clowctl token create --project shop --env prod      # give this to the project / CI
-clowctl platform status                             # nginx, certificates, memory and disk, projects
+clowctl platform status                             # nginx, certificates, memory and disk, projects, plugins and what they say is wrong
 clowctl project rename shop store                   # tokens, releases, images and logs move along
 clowctl project rm shop                             # logs, traces, metrics and analytics are deleted too
 ```
@@ -249,12 +249,28 @@ the marketplace name, the zip format and access: [docs/plugins.md](docs/plugins.
 
 A feature not everybody needs runs as a plugin: an image the admin installs, which clowdrd runs as
 a locked-down container (no network unless granted, read-only, its own memory limit) and passes
-the requests of its routes and the project events it asked for. Public plugins come from any
-registry; a private one is pushed to the server's own registry and never leaves it.
+the requests of its routes and the project events it asked for. A server without plugins pays
+nothing for them.
+
+clowdr's own are installed by name: clowdrd downloads the one of its version from its release,
+checks its signature, builds its image on the server and upgrades it with clowdrd.
+
+| Official plugin | |
+|---|---|
+| `npm` | the private npm registry and the Claude Code marketplace (`npm:` in `platform.yml` installs it) |
+| `analytics` | product analytics (`analytics:` installs it) |
+| `telegram` | the server's alerts and other plugins' notifications to a Telegram chat; without a plugin that delivers them, alerts show only in `platform status` |
+| `indexnow` | submits a site's pages to IndexNow after each deploy |
+
+Public plugins come from any registry; a private one is pushed to the server's own registry and
+never leaves it.
 
 ```sh
+clowctl plugin install telegram --env TELEGRAM_TOKEN=… --env TELEGRAM_CHAT_ID=…
 clowctl plugin install ota --push ota-plugin --grant http:public,http:project --memory 24m
-clowctl plugin ls
+clowctl plugin ls                 # state (running, sleeping, down), reserve/limit
+clowctl plugin upgrade ota --push ota-plugin
+clowctl plugin history
 ```
 
 Capabilities and the container: [docs/plugin-host.md](docs/plugin-host.md); the protocol, the Go SDK and how to develop one: [docs/plugin-dev.md](docs/plugin-dev.md).

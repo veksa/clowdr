@@ -1,6 +1,6 @@
 # npm registry
 
-clowdrd serves a private npm registry at `https://deploy.<domain>/npm/`, next to the deploy API,
+The `npm` server plugin serves a private npm registry at `https://deploy.<domain>/npm/`, next to the deploy API,
 for your own scoped packages: an SDK, shared types, a CLI your services install. It speaks the
 part of the npm registry protocol that `npm`, yarn 1 and yarn 2+ use to install and publish, and
 nothing more:
@@ -22,8 +22,10 @@ The registry is the official [server plugin](plugin-host.md) `npm` since clowdrd
 0.4.0 to 0.9.x served it themselves): a server that wants no registry pays nothing for it. It needs
 `domain` in `platform.yml` (it lives on the deploy host, behind its TLS certificate). The `npm:`
 section of `platform.yml` installs the plugin and configures it; without the section,
-`clowctl plugin install npm` installs it with reading only. The plugin idles at about 10 MB and is
-limited to 192 MB, room for two publishes of `max_publish` at once. The section turns on publishing and
+`clowctl plugin install npm` installs it with reading only. The plugin is limited to 192 MB, room for two
+publishes of `max_publish` at once, and reserves 16 MB of the server; it is on demand, stopped after
+10 minutes without a request and started by the next one (a fraction of a second), and idles at
+about 6 MB while it runs. The section turns on publishing and
 tunes retention:
 
 ```yaml
@@ -110,7 +112,8 @@ Running `login` again while the token works only rewrites the files; other scope
 because a token's scopes never change: revoke it, then log in. Plain `http://` registries are
 allowed only on localhost.
 
-Against a server older than 0.4.0 every `npm` command stops with "server too old for npm".
+Against a server without the plugin (or older than 0.4.0) every `npm` command stops with "the
+server has no npm registry: clowctl plugin install npm".
 
 ## Projects
 
@@ -177,7 +180,8 @@ Unpublish answers 405.
 
 ## Retention
 
-After every publish or tag change, and on the daemon's periodic sweep, each package keeps its
+After every publish or tag change, and on the plugin's sweep (when it starts and every ten
+minutes while it runs: a plugin asleep since the last request has nothing to sweep), each package keeps its
 newest `keep` versions by semver and every version a dist-tag points at. Any other version is
 deprecated with "removed on <date>, upgrade to <latest>", so `npm install` and yarn print a
 warning, and the sweep deletes it once `grace` has passed. A deprecated version that is kept again

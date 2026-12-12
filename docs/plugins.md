@@ -1,6 +1,6 @@
 # Claude Code plugins
 
-clowdrd turns the [npm registry](npm.md) into a private
+The `npm` server plugin turns the [npm registry](npm.md) into a private
 [Claude Code](https://code.claude.com/docs/en/plugins/marketplace-reference) plugin marketplace.
 A plugin is an npm package of the registry with one more field in its `package.json`; you publish
 it like any other package, and every machine with the right token installs it in Claude Code:
@@ -361,7 +361,8 @@ same tarball; the periodic sweep also removes any zip no live version uses. A zi
 ## nginx
 
 Nothing to configure: the deploy host's one location passes every path to clowdrd, `/plugins/`
-like `/npm/`, without a body limit and marked as the deploy host's own. The access log records the
+like `/npm/`, without a body limit and marked as the deploy host's own, and clowdrd passes both to
+the npm plugin (the first request after it went to sleep waits the moment it takes to start). The access log records the
 path, never the `Authorization` header.
 
 ## Upgrading to 0.5.0

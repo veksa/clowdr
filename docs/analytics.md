@@ -41,8 +41,9 @@ The plugin follows the projects' analytics streams through the host API (`logs:r
 back what came while it did not run (an upgrade, a restart: from the time it last saved, every
 30 s), and appends imported records to the streams (`logs:write`); it reaches the projects' S3
 archives and Telegram chats itself (`net:egress`). Its memory limit is 160 MB, 64 MB of it the
-rollup cache; with `analytics.rollup_cache` in `platform.yml` it is that plus 96 MB, and the
-section installs the plugin. Its data is in its volume `clowdr-plugin-analytics`.
+rollup cache; with `analytics.rollup_cache` in `platform.yml` it is that plus 96 MB. It reserves
+32 MB of the server and does not sleep, since it follows the streams. The `analytics:` section
+(any key of it) installs the plugin. Its data is in its volume `clowdr-plugin-analytics`.
 
 **Upgrading from 0.9.x.** clowdrd 0.10.0 moves the analytics of an older clowdrd into the plugin
 by itself, on its first start, and installs it: every project's `state.db` is copied, its
@@ -205,7 +206,8 @@ as `n/base`, and a platform's versions only from 20 actives. «Из них в п
 of the day who were active in the product within 30 days: it sees only visitors who are the same
 actor in both (a device signed in on the site, or one device id across them).
 
-Secrets never go into deploy.yml; clowdrd keeps them per project:
+Secrets never go into deploy.yml; the analytics plugin keeps them per project, in its volume
+(`clowctl plugin rm analytics --purge` deletes them):
 
 ```sh
 printf %s "$KEY"    | clowctl analytics secret set s3-key
@@ -221,12 +223,12 @@ and `…/state/YYYY-MM-DD.ndjson.zst` (Sundays). A raw day goes up after it ends
 and is retried hourly; the digest warns about days that did not.
 
 **A lost disk.** When a project with an archive has an empty index (a new disk, a new server),
-clowdrd restores it within a minute of `clowctl apply` and the secrets: the archived rollups the
+the plugin restores it within a minute of `clowctl apply` and the secrets: the archived rollups the
 disk lacks, the latest snapshot (actors and groups keep the numbers those rollups refer to, and
 the catalog comes back too) and the raw days since that snapshot, applied on top. Rollup queries
 then answer as before. Without a snapshot it indexes every archived raw day from scratch instead.
 
-**The endpoint must be public.** A project token sets the archive endpoint, and clowdrd connects
+**The endpoint must be public.** A project token sets the archive endpoint, and the plugin connects
 to it from inside the server, so an endpoint that resolves to a loopback, private, link-local
 (the cloud metadata service) or similar address is refused when dialled, whatever name it goes
 by. An S3 on the same host or network is allowed by the server's admin in platform.yml.
@@ -240,7 +242,7 @@ logs:
 analytics:
   archive:
     allow_private: [127.0.0.1:9000]         # archive endpoints (host:port as in the URL) allowed on private addresses
-  rollup_cache: 256m                        # decoded rollups kept in memory for queries
+  rollup_cache: 64m                         # decoded rollups kept in memory for queries (default)
 ```
 
 ## Reading
