@@ -297,6 +297,8 @@ func main() {
 		keys:     loadKeys(filepath.Join(pluginsdk.DataDir(), "keys.json")),
 		notifier: &Notifier{Endpoint: endpoint, HTTP: &http.Client{Transport: viaHost{host: &pluginsdk.Host{}, endpoint: endpoint}}},
 	}
+	// memory: the URLs of one run (at most maxURLs, a few MB for usual URLs) parsed from a
+	// streamed sitemap, over ~6 MB at rest
 	sp := &pluginsdk.Plugin{Name: "indexnow", Version: version, Description: "submits a site's pages to IndexNow after each deploy",
 		Public: http.HandlerFunc(p.keys.serveKey), Events: p.keys.event,
 		Prepare: p.prepare, Live: p.live, CLI: p.cli, ReadsSites: true, Egress: true, Memory: 32 << 20, Reserve: 8 << 20, OnDemand: true}

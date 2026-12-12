@@ -30,6 +30,7 @@ type sender struct {
 
 func main() {
 	s := &sender{}
+	// memory: one message at a time to the Bot API, over ~6 MB at rest
 	p := &pluginsdk.Plugin{Name: "telegram", Version: version, Description: "notifications and the server's alerts to a Telegram chat",
 		Deliver: func(ctx context.Context, n pluginsdk.Notification) error { return s.deliver(ctx, n) }, Egress: true,
 		Status: func(ctx context.Context) []pluginsdk.Problem { return s.status(ctx) }, Memory: 16 << 20, Reserve: 8 << 20, OnDemand: true}

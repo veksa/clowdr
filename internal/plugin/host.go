@@ -331,6 +331,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 			{Type: "volume", Source: VolumeName(p.Name), Target: dataInside},
 		},
 		ReadOnly: true,
+		// the root is read-only: /tmp is for a library that needs one, in the plugin's memory
 		Tmpfs:    map[string]string{"/tmp": "size=16m"},
 		Pids:     lim.Pids,
 		NanoCPUs: int64(lim.CPUs * 1e9),

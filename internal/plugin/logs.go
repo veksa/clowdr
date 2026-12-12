@@ -37,7 +37,9 @@ var (
 	writableKinds = []string{logs.KindAnalytics}
 )
 
-// followBuffer is how many lines one follower may be behind before it misses some.
+// followBuffer is how many lines one follower may be behind before it misses some: a burst of a
+// few seconds of a busy service. A line it misses stays in the stream, which the plugin reads
+// back; at most maxFollows of them per plugin bound what clowdrd holds for one.
 const followBuffer = 4096
 
 // maxAppend bounds one append call; appendBatch is how much of it is held at once.
