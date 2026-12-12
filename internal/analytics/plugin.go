@@ -48,11 +48,11 @@ type Progress struct {
 // maxImportBody bounds the body of an import (compressed, usually).
 const maxImportBody = 1 << 30
 
-// PluginMemory is the memory limit the plugin asks for; PluginRollupCache the rollup cache
-// that fits in it unless platform.yml says otherwise.
+// PluginRollupCache is the rollup cache unless platform.yml says otherwise; pluginMemory the
+// memory limit the plugin asks for, which holds it and the plugin's headroom.
 const (
-	PluginMemory      = 160 << 20
 	PluginRollupCache = 64 << 20
+	pluginMemory      = PluginRollupCache + config.AnalyticsHeadroom
 )
 
 // Plugin is the analytics plugin over m.
@@ -111,7 +111,7 @@ func Plugin(m *Manager, version string) *pluginsdk.Plugin {
 		ReadsLogs: true, WritesLogs: true,
 		// the archive is the project's S3, the notifications go to its Telegram chat
 		Egress: true,
-		Memory: PluginMemory, Reserve: 32 << 20,
+		Memory: pluginMemory, Reserve: 32 << 20,
 		Status: func(context.Context) []pluginsdk.Problem { return m.Problems() },
 	}
 }

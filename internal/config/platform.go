@@ -207,12 +207,9 @@ type NPMPluginConfig struct {
 	Marketplace MarketplaceConf `json:"marketplace"`
 }
 
-// LegacyNPM is the npm plugin's config from npm and plugins of platform.yml.
-func (p *Platform) LegacyNPM() map[string]any {
-	b, _ := json.Marshal(NPMPluginConfig{NPM: p.NPM, Marketplace: p.NPM.Marketplace})
-	var m map[string]any
-	json.Unmarshal(b, &m)
-	return m
+// legacyNPM is the npm plugin's config from npm and plugins of platform.yml.
+func (p *Platform) legacyNPM() map[string]any {
+	return asMap(NPMPluginConfig{NPM: p.NPM, Marketplace: p.NPM.Marketplace})
 }
 
 // AnalyticsPluginConfig is the analytics plugin's config ($CLOWDR_CONFIG), from platform.yml:
@@ -223,13 +220,18 @@ type AnalyticsPluginConfig struct {
 	AllowPrivate []string `json:"allow_private,omitempty"`
 }
 
-// LegacyAnalytics is the analytics plugin's config from platform.yml.
-func (p *Platform) LegacyAnalytics() map[string]any {
+// legacyAnalytics is the analytics plugin's config from platform.yml.
+func (p *Platform) legacyAnalytics() map[string]any {
 	c := AnalyticsPluginConfig{RollupCache: p.Analytics.RollupCache, AllowPrivate: p.Analytics.Archive.AllowPrivate}
 	if p.Logs.Analytics != nil {
 		c.Retention = p.Logs.Analytics.Retention
 	}
-	b, _ := json.Marshal(c)
+	return asMap(c)
+}
+
+// asMap is a plugin's config as the JSON object the plugin reads from $CLOWDR_CONFIG.
+func asMap(v any) map[string]any {
+	b, _ := json.Marshal(v)
 	var m map[string]any
 	json.Unmarshal(b, &m)
 	return m
@@ -240,9 +242,9 @@ func (p *Platform) LegacyAnalytics() map[string]any {
 func (p *Platform) OfficialConfig(name string) (InstallConf, bool) {
 	switch name {
 	case "npm":
-		return InstallConf{Config: p.LegacyNPM()}, true
+		return InstallConf{Config: p.legacyNPM()}, true
 	case "analytics":
-		c := InstallConf{Config: p.LegacyAnalytics()}
+		c := InstallConf{Config: p.legacyAnalytics()}
 		if p.Analytics.RollupCache > 0 {
 			c.Memory = p.Analytics.RollupCache + AnalyticsHeadroom
 		}
@@ -251,7 +253,8 @@ func (p *Platform) OfficialConfig(name string) (InstallConf, bool) {
 	return InstallConf{}, false
 }
 
-// AnalyticsHeadroom is the analytics plugin's memory besides its rollup cache.
+// AnalyticsHeadroom is the analytics plugin's memory besides its rollup cache: the limit it asks
+// for is its default cache plus this, and a rollup_cache set in platform.yml plus this.
 const AnalyticsHeadroom = 96 << 20
 
 // DeclaredPlugins are the plugins platform.yml declares: install; npm and plugins, which
