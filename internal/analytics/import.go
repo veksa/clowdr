@@ -250,6 +250,21 @@ func (p *Project) importLive(days []string, byDay map[string][]importLine, rep *
 	}
 	k := logs.Key{Project: p.name, Kind: logs.KindAnalytics, Name: importService}
 	now := p.m.now()
+	var batch []logs.Line
+	size := 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := p.m.Logs.Append(k, batch...); err != nil {
+			return err
+		}
+		for _, l := range batch {
+			p.m.OnLine(k, l)
+		}
+		batch, size = batch[:0], 0
+		return nil
+	}
 	for _, d := range days {
 		n, present := 0, 0
 		for _, r := range byDay[d] {
@@ -258,12 +273,16 @@ func (p *Project) importLive(days []string, byDay map[string][]importLine, rep *
 				continue
 			}
 			seen[r.id] = true
-			l := logs.Line{T: now.UnixNano(), L: r.line}
-			if err := p.m.Logs.Append(k, l); err != nil {
-				return err
+			batch = append(batch, logs.Line{T: now.UnixNano(), L: r.line})
+			if size += len(r.line); size >= importBatch {
+				if err := flush(); err != nil {
+					return err
+				}
 			}
-			p.m.OnLine(k, l)
 			n++
+		}
+		if err := flush(); err != nil {
+			return err
 		}
 		rep.Imported += n
 		rep.Present += present
@@ -275,6 +294,10 @@ func (p *Project) importLive(days []string, byDay map[string][]importLine, rep *
 	p.Sync()
 	return nil
 }
+
+// importBatch is about how much of the records one append to the stream carries: one call per
+// record would cost the plugin host a request each.
+const importBatch = 1 << 20
 
 // importDay merges records into the archived raw file of a day and reports how many were new and
 // how many it had already.

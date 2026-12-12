@@ -13,6 +13,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/veksa/clowdr/internal/config"
+	"github.com/veksa/clowdr/internal/logs"
 )
 
 func importRecord(id, ts, event, user, device string) string {
@@ -154,11 +155,17 @@ func TestImportIntoLiveDays(t *testing.T) {
 	}
 
 	var msgs []string
+	counted := &countAppends{Logs: e.m.Logs}
+	e.m.Logs = counted
+	tail = append(tail, importRecord("tail-3", inside+"T11:00:00.000Z", "episode_viewed", "u_d", ""))
 	rep, err := p.Import(ctx, tail, ImportOptions{LiveDays: true}, func(m string) { msgs = append(msgs, m) })
+	if counted.calls != 1 {
+		t.Fatalf("the records went into the stream in %d calls, want one", counted.calls)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Imported != 1 || rep.Present != 1 || strings.Join(rep.Live, ",") != inside ||
+	if rep.Imported != 2 || rep.Present != 1 || strings.Join(rep.Live, ",") != inside ||
 		strings.Join(rep.TooLate, ",") != first || rep.TooLateRecords != 1 || len(rep.Days) != 0 {
 		t.Fatalf("report %+v", rep)
 	}
@@ -169,15 +176,15 @@ func TestImportIntoLiveDays(t *testing.T) {
 		t.Fatalf("the refused day was not reported: %q", msgs)
 	}
 	res := e.query(Spec{Kind: "trends", Events: []string{"episode_viewed"}, Since: inside, Until: inside + "T23:59:59Z", Interval: "day"})
-	if res.Series[0].Total != 2 {
-		t.Fatalf("the recomputed day counts %v events, want 2", res.Series[0].Total)
+	if res.Series[0].Total != 3 {
+		t.Fatalf("the recomputed day counts %v events, want 3", res.Series[0].Total)
 	}
 
 	again, err := p.Import(ctx, tail, ImportOptions{LiveDays: true}, nil)
-	if err != nil || again.Imported != 0 || again.Present != 2 {
+	if err != nil || again.Imported != 0 || again.Present != 3 {
 		t.Fatalf("a second import: %+v %v", again, err)
 	}
-	if res := e.query(Spec{Kind: "trends", Events: []string{"episode_viewed"}, Since: inside, Until: inside + "T23:59:59Z", Interval: "day"}); res.Series[0].Total != 2 {
+	if res := e.query(Spec{Kind: "trends", Events: []string{"episode_viewed"}, Since: inside, Until: inside + "T23:59:59Z", Interval: "day"}); res.Series[0].Total != 3 {
 		t.Fatalf("after a second import the day counts %v", res.Series[0].Total)
 	}
 }
@@ -210,4 +217,15 @@ func TestImportFilesMayBeCompressed(t *testing.T) {
 	if err != nil || rep.Records != 2 || rep.Invalid != 0 || rep.Warnings != 0 || rep.Events["episode_viewed"].N != 2 {
 		t.Fatalf("check of a compressed file: %+v %v", rep, err)
 	}
+}
+
+// countAppends counts the append calls to the streams.
+type countAppends struct {
+	Logs
+	calls int
+}
+
+func (c *countAppends) Append(k logs.Key, lines ...logs.Line) error {
+	c.calls++
+	return c.Logs.Append(k, lines...)
 }
