@@ -105,7 +105,7 @@ func (h *Host) Live(ctx context.Context, project string, rel store.Release, roll
 // CLI runs clowctl <name> <args…> in plugin name; the answer is its NDJSON frames.
 func (h *Host) CLI(ctx context.Context, name string, call pluginsdk.CLICall) (io.ReadCloser, error) {
 	if in := h.instance(name); in == nil || !has(in.manifest, pluginsdk.CapCLI) {
-		return nil, fmt.Errorf("no plugin %s with a command line runs on this server (clowctl plugin ls)", name)
+		return nil, fmt.Errorf("no plugin %s with a command line runs on this server (clowctl plugin ls): %w", name, store.ErrNotFound)
 	}
 	in, done, err := h.use(ctx, name)
 	if err != nil || in == nil {

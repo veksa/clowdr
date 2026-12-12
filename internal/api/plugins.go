@@ -69,7 +69,8 @@ func (s *Server) pluginCLI(w http.ResponseWriter, r *http.Request) {
 	call := pluginsdk.CLICall{Args: req.Args, Project: project, Env: p.Env, Admin: p.Admin, Services: services}
 	body, err := s.Plugins.CLI(r.Context(), name, call)
 	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
+		// no such plugin, or one that did not wake or answer
+		writeErr(w, statusOr(err, http.StatusBadGateway), err.Error())
 		return
 	}
 	defer body.Close()
@@ -176,7 +177,7 @@ func (s *Server) installPlugin(w http.ResponseWriter, r *http.Request) {
 		if p.Official {
 			err = fmt.Errorf("official plugin %s (%s): %w; another plugin needs --image or --push", req.Name, p.Image, err)
 		}
-		writeErr(w, 400, err.Error())
+		writeErr(w, errStatus(err), err.Error())
 		return
 	}
 	s.Log.Info("plugin installed", "plugin", req.Name, "version", m.Version, "image", p.Image, "by", principal(r).Name())
@@ -246,11 +247,13 @@ func (s *Server) pluginHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) restartPlugin(w http.ResponseWriter, r *http.Request) {
-	m, err := s.Plugins.Restart(actorCtx(r), r.PathValue("name"))
+	name := r.PathValue("name")
+	m, err := s.Plugins.Restart(actorCtx(r), name)
 	if err != nil {
 		writeErr(w, errStatus(err), err.Error())
 		return
 	}
+	s.Log.Info("plugin restarted", "plugin", name, "version", m.Version, "by", principal(r).Name())
 	writeJSON(w, 200, m)
 }
 
