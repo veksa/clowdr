@@ -275,9 +275,11 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 	if h.Domain != nil {
 		env = append(env, pluginsdk.EnvDomain+"="+h.Domain())
 	}
-	// a Go plugin collects garbage before it reaches its limit instead of being killed at it;
-	// its own --env GOMEMLIMIT goes after, and wins
-	env = append(env, fmt.Sprintf("GOMEMLIMIT=%dB", p.Memory*85/100))
+	// a Go plugin collects garbage before it reaches its limit instead of being killed at it,
+	// unless the admin set its own
+	if _, own := p.Env["GOMEMLIMIT"]; !own {
+		env = append(env, fmt.Sprintf("GOMEMLIMIT=%dB", p.Memory*85/100))
+	}
 	keys := make([]string, 0, len(p.Env))
 	for k := range p.Env {
 		keys = append(keys, k)
