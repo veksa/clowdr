@@ -72,11 +72,12 @@ func Plugin(m *Manager, version string) *pluginsdk.Plugin {
 	mux.HandleFunc("POST /rebuild", adminOnly(a.rebuild))
 	mux.HandleFunc("POST /import", adminOnly(a.importRecords))
 	var mu sync.Mutex
-	projects := map[string]bool{}
+	// the server's projects, once it said which: before, every project is taken to exist
+	var projects map[string]bool
 	m.Exists = func(name string) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(projects) == 0 || projects[name]
+		return projects == nil || projects[name]
 	}
 	return &pluginsdk.Plugin{
 		Name: "analytics", Version: version,
@@ -93,8 +94,17 @@ func Plugin(m *Manager, version string) *pluginsdk.Plugin {
 				mu.Unlock()
 			case pluginsdk.EventProjectRenamed:
 				m.RenameProject(e.Project, e.To)
+				mu.Lock() // until the next list of the projects comes
+				if projects != nil && projects[e.Project] {
+					delete(projects, e.Project)
+					projects[e.To] = true
+				}
+				mu.Unlock()
 			case pluginsdk.EventProjectRemoved:
 				m.RemoveProject(e.Project)
+				mu.Lock()
+				delete(projects, e.Project)
+				mu.Unlock()
 			}
 			return nil
 		},
