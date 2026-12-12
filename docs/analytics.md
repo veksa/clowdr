@@ -356,7 +356,7 @@ clowctl analytics import --include-live-days tail.ndjson.zst -e prod
 | `POST …/x/analytics/digest?day=&dry_run=1` | the digest text; sent unless `dry_run` |
 | `GET`, `PUT`, `DELETE …/x/analytics/config` | the `analytics:` block |
 | `PUT …/x/analytics/secrets/{name}` | `{"value": …}`; empty removes it |
-| `POST …/x/analytics/import?live_days=1` | admin token; body: records as NDJSON, or NDJSON+zstd (at most 1 GB); writes them into the archive and rebuilds, streams progress; `live_days=1` takes days of the stream as late records (see "Importing history") |
+| `POST …/x/analytics/import?live_days=1` | admin token; body: records as NDJSON, or NDJSON+zstd (at most 64 MB, and 32 MB uncompressed — split a longer history over files); writes them into the archive and rebuilds, streams progress; `live_days=1` takes days of the stream as late records (see "Importing history") |
 | `POST …/x/analytics/rebuild?since=` | admin token; re-indexes from the stream and the archive, streams progress. From the first day the project has, the index is built from scratch; from a later day it is kept (actor numbers in older rollups, persons, links and install keys before that day) and the records are applied on top |
 
 These are the plugin's project routes, `/v1/projects/{project}/x/analytics/…`; a server runs it

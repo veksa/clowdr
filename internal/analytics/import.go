@@ -49,8 +49,11 @@ type ImportOptions struct {
 // importService is the stream records of live days are written to.
 const importService = "import"
 
-// maxImportBytes bounds the uncompressed records of one import.
-const maxImportBytes = 4 << 30
+// maxImportBytes bounds the uncompressed records of one import. The import is read whole into
+// memory (and grouped by day), so it is bounded by what the analytics plugin may use on the
+// small server (pluginMemory, 160 MB): a larger history is split over several files, which one
+// `clowctl analytics import` takes in one go.
+const maxImportBytes = 32 << 20
 
 // zstdMagic starts every zstd frame.
 var zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
@@ -83,7 +86,7 @@ func ReadImport(r io.Reader) ([]string, error) {
 	for sc.Scan() {
 		read += len(sc.Bytes()) + 1
 		if read > maxImportBytes {
-			return nil, fmt.Errorf("more than %d GB of records: split the file", maxImportBytes>>30)
+			return nil, fmt.Errorf("more than %d MB of records: split the file", maxImportBytes>>20)
 		}
 		if l := sc.Text(); strings.TrimSpace(l) != "" {
 			lines = append(lines, l)

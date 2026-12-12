@@ -45,8 +45,10 @@ type Progress struct {
 	Done    bool      `json:"done,omitempty"`
 }
 
-// maxImportBody bounds the body of an import (compressed, usually).
-const maxImportBody = 1 << 30
+// maxImportBody bounds the body of an import (compressed, usually). It is generous against the
+// uncompressed cap (maxImportBytes): ReadImport stops at that cap anyway, so this only guards the
+// transport and a decompression bomb's download.
+const maxImportBody = 64 << 20
 
 // pluginMemory is the memory limit the plugin asks for: the default rollup cache and the
 // plugin's headroom.

@@ -229,3 +229,21 @@ func (c *countAppends) Append(k logs.Key, lines ...logs.Line) error {
 	c.calls++
 	return c.Logs.Append(k, lines...)
 }
+
+// TestReadImportRefusesMoreThanItMayHold: an import over the uncompressed cap is refused with a
+// hint to split it, so a large file cannot grow the analytics plugin past its memory budget;
+// a body under the cap is read whole.
+func TestReadImportRefusesMoreThanItMayHold(t *testing.T) {
+	line := strings.Repeat("x", 1023) + "\n" // 1 KB a line, content does not matter to the cap
+	var b strings.Builder
+	for b.Len() <= maxImportBytes {
+		b.WriteString(line)
+	}
+	if _, err := ReadImport(strings.NewReader(b.String())); err == nil || !strings.Contains(err.Error(), "split the file") {
+		t.Fatalf("over the cap: %v", err)
+	}
+	ok := strings.Repeat("y", 200) + "\n"
+	if lines, err := ReadImport(strings.NewReader(ok + ok)); err != nil || len(lines) != 2 {
+		t.Fatalf("under the cap: %d %v", len(lines), err)
+	}
+}
