@@ -2,6 +2,8 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,5 +144,28 @@ func TestLogsThroughTheHostAPI(t *testing.T) {
 	other := &pluginsdk.Host{Socket: filepath.Join(h.RunDir, "other", hostSocketName)}
 	if _, err := other.LogStreams(ctx, "", ""); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("a plugin without logs:read: %v", err)
+	}
+}
+
+// TestFollowerHoldsBoundedBytes: lines a follower has not taken are bounded by their size, not
+// only by their number; one past the bound is missed, and taking lines frees room again.
+func TestFollowerHoldsBoundedBytes(t *testing.T) {
+	h := &Host{}
+	f := &follower{plugin: "an", kind: logs.KindAnalytics, ch: make(chan pluginsdk.LogEntry, followBuffer), missed: map[string]time.Time{}}
+	h.followers = []*follower{f}
+	k := logs.Key{Project: "shop", Kind: logs.KindAnalytics, Name: "web"}
+	big := strings.Repeat("x", followBytes/2+1)
+	h.Line(k, logs.Line{T: 1, L: big})
+	h.Line(k, logs.Line{T: 2, L: big})
+	if len(f.ch) != 1 || f.held.Load() != int64(len(big)) {
+		t.Fatalf("held %d lines, %d bytes", len(f.ch), f.held.Load())
+	}
+	if _, ok := f.missed["shop"]; !ok {
+		t.Fatal("the line past the bound is not missed")
+	}
+	f.send(json.NewEncoder(io.Discard), <-f.ch)
+	h.Line(k, logs.Line{T: 3, L: big})
+	if len(f.ch) != 1 || f.held.Load() != int64(len(big)) {
+		t.Fatalf("after one was taken: %d lines, %d bytes", len(f.ch), f.held.Load())
 	}
 }

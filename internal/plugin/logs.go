@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/veksa/clowdr/internal/logs"
@@ -42,6 +43,10 @@ var (
 // back; at most maxFollows of them per plugin bound what clowdrd holds for one.
 const followBuffer = 4096
 
+// followBytes bounds the bytes of the lines one follower holds: a line may be up to 16 MB, and
+// followBuffer of them would be far more than clowdrd can keep.
+const followBytes = 4 << 20
+
 // maxAppend bounds one append call; appendBatch is how much of it is held at once.
 const (
 	maxAppend   = 64 << 20
@@ -59,6 +64,8 @@ type follower struct {
 	plugin string
 	kind   string
 	ch     chan pluginsdk.LogEntry
+	// held is the bytes of the lines in ch, at most followBytes
+	held   atomic.Int64
 	mu     sync.Mutex
 	missed map[string]time.Time
 }
@@ -76,16 +83,28 @@ func (h *Host) Line(k logs.Key, l logs.Line) {
 			continue
 		}
 		ll := pluginsdk.LogLine(l)
+		size := int64(len(l.L))
+		if f.held.Add(size) > followBytes {
+			f.held.Add(-size)
+			f.miss(k.Project, l.Time())
+			continue
+		}
 		select {
 		case f.ch <- pluginsdk.LogEntry{Project: k.Project, Name: k.Name, Line: &ll}:
 		default:
-			f.mu.Lock()
-			if _, ok := f.missed[k.Project]; !ok {
-				f.missed[k.Project] = l.Time()
-			}
-			f.mu.Unlock()
+			f.held.Add(-size)
+			f.miss(k.Project, l.Time())
 		}
 	}
+}
+
+// miss records that a line of project from t on did not reach the follower.
+func (f *follower) miss(project string, t time.Time) {
+	f.mu.Lock()
+	if _, ok := f.missed[project]; !ok {
+		f.missed[project] = t
+	}
+	f.mu.Unlock()
 }
 
 func (h *Host) serveLogs(mux *http.ServeMux, name string) {
@@ -258,12 +277,12 @@ func (h *Host) follow(w http.ResponseWriter, r *http.Request, plugin, kind strin
 		case <-r.Context().Done():
 			return
 		case e := <-f.ch:
-			if enc.Encode(e) != nil {
+			if f.send(enc, e) != nil {
 				return
 			}
 			// the lines that came with it go in the same write
 			for n := len(f.ch); n > 0; n-- {
-				if enc.Encode(<-f.ch) != nil {
+				if f.send(enc, <-f.ch) != nil {
 					return
 				}
 			}
@@ -282,6 +301,14 @@ func (h *Host) follow(w http.ResponseWriter, r *http.Request, plugin, kind strin
 			flusher.Flush()
 		}
 	}
+}
+
+// send writes entry e taken from f.ch, which no longer holds its line.
+func (f *follower) send(enc *json.Encoder, e pluginsdk.LogEntry) error {
+	if e.Line != nil {
+		f.held.Add(-int64(len(e.Line.L)))
+	}
+	return enc.Encode(e)
 }
 
 // logKey reads the stream of a call; kind must be one of kinds.
