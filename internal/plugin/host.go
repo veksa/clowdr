@@ -92,10 +92,6 @@ func pluginLabels(name string) map[string]string {
 	return map[string]string{runtime.LabelManaged: "1", runtime.LabelRole: runtime.RolePlugin, runtime.LabelPlugin: name}
 }
 
-// ImageRepo is the repository of the server's registry that holds private plugin images:
-// clowdr.local/plugin/<name>. No project can be called "plugin".
-const ImageRepo = "plugin"
-
 // Host installs, runs and removes plugins, and passes them their requests and events.
 type Host struct {
 	Docker Docker

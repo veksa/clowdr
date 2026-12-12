@@ -17,6 +17,7 @@ import (
 	"github.com/veksa/clowdr/internal/config"
 	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/registry"
+	"github.com/veksa/clowdr/internal/spec"
 	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -235,14 +236,14 @@ func (a *app) pushPluginImage(ctx context.Context, t *target, name, local string
 		return "", fmt.Errorf("image %s has no id", local)
 	}
 	tag := "i-" + id[:12]
-	repo := plugin.ImageRepo + "/" + name + ":" + tag
+	repo := spec.PluginImages + "/" + name + ":" + tag
 	ref := t.client.Host() + "/" + repo
 	if err := run(ctx, nil, "docker", "tag", local, ref); err != nil {
 		return "", err
 	}
 	defer exec.Command("docker", "image", "rm", ref).Run()
 	fmt.Fprintf(a.err, "→ push %s\n", ref)
-	if err := pushImage(ctx, ref, t.client.Host(), plugin.ImageRepo, t.client.Token); err != nil {
+	if err := pushImage(ctx, ref, t.client.Host(), spec.PluginImages, t.client.Token); err != nil {
 		return "", fmt.Errorf("push %s: %w", local, err)
 	}
 	return registry.ImagePrefix + repo, nil
