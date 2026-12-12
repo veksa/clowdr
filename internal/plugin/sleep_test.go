@@ -50,7 +50,14 @@ func TestOnDemandPluginSleepsAndWakes(t *testing.T) {
 		t.Fatalf("a sleeping plugin is still one the server runs: %v", rs)
 	}
 
+	// a route of a kind it was not granted does not wake it
 	w := httptest.NewRecorder()
+	h.Serve(w, httptest.NewRequest("GET", "/v1/x/reg/a", nil), Call{Plugin: "reg", Kind: pluginsdk.RouteAdmin, Prefix: "/v1/x/reg", Admin: true})
+	if w.Code != 404 || state() != "sleeping" {
+		t.Fatalf("an admin route: %d, %s", w.Code, state())
+	}
+
+	w = httptest.NewRecorder()
 	h.Serve(w, httptest.NewRequest("GET", "/x/reg/a", nil), Call{Plugin: "reg", Kind: pluginsdk.RoutePublic, Prefix: "/x/reg"})
 	if w.Code != 200 || w.Body.String() != "plugin saw /public/a" {
 		t.Fatalf("the call that wakes it: %d %s", w.Code, w.Body)

@@ -154,7 +154,10 @@ and these headers, which clowdrd sets after dropping any `X-Clowdr-*` the client
 | `X-Forwarded-Prefix` | the path in front of the plugin's own: `/x/ota`; with `X-Forwarded-Host` it builds the absolute URLs the plugin hands out |
 
 A project or admin request reaches the plugin without its `Authorization` and `Cookie` headers:
-clowdrd checked the token, the plugin never sees it. A public request keeps them. Responses
+clowdrd checked the token, the plugin never sees it. A public request keeps them, except an
+`Authorization` that carries a clowdr token. `X-Real-IP` and `Forwarded` are dropped: the client is
+`X-Forwarded-For`. A route of a kind the plugin was not granted is a 404 before an on-demand
+plugin is woken for it. Responses
 stream through unbuffered; a plugin that does not answer makes it a 502, one that is down a 503.
 
 ### On a project's domains

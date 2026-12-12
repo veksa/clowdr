@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/veksa/clowdr/internal/auth"
 	"github.com/veksa/clowdr/internal/ingress"
 
 	"github.com/veksa/clowdr/pluginsdk"
@@ -69,8 +70,13 @@ func (h *Host) checkMountsFree(name string, mounts []string) error {
 
 // Serve passes r to the plugin. The plugin sees the path after c.Prefix under "/public",
 // "/projects/<project>" or "/admin", so one kind of route never reaches the handlers of
-// another; the token never reaches it.
+// another; a clowdr token never reaches it. A route of a kind the plugin was not granted is
+// refused before a sleeping plugin is woken for it.
 func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
+	if p, err := h.Store.Plugin(c.Plugin); err == nil && !hasGrant(p.Grants, routeCaps[c.Kind]) {
+		http.Error(w, "plugin "+c.Plugin+" has no "+c.Kind+" routes", http.StatusNotFound)
+		return
+	}
 	in, done, err := h.use(r.Context(), c.Plugin)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
@@ -126,8 +132,13 @@ func (h *Host) Serve(w http.ResponseWriter, r *http.Request, c Call) {
 				}
 			}
 			out.Header.Del(ingress.ViaHeader)
-			if c.Kind != pluginsdk.RoutePublic {
+			// the client's address is the one clowdrd sets below, under no other name
+			out.Header.Del("X-Real-Ip")
+			out.Header.Del("Forwarded")
+			if c.Kind != pluginsdk.RoutePublic || auth.Carries(out.Header.Get("Authorization")) {
 				out.Header.Del("Authorization")
+			}
+			if c.Kind != pluginsdk.RoutePublic {
 				out.Header.Del("Cookie")
 			}
 			out.Header.Set(pluginsdk.HeaderRoute, c.Kind)

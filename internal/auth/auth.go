@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -57,6 +58,19 @@ type Tokens interface {
 }
 
 // Check validates a secret against the store.
+// Carries tells whether the value of an Authorization header holds a clowdr token, as a bearer
+// token or the password of basic auth: what a plugin's public routes must never see.
+func Carries(authorization string) bool {
+	scheme, v, _ := strings.Cut(authorization, " ")
+	v = strings.TrimSpace(v)
+	if strings.EqualFold(scheme, "basic") {
+		if b, err := base64.StdEncoding.DecodeString(v); err == nil {
+			_, v, _ = strings.Cut(string(b), ":")
+		}
+	}
+	return strings.HasPrefix(v, prefix)
+}
+
 func Check(ts Tokens, secret string) (Principal, error) {
 	rest, ok := strings.CutPrefix(secret, prefix)
 	if !ok {

@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -248,6 +249,21 @@ func TestServePassesOnlyItsRoutes(t *testing.T) {
 	}
 	if got.URL.RawQuery != "x=1" || got.Header.Get(pluginsdk.HeaderProject) != "" || got.Header.Get(pluginsdk.HeaderRoute) != pluginsdk.RoutePublic || got.Header.Get(pluginsdk.HeaderPrefix) != "/x/ota" {
 		t.Fatalf("request %v %v", got.URL, got.Header)
+	}
+	if got.Header.Get("Authorization") != "Bearer public-may-keep-it" {
+		t.Fatalf("a public route's own authorization: %q", got.Header.Get("Authorization"))
+	}
+	// a clowdr token, a client address under another name: never passed to a public route
+	for _, auth := range []string{"Bearer clw_ab_cd", "Basic " + base64.StdEncoding.EncodeToString([]byte("x:clw_ab_cd"))} {
+		r = httptest.NewRequest("GET", "https://deploy.example.com/x/ota/a", nil)
+		r.Header.Set("Authorization", auth)
+		r.Header.Set("X-Real-IP", "10.0.0.1")
+		r.Header.Set("Forwarded", "for=10.0.0.1")
+		h.Serve(httptest.NewRecorder(), r, Call{Plugin: "ota", Kind: pluginsdk.RoutePublic, Prefix: "/x/ota"})
+		got = p.last()
+		if got.Header.Get("Authorization") != "" || got.Header.Get("X-Real-Ip") != "" || got.Header.Get("Forwarded") != "" {
+			t.Fatalf("passed %v", got.Header)
+		}
 	}
 
 	r = httptest.NewRequest("POST", "https://deploy.example.com/v1/projects/shop/x/ota/updates", strings.NewReader("{}"))
