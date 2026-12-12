@@ -66,17 +66,17 @@ func moves(st *store.Store, stateDir string, started time.Time) []move {
 	}
 }
 
-// moveToPlugins runs the moves; one that fails is returned as a warning and tried again at the
-// next start, the others go on.
-func moveToPlugins(ctx context.Context, st *store.Store, stateDir string, started time.Time, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) []string {
-	var warnings []string
+// moveToPlugins runs the moves; one that fails is returned as a warning, with its plugin in
+// failed, and tried again (settle), the others go on.
+func moveToPlugins(ctx context.Context, st *store.Store, stateDir string, started time.Time, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) (warnings, failed []string) {
 	for _, m := range moves(st, stateDir, started) {
 		if err := moveToPlugin(ctx, st, m, plugins, plat, log); err != nil {
 			log.Error("data of an older clowdrd is not in its plugin: it is not served", "plugin", m.plugin, "err", err)
-			warnings = append(warnings, fmt.Sprintf("%s of an older clowdrd did not move into the %s plugin, so it is not served: %v (it moves again at the next start of clowdrd; journalctl -u clowdrd)", m.what, m.plugin, err))
+			warnings = append(warnings, fmt.Sprintf("%s of an older clowdrd did not move into the %s plugin, so it is not served: %v (tried again in a few minutes, then hourly, and at every start of clowdrd; journalctl -u clowdrd)", m.what, m.plugin, err))
+			failed = append(failed, m.plugin)
 		}
 	}
-	return warnings
+	return warnings, failed
 }
 
 // changedSinceMove warns of a registry that changed in clowdrd's own state after it moved into

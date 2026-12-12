@@ -1,10 +1,18 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/veksa/clowdr/internal/config"
+	"github.com/veksa/clowdr/internal/deploy/fake"
+	"github.com/veksa/clowdr/internal/plugin"
 	"github.com/veksa/clowdr/internal/store"
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -60,5 +68,47 @@ install:
 	}
 	if ota := by["ota"]; ota.Image != "ghcr.io/acme/ota:1" || ota.Memory != 32<<20 || ota.Env[pluginsdk.EnvConfig] != `{"channel":"prod"}` || len(ota.Grants) != 1 {
 		t.Fatalf("ota %+v", ota)
+	}
+}
+
+// TestSettleInstallsOthersWhileAMoveFails: a move that fails (here: the analytics plugin never
+// comes up) holds back only its own plugin; telegram, which delivers the alerts, is still
+// installed, and settle asks to be run again.
+func TestSettleInstallsOthersWhileAMoveFails(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(filepath.Join(root, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	run, err := os.MkdirTemp("", "cp") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(run) })
+	d := fake.NewDocker()
+	d.VolumeRoot = filepath.Join(root, "volumes")
+	plugins := &plugin.Host{Docker: d, Store: st, RunDir: run, Wait: 100 * time.Millisecond, Version: "0.10.0"}
+	plat, err := config.ParsePlatform([]byte(`notify: {telegram: {token: "t", chat_id: "c"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(root, "analytics", "shop"), 0o755)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var w startWarnings
+	if !settle(context.Background(), st, root, time.Now(), plugins, plat, log, &w) {
+		t.Fatal("a failed move is not tried again")
+	}
+	if es, _ := plugins.History("telegram", 10); len(es) != 1 || es[0].Action != "install" {
+		t.Fatalf("telegram was not installed while the analytics move failed: %+v", es)
+	}
+	if len(w.all()) != 1 {
+		t.Fatalf("warnings %v", w.all())
+	}
+}
+
+func TestSettleAfter(t *testing.T) {
+	if settleAfter(0) != time.Minute || settleAfter(100) != time.Hour {
+		t.Fatal(settleAfter(0), settleAfter(100))
 	}
 }

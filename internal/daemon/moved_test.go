@@ -153,7 +153,7 @@ func TestMoveToPlugins(t *testing.T) {
 	ctx := context.Background()
 
 	started := time.Now()
-	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 || len(d.Vols) != 0 {
+	if ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 || len(d.Vols) != 0 {
 		t.Fatalf("a server with nothing to move: %v, volumes %v", ws, d.Vols)
 	}
 	os.MkdirAll(filepath.Join(root, "analytics", "shop"), 0o755)
@@ -161,7 +161,7 @@ func TestMoveToPlugins(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the image never answers here: the data is in place, the move is not marked done
-	ws := moveToPlugins(ctx, st, root, started, plugins, plat, log)
+	ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log)
 	if len(ws) != 2 || !strings.Contains(ws[0], "npm plugin") || !strings.Contains(ws[1], "analytics plugin") {
 		t.Fatalf("plugins that did not come up: %v", ws)
 	}
@@ -187,7 +187,7 @@ func TestMoveToPlugins(t *testing.T) {
 	since, _ := st.MovingSince("analytics", started)
 	st.MarkMoved("analytics", since.Format(time.RFC3339))
 	os.Remove(db)
-	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
+	if ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
 		t.Fatal(ws)
 	}
 	if _, err := os.Stat(db); err == nil {
@@ -206,7 +206,7 @@ func TestMoveToPlugins(t *testing.T) {
 		t.Fatalf("changed since the move: %v", ws)
 	}
 	st.PutPlugin(store.Plugin{Name: "npm", Official: true, Memory: 1 << 20})
-	if ws := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
+	if ws, _ := moveToPlugins(ctx, st, root, started, plugins, plat, log); len(ws) != 0 {
 		t.Fatal(ws)
 	}
 	if _, err := os.Stat(db); err == nil {

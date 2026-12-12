@@ -187,19 +187,15 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	go func() {
 		plugins.Start(ctx)
 		// a move or a declared plugin that failed (no network, a release not published yet) is
-		// tried again every hour, not only at the next start
-		settle := func() bool {
-			ws := moveToPlugins(ctx, st, o.StateDir, started, plugins, plat, log)
-			warnings.set("moves", ws)
-			return len(ws) > 0 || installDeclared(ctx, plugins, plat, log) > 0
-		}
+		// tried again soon, then hourly (settleAfter), not only at the next start
+		settle := func() bool { return settle(ctx, st, o.StateDir, started, plugins, plat, log, warnings) }
 		retry := settle()
 		go plugins.Run(ctx)
-		for retry {
+		for try := 0; retry; try++ {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(settleEvery):
+			case <-time.After(settleAfter(try)):
 			}
 			retry = settle()
 		}
@@ -485,8 +481,25 @@ func (w *startWarnings) all() []string {
 	return out
 }
 
-// settleEvery is how often a move or a declared plugin that failed is tried again.
-const settleEvery = time.Hour
+// settle moves the data of an older clowdrd into its plugins and installs the plugins
+// platform.yml declares, and reports whether something failed and is to be tried again. A move
+// that failed holds back only its own plugin: the others, the one delivering alerts among them,
+// are installed all the same.
+func settle(ctx context.Context, st *store.Store, stateDir string, started time.Time, plugins *plugin.Host, plat *config.Platform, log *slog.Logger, warnings *startWarnings) (retry bool) {
+	ws, failed := moveToPlugins(ctx, st, stateDir, started, plugins, plat, log)
+	warnings.set("moves", ws)
+	return installDeclared(ctx, plugins, plat, log, failed) > 0 || len(ws) > 0
+}
+
+// settleAfter is how long after failed try n (from 0) a move or a declared plugin is tried
+// again: soon at first, as the cause is often brief (a network or GitHub outage), then hourly.
+func settleAfter(n int) time.Duration {
+	steps := []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute}
+	if n < len(steps) {
+		return steps[n]
+	}
+	return time.Hour
+}
 
 // declared is the install of plugin name as platform.yml declares it: its config goes in the
 // environment, as JSON.
@@ -508,7 +521,7 @@ func declared(name string, c config.InstallConf) (store.Plugin, error) {
 // installDeclared installs the plugins platform.yml declares (install, notify.telegram) that are
 // not installed as declared, and returns how many failed. One that fails is logged; platform
 // status lists it as missing.
-func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger) (failed int) {
+func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Platform, log *slog.Logger, held []string) (failed int) {
 	installed, err := plugins.Store.Plugins()
 	if err != nil {
 		log.Error("plugins declared in platform.yml", "err", err)
@@ -519,6 +532,9 @@ func installDeclared(ctx context.Context, plugins *plugin.Host, plat *config.Pla
 		log.Error("plugin declared in platform.yml", "plugin", name, "err", err) // the same next time: platform.yml must change
 	}
 	for _, p := range ps {
+		if slices.Contains(held, p.Name) {
+			continue // its data did not move yet: installed with it (moveToPlugin)
+		}
 		if err := plugins.Ensure(ctx, p); err != nil {
 			log.Error("plugin declared in platform.yml did not install", "plugin", p.Name, "err", err)
 			failed++
