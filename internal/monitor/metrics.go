@@ -45,7 +45,7 @@ func (m *Monitor) sampleContainers(ctx context.Context, sd Statser, now time.Tim
 	}
 	ts := now.UTC().Format(time.RFC3339)
 	for _, v := range svcs {
-		if v.Stopped {
+		if v.Stopped || v.Asleep {
 			continue
 		}
 		rel, err := m.Store.Release(v.Project, v.Name, v.Current)

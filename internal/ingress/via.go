@@ -24,6 +24,15 @@ func FromPluginRoute(r *http.Request) bool {
 	return FromAPISocket(r) && r.Header.Get(ViaHeader) == ViaPluginRoute
 }
 
+// FromServiceRoute returns the service that may sleep nginx passed r for, if it did
+// (spec.Service.SleepAfter).
+func FromServiceRoute(r *http.Request) (project, service string, ok bool) {
+	if !FromAPISocket(r) || r.Header.Get(ViaHeader) != ViaServiceRoute {
+		return "", "", false
+	}
+	return strings.Cut(r.Header.Get(ServiceHeader), "/")
+}
+
 var acmeTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // IsACMEChallenge reports whether r is a plain GET of one HTTP-01 challenge token, with no

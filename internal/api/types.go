@@ -56,6 +56,8 @@ const (
 	// FeaturePluginHost is the server plugin host: /v1/plugins and /x/, the plugins block of a
 	// spec with the deploy hooks, and clowctl <plugin> (clowdrd 0.10.0).
 	FeaturePluginHost = "plugin-host"
+	// FeatureSleep is spec.Service.SleepAfter (clowdrd 0.11.0).
+	FeatureSleep = "sleep"
 )
 
 type RollbackRequest struct {
@@ -118,6 +120,7 @@ type EnvRequest struct {
 type ServiceStatus struct {
 	Name       string            `json:"name"`
 	Stopped    bool              `json:"stopped,omitempty"`
+	Sleeping   bool              `json:"sleeping,omitempty"` // until its next request (spec.Service.SleepAfter)
 	Replicas   int               `json:"replicas"`
 	Memory     int64             `json:"memory,omitempty"`
 	Domains    []string          `json:"domains,omitempty"`

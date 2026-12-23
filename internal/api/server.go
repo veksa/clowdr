@@ -117,7 +117,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		http.ServeFile(w, r, filepath.Join(ACMEDir, token))
 	})
-	return s.logRequests(onlyACMEFromSocket(mux))
+	return s.sleepers(s.logRequests(onlyACMEFromSocket(mux)))
 }
 
 // onlyACMEFromSocket lets a request that came through nginx but not through its deploy-host
@@ -238,7 +238,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool { return plugins
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request) {
 	v := Version{Version: s.Version, Registry: s.RegistryKind, Principal: principal(r).Name()}
-	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate, FeatureIndexNow)
+	v.Features = append(v.Features, FeatureAllowOutdated, FeatureMigrate, FeatureIndexNow, FeatureSleep)
 	if s.Plugins != nil {
 		v.Features = append(v.Features, FeaturePluginHost)
 		v.Plugins = s.Plugins.Installed()
@@ -488,7 +488,7 @@ type statser interface {
 }
 
 func (s *Server) status(ctx context.Context, v store.Service, withStats bool) ServiceStatus {
-	st := ServiceStatus{Name: v.Name, Stopped: v.Stopped, Replicas: v.Spec.Replicas, Memory: v.Spec.Memory, Domains: v.Spec.Domains, Spec: v.Spec}
+	st := ServiceStatus{Name: v.Name, Stopped: v.Stopped, Sleeping: v.Asleep, Replicas: v.Spec.Replicas, Memory: v.Spec.Memory, Domains: v.Spec.Domains, Spec: v.Spec}
 	rel, err := s.Store.Release(v.Project, v.Name, v.Current)
 	if err != nil {
 		return st
@@ -498,6 +498,9 @@ func (s *Server) status(ctx context.Context, v store.Service, withStats bool) Se
 		cs := ContainerStatus{Name: c, State: "missing"}
 		if ci, err := s.Engine.Docker.ContainerInspect(ctx, c); err == nil {
 			cs.State = ci.State.Status
+			if v.Asleep && !ci.State.Running {
+				cs.State = "sleeping"
+			}
 			cs.Started = ci.State.StartedAt
 			cs.Restarts = ci.RestartCount
 			cs.OOM = ci.State.OOMKilled

@@ -373,6 +373,8 @@ func (a *app) psCmd() *cobra.Command {
 				switch {
 				case s.Stopped:
 					state = "stopped"
+				case s.Sleeping:
+					state = "sleeping"
 				case s.Release == nil:
 					state = "not deployed"
 				case ready < len(s.Containers):
@@ -429,8 +431,14 @@ func (a *app) statusCmd() *cobra.Command {
 				}
 				fmt.Fprintf(a.out, "Route:     %s → %s\n", r.Path, target)
 			}
-			if s.Stopped {
+			if d := s.Spec.SleepAfter; d > 0 {
+				fmt.Fprintf(a.out, "Sleeps:    after %s without a request\n", d)
+			}
+			switch {
+			case s.Stopped:
 				fmt.Fprintln(a.out, "State:     stopped")
+			case s.Sleeping:
+				fmt.Fprintln(a.out, "State:     sleeping until its next request")
 			}
 			fmt.Fprintln(a.out)
 			w := a.table("CONTAINER", "STATE", "STARTED", "RESTARTS", "CPU", "MEM")
@@ -1194,7 +1202,11 @@ func (a *app) printPlatformStatus(st api.PlatformStatus) {
 		if p.Quota > 0 {
 			quota = config.FormatBytes(p.Quota)
 		}
-		fmt.Fprintf(w, "%s\t%d\t%d\t%s / %s\n", p.Name, p.Services, p.Running, human(p.Reserved), quota)
+		running := fmt.Sprint(p.Running)
+		if p.Sleeping > 0 {
+			running += fmt.Sprintf(" (%d sleeping)", p.Sleeping)
+		}
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s / %s\n", p.Name, p.Services, running, human(p.Reserved), quota)
 	}
 	w.Flush()
 	if len(st.Plugins) > 0 {
@@ -1356,7 +1368,7 @@ func (a *app) confirmAllowOutdated(ctx context.Context, c *api.Client) bool {
 }
 
 // withServerFeatures checks that the server can take sp: a route to a plugin or a plugins block
-// needs its plugin host.
+// needs its plugin host, sleep_after a server that wakes the service again.
 func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Service) (spec.Service, error) {
 	needs := ""
 	for _, r := range sp.Routes {
@@ -1368,14 +1380,17 @@ func (a *app) withServerFeatures(ctx context.Context, c *api.Client, sp spec.Ser
 	if needs == "" && len(sp.Plugins) > 0 {
 		needs = "it has a plugins block (or indexnow)"
 	}
-	if needs == "" {
+	if needs == "" && sp.SleepAfter == 0 {
 		return sp, nil
 	}
 	var v api.Version
 	if err := c.Do(ctx, "GET", "/v1/version", nil, &v); err != nil {
 		return sp, err
 	}
-	if !slices.Contains(v.Features, api.FeaturePluginHost) {
+	if sp.SleepAfter > 0 && !slices.Contains(v.Features, api.FeatureSleep) {
+		return sp, fmt.Errorf("service %s: sleep_after: clowdrd %s cannot put a service to sleep (needs 0.11.0 or newer): upgrade the server first", sp.Name, v.Version)
+	}
+	if needs != "" && !slices.Contains(v.Features, api.FeaturePluginHost) {
 		return sp, fmt.Errorf("service %s: %s, and this server has no plugin host (clowdrd 0.10.0 or newer has)", sp.Name, needs)
 	}
 	return sp, nil

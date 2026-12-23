@@ -18,7 +18,8 @@ import (
 //     release: only the bookkeeping after the switch is missing) or never did (failed, and
 //     its containers are removed; they never got traffic).
 //   - Containers of the current release are started when they are not running (a stop-first
-//     deploy stopped them, or the host rebooted), and stopped for services that are stopped.
+//     deploy stopped them, or the host rebooted), and stopped for services that are stopped or
+//     asleep.
 //   - Containers of the previous release are drained: the switch happened, the drain did not.
 //   - What still carries a project's old name after a rename is removed: traffic has moved.
 //   - Migrate containers are removed: their run was cut off with the deploy that ran it, and
@@ -109,9 +110,9 @@ func (e *Engine) recoverService(ctx context.Context, v store.Service) error {
 			continue
 		}
 		switch {
-		case v.Stopped && ci.State.Running:
+		case (v.Stopped || v.Asleep) && ci.State.Running:
 			e.Docker.ContainerStop(ctx, name, cur.Spec.StopGrace)
-		case !v.Stopped && !ci.State.Running && !ci.State.Restarting:
+		case !v.Stopped && !v.Asleep && !ci.State.Running && !ci.State.Restarting:
 			e.Log.Info("recover: starting a container of the current release", "container", name)
 			if err := e.Docker.ContainerStart(ctx, name); err != nil {
 				e.event(ctx, v.Project, v.Name, "recover", true, fmt.Sprintf("start %s: %v", name, err))

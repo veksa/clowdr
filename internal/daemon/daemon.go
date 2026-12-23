@@ -331,6 +331,20 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		}
 	}()
 
+	// Services with sleep_after go to sleep here.
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				eng.SleepIdle(ctx)
+			}
+		}
+	}()
+
 	// Housekeeping.
 	go func() {
 		t := time.NewTicker(10 * time.Minute)

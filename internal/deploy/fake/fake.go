@@ -42,6 +42,9 @@ type Job struct {
 }
 
 type Docker struct {
+	// IP, when set, is the address of every container: a test server answers for them. Without it
+	// a container's address is its name.
+	IP       string
 	mu       sync.Mutex
 	ByName   map[string]*Container
 	Local    map[string]bool // local images
@@ -274,13 +277,13 @@ func (f *Docker) ContainerInspect(_ context.Context, id string) (runtime.Contain
 	ci.NetworkSettings.Networks = map[string]struct {
 		IPAddress string
 		Aliases   []string
-	}{c.Config.Network: {IPAddress: id}}
+	}{c.Config.Network: {IPAddress: f.addr(id)}}
 	for n, members := range f.Networks {
 		if slices.Contains(members, id) {
 			ci.NetworkSettings.Networks[n] = struct {
 				IPAddress string
 				Aliases   []string
-			}{IPAddress: id}
+			}{IPAddress: f.addr(id)}
 		}
 	}
 	return ci, nil
@@ -370,6 +373,13 @@ func (f *Docker) RunningWith(prefix string) []string {
 	return out
 }
 
+func (f *Docker) addr(id string) string {
+	if f.IP != "" {
+		return f.IP
+	}
+	return id
+}
+
 // Prober: a container is healthy unless its image is in sick.
 type Prober struct {
 	D    *Docker
@@ -389,6 +399,13 @@ func (p Prober) Probe(_ context.Context, u string) error {
 	p.D.mu.Lock()
 	defer p.D.mu.Unlock()
 	c := p.D.ByName[name]
+	if name == p.D.IP {
+		for _, other := range p.D.ByName {
+			if other.Running {
+				c = other
+			}
+		}
+	}
 	if c == nil || p.Sick[c.Config.Image] {
 		return errors.New("connection refused")
 	}

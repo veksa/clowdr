@@ -199,3 +199,38 @@ func TestRenderUpstreamsHasNoSites(t *testing.T) {
 		t.Fatalf("the project config does not start with the same upstreams:\n%s\n---\n%s", got, full)
 	}
 }
+
+// A service that may sleep gets its requests through clowdrd, from its own domains and from
+// another service's route; the others do not, nor does it once it is stopped.
+func TestRenderSleepAfter(t *testing.T) {
+	admin := svc(spec.Service{
+		Name: "admin", Port: 3000, Domains: []string{"admin.example.com"}, SleepAfter: 15 * time.Minute,
+		Health: spec.Health{Path: "/health"},
+		Routes: []spec.Route{{Path: "/ws", Timeout: time.Hour, Buffering: ptr(false)}},
+	})
+	web := svc(spec.Service{Name: "web", Port: 80, Domains: []string{"example.com"}, Routes: []spec.Route{{Path: "/admin/", Service: "admin"}}})
+	got, err := RenderProject("shop", []ServiceView{
+		{Spec: admin, Targets: []string{"shop-admin-r1-1:3000", "shop-admin-r1-2:3000"}},
+		{Spec: web, Targets: []string{"shop-web-r2-1:80"}},
+	}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "sleep.conf", got)
+
+	// In a switch nginx resolves the names of both releases: the next one may need them.
+	switching := RenderUpstreams("shop", []ServiceView{{Spec: admin, Targets: []string{"shop-admin-r1-1:3000", "shop-admin-r2-1:3000"}, Switching: true}})
+	if !strings.Contains(switching, "server shop-admin-r2-1:3000 resolve") {
+		t.Fatalf("not resolved ahead of the switch:\n%s", switching)
+	}
+
+	stopped, err := RenderProject("shop", []ServiceView{{Spec: admin}}, Options{})
+	if err != nil || strings.Contains(stopped, "__wake") {
+		t.Fatalf("%v\n%s", err, stopped)
+	}
+	// No raw snippet can point at the upstream of clowdrd.
+	web.NginxExtra = "location /x { proxy_pass http://shop__admin__wake; }"
+	if _, err := RenderProject("shop", []ServiceView{{Spec: web, Targets: []string{"shop-web-r2-1:80"}}}, Options{}); err == nil {
+		t.Fatal("proxy_pass to the wake upstream was accepted")
+	}
+}

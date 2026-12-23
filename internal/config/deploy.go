@@ -61,6 +61,7 @@ type Service struct {
 	MaxBody    *Bytes              `yaml:"max_body"`
 	Timeout    Duration            `yaml:"timeout"`
 	NginxExtra string              `yaml:"nginx_extra"`
+	SleepAfter Duration            `yaml:"sleep_after"`
 	Volumes    []string            `yaml:"volumes"`
 	Env        []string            `yaml:"env"`
 	Uses       []string            `yaml:"uses"`
@@ -252,16 +253,23 @@ func (d *Deploy) validate() error {
 	if len(envs) == 0 {
 		envs = []string{""}
 	}
+	reachable := map[string]bool{}
 	for _, env := range envs {
 		specs, err := d.Specs(env)
 		if err != nil {
 			return err
 		}
+		maps.Copy(reachable, spec.Reachable(specs))
 		if err := spec.ValidateProject(specs); err != nil {
 			if env != "" {
 				return fmt.Errorf("env %s: %w", env, err)
 			}
 			return err
+		}
+	}
+	for _, name := range d.ServiceNames() {
+		if d.Services[name].SleepAfter > 0 && !reachable[name] {
+			return fmt.Errorf("service %s: sleep_after: it has no domain and no route leads to it, so no request would wake it", name)
 		}
 	}
 	return nil
@@ -320,6 +328,7 @@ func (d *Deploy) Spec(name, env string) (spec.Service, error) {
 		TLS:        s.TLS,
 		Timeout:    s.Timeout.D(),
 		NginxExtra: s.NginxExtra,
+		SleepAfter: s.SleepAfter.D(),
 		Env:        s.Env,
 		Uses:       s.Uses,
 		ExposeTo:   s.ExposeTo,

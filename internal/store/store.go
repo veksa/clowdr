@@ -58,7 +58,10 @@ type Service struct {
 	Previous uint64            `json:"previous,omitempty"` // kept for rollback
 	Env      map[string]string `json:"env,omitempty"`      // values set with `clowctl env set`
 	Stopped  bool              `json:"stopped,omitempty"`
-	Updated  time.Time         `json:"updated"`
+	// Asleep: clowdrd stopped the containers of an idle service (Spec.SleepAfter) and starts them
+	// on its next request. Unlike a stopped one it stays in nginx and in the quota.
+	Asleep  bool      `json:"asleep,omitempty"`
+	Updated time.Time `json:"updated"`
 }
 
 // Activate makes release the service's active one with spec sp and starts it; the release it
@@ -69,7 +72,7 @@ func (v *Service) Activate(sp spec.Service, release uint64) {
 		v.Previous = v.Current
 	}
 	v.Current = release
-	v.Stopped = false
+	v.Stopped, v.Asleep = false, false
 }
 
 // PatchEnv sets and then unsets env values and returns the size of the env, names and values
@@ -349,7 +352,13 @@ func (s *Store) SetSpec(project, name string, sp spec.Service) error {
 
 // SetStopped records whether the service's containers are stopped (out of nginx and the quota).
 func (s *Store) SetStopped(project, name string, stopped bool) error {
-	_, err := s.UpdateService(project, name, func(v *Service) error { v.Stopped = stopped; return nil })
+	_, err := s.UpdateService(project, name, func(v *Service) error { v.Stopped, v.Asleep = stopped, false; return nil })
+	return err
+}
+
+// SetAsleep records whether the service sleeps until its next request.
+func (s *Store) SetAsleep(project, name string, asleep bool) error {
+	_, err := s.UpdateService(project, name, func(v *Service) error { v.Asleep = asleep; return nil })
 	return err
 }
 

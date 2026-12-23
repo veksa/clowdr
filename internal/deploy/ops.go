@@ -54,10 +54,12 @@ func (e *Engine) Exec(ctx context.Context, project, service string, replica int,
 	if len(cmd) == 0 {
 		return "", -1, errors.New("no command")
 	}
-	svc, err := e.Store.Service(project, service)
+	// a sleeping service wakes for it, and does not fall asleep under it
+	svc, done, err := e.hold(ctx, project, service, "exec")
 	if err != nil {
 		return "", -1, fmt.Errorf("service %s/%s: %w", project, service, err)
 	}
+	defer done()
 	cur, err := e.Store.Release(project, service, svc.Current)
 	if err != nil || len(cur.Containers) == 0 {
 		return "", -1, errors.New("service has no running release")

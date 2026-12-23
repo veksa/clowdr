@@ -66,8 +66,9 @@ type CertStatus struct {
 type ProjectStatus struct {
 	Name     string `json:"name"`
 	Services int    `json:"services"`
-	Running  int    `json:"running"`  // services that are not stopped
-	Reserved int64  `json:"reserved"` // memory limits of the running replicas
+	Running  int    `json:"running"`            // services that are neither stopped nor asleep
+	Sleeping int    `json:"sleeping,omitempty"` // services asleep until their next request
+	Reserved int64  `json:"reserved"`           // memory limits of the replicas of both
 	Quota    int64  `json:"quota,omitempty"`
 }
 
@@ -152,7 +153,11 @@ func (s *Server) platformStatus(w http.ResponseWriter, r *http.Request) {
 			if v.Stopped {
 				continue
 			}
-			pst.Running++
+			if v.Asleep {
+				pst.Sleeping++
+			} else {
+				pst.Running++
+			}
 			pst.Reserved += int64(v.Spec.Replicas) * v.Spec.Memory
 		}
 		st.Projects = append(st.Projects, pst)

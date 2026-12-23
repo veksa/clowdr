@@ -55,6 +55,17 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 	if err != nil {
 		return err
 	}
+	// A sleeping service moves awake: what follows starts, stops and restores running containers.
+	for i, v := range svcs {
+		if !v.Asleep {
+			continue
+		}
+		progress("waking %s", v.Name)
+		if err := e.wake(ctx, v, "rename"); err != nil {
+			return err
+		}
+		svcs[i].Asleep = false
+	}
 	e.renames.Store(name, old)
 	defer e.renames.Delete(name)
 

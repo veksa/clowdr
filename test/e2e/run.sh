@@ -107,6 +107,39 @@ eventually env CLOWDR_TOKEN= clowctl --context e2e project rename store shop --y
 eventually no_store_containers || fail "containers of the new name left after renaming back"
 sed -i 's/^project: store/project: shop/' deploy.yml
 
+step "sleep after a minute without a request, wake on the next one"
+none_running() { [ -z "$(docker ps -q --filter label=clowdr.project=shop --filter label=clowdr.role=service)" ]; }
+echo '    sleep_after: 1m' >>deploy.yml
+release v-sleep
+[ "$(get release.txt)" = v-sleep ] || fail "v-sleep is not served"
+systemctl stop clowdrd # its requests go through clowdrd
+curl -s -D "$WORK/down" -o /dev/null --max-time 5 -H "Host: $DOMAIN" http://127.0.0.1/release.txt
+grep -q " 503 " "$WORK/down" && grep -qi "^retry-after:" "$WORK/down" || fail "no 503 with Retry-After while clowdrd is down"
+systemctl start clowdrd
+eventually clowctl --context e2e version
+eventually get release.txt
+within 150 has sleeping cc ps || fail "the service did not fall asleep"
+within 30 none_running || fail "a sleeping service has a running container"
+has sleeping cc status web || fail "status does not say it sleeps"
+systemctl restart clowdrd
+eventually clowctl --context e2e version
+sleep 3
+none_running || fail "a clowdrd restart woke the service"
+wakers=()
+for i in $(seq 20); do
+	curl -fsS --max-time 40 -H "Host: $DOMAIN" http://127.0.0.1/release.txt >"$WORK/wake.$i" &
+	wakers+=($!)
+done
+for pid in "${wakers[@]}"; do wait "$pid" || fail "a request to a sleeping service failed"; done
+for i in $(seq 20); do
+	[ "$(cat "$WORK/wake.$i")" = v-sleep ] || fail "a request to a sleeping service got: $(cat "$WORK/wake.$i")"
+done
+eventually has woke cc events
+if docker logs --since 1m clowdr-nginx 2>&1 | grep "could not be resolved"; then
+	fail "nginx looks up the containers of a sleeping service"
+fi
+[ "$(cc events | grep -c woke)" -eq 1 ] || fail "20 requests at once woke the service more than once"
+
 step "remove the service"
 cc rm web --yes
 eventually not_served || fail "a removed service still answers"

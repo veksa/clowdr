@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -17,6 +19,7 @@ import (
 	"github.com/veksa/clowdr/internal/apitest"
 	"github.com/veksa/clowdr/internal/deploy/fake"
 	"github.com/veksa/clowdr/internal/logs"
+	"github.com/veksa/clowdr/internal/spec"
 )
 
 // harness runs clowctl commands in a project directory against an in-process clowdrd.
@@ -487,5 +490,47 @@ func TestPluginCommands(t *testing.T) {
 		if _, _, err := h.run(args...); err == nil {
 			t.Errorf("%v of a plugin that is not installed", args)
 		}
+	}
+}
+
+func TestSleepAfter(t *testing.T) {
+	h := newHarness(t)
+	os.WriteFile(filepath.Join(h.dir, "deploy.yml"), []byte(shopDeploy+"    sleep_after: 15m\n"), 0o644)
+	h.ok("project", "create", "shop", "--domains", "shop.example.com", "--memory", "256m")
+	h.ok("deploy")
+	h.ok("diff")
+	contains(t, h.ok("status", "web"), "after 15m0s without a request")
+	contains(t, h.ok("version"), "sleep")
+
+	if err := h.srv.Store.SetAsleep("shop", "web", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range h.srv.Docker.RunningWith("shop-web-") {
+		h.srv.Docker.ContainerStop(context.Background(), c, 0)
+	}
+	contains(t, h.ok("ps"), "sleeping")
+	contains(t, h.ok("top", "--once"), "sleeping")
+	contains(t, h.ok("status", "web"), "sleeping until its next request")
+	contains(t, h.ok("platform", "status"), "0 (1 sleeping)")
+	h.ok("start", "web")
+	if out := h.ok("ps"); strings.Contains(out, "sleeping") {
+		t.Fatalf("still sleeping after start:\n%s", out)
+	}
+}
+
+// A server that does not know sleep_after would drop it without a word.
+func TestSleepAfterNeedsAServerThatWakes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(api.Version{Version: "0.10.0", Features: []string{api.FeaturePluginHost}})
+	}))
+	defer srv.Close()
+	a, c := &app{}, api.NewClient(srv.URL, "clw_x_y", "")
+	if _, err := a.withServerFeatures(context.Background(), c, spec.Service{Name: "web", SleepAfter: time.Hour}); err == nil {
+		t.Fatal("no error")
+	} else {
+		contains(t, err.Error(), "sleep_after", "0.10.0", "0.11.0")
+	}
+	if _, err := a.withServerFeatures(context.Background(), c, spec.Service{Name: "web"}); err != nil {
+		t.Fatal(err)
 	}
 }

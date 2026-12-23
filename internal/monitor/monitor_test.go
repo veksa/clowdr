@@ -721,3 +721,40 @@ func TestPluginCrashIsAnAlertOfTheServer(t *testing.T) {
 		t.Fatalf("server events: %v", kinds)
 	}
 }
+
+// A service that sleeps (spec.Service.SleepAfter) and wakes many times is no restart loop, is not
+// probed and has no crash; one that crashes after a wake has.
+func TestSleepingServiceIsQuiet(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for range 10 {
+		f.d.stop("shop-api-r1-1", true)
+		f.m.handle(ctx, ev("die", "shop-api-r1-1", 1, "exitCode", "143"))
+		f.d.stop("shop-api-r1-1", false)
+		f.m.handle(ctx, ev("start", "shop-api-r1-1", 1))
+	}
+	f.m.flushPending()
+	if got := f.sent(); len(got) != 0 {
+		t.Fatalf("alerts for a service that sleeps and wakes: %q", got)
+	}
+	for range 2 * f.m.RestartLoop {
+		f.m.handle(ctx, ev("start", "shop-api-r1-1", 1))
+	}
+	f.m.flushPending()
+	if got := f.sent(); len(got) == 0 {
+		t.Fatal("no alert for a restart loop")
+	}
+}
+
+func TestSleepingServiceIsNotProbed(t *testing.T) {
+	f := newFixture(t)
+	f.m.Store.SetAsleep("shop", "api", true)
+	f.p.down = true
+	f.m.Every = time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	f.m.watchHealth(ctx)
+	if got := f.sent(); len(got) != 0 {
+		t.Fatalf("alerts for a sleeping service: %q", got)
+	}
+}

@@ -149,6 +149,7 @@ also trims the docker build cache to `--keep-cache` (20GB). `--no-gc` skips the 
 | `port`, `health` | container port; `health: /health` or `{path, interval, timeout, successes}` gates the switch |
 | `memory`, `replicas` | container memory limit (required when the project has a quota); number of copies behind one upstream. Every container also gets `limits.pids` (1024) and `limits.cpus` from platform.yml, `no-new-privileges` and no `NET_RAW` |
 | `drain`, `stop_grace`, `switch` | how long old copies keep serving; SIGTERM grace; `stop-first` for services that must not run twice |
+| `sleep_after` | `15m`: stop the containers after this long without a request and start them on the next one, which waits; 1m to 7 days, off by default ([below](#services-that-sleep)) |
 | `domains` | per env: `{prod: [api.example.com]}`; must be allowed for the project on the server |
 | `routes` | `{path, service, plugin, timeout, buffering, max_body}`; `service` routes a path to another service, `plugin` a folder (`/_ota/`) to a server plugin's public routes on the service's own domains ([docs/plugin-dev.md](docs/plugin-dev.md#on-a-projects-domains)) |
 | `tls: direct` | domain not behind Cloudflare: clowdr gets a Let's Encrypt certificate. Without it the domain answers only connections from `trusted_proxies` (Cloudflare by default), so the site cannot be reached past Cloudflare by the server's IP |
@@ -294,6 +295,45 @@ Capabilities and the container: [docs/plugin-host.md](docs/plugin-host.md); the 
 
 When there is not enough memory for two copies (or with `switch: stop-first`), the old copy is
 stopped first and started again if the new one fails.
+
+## Services that sleep
+
+A service used a few times a day, such as an admin panel, can give its memory back in between:
+
+```yaml
+services:
+  admin:
+    port: 3000
+    health: /health
+    sleep_after: 15m
+```
+
+After 15 minutes without a request clowdrd stops its containers; `ps`, `top` and `status` show
+`sleeping`. The next request starts them, waits until `health` answers and is then served, so its
+visitor waits as long as the service takes to start. Requests that arrive together wait for the
+same start. If the service is not up in 30 seconds, or does not start at all, they get a 503 with
+`Retry-After`; a failed start is an alert, and is tried again after 15 seconds at the earliest.
+
+- An open request or WebSocket keeps the service awake, however long it lasts. So does every
+  request nginx passes to it: a bot's or an uptime check's wakes it like any other.
+- Sleeping is not stopped: the service stays in nginx and its memory still counts towards the
+  project's quota and the room for a deploy, so it always has room to wake. The memory it gives
+  back is the server's, for its page cache and peaks.
+- `deploy`, `rollback`, `restart`, `scale`, `start`, `exec` and `project rename` wake it. A deploy
+  that fails leaves it asleep. A restart of clowdrd leaves it asleep too, and starts the idle time
+  of the others again.
+- It needs a `port`, a `health` path, and a domain or another service's route that leads to it.
+  `expose_to`, a `proxy_pass` in its `nginx_extra` and a timeout of 30 seconds or less are refused.
+  A `proxy_pass` to it in another service's `nginx_extra` gets a 502: use `routes`.
+- Not for a service that works between requests (timers, queues): it does not while it sleeps. A
+  request another container sends to it directly (`http://admin:3000`) neither wakes it nor keeps
+  it awake.
+- Its requests go through clowdrd, which counts them. While clowdrd restarts (an update) they get
+  the 503 too, and an open WebSocket is cut and has to reconnect. That takes a second, or up to 30
+  when clowdrd still finishes requests or removes the old containers of a deploy.
+
+What it costs: one look at the services in the state every 30 seconds, and 64 KB of nginx memory for
+each service that uses it. Services without `sleep_after` are served by nginx alone, as before.
 
 ## Development
 

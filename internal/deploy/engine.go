@@ -138,6 +138,9 @@ type Engine struct {
 	quotaM   sync.Mutex
 	reserved map[string]int64
 	drains   sync.WaitGroup
+	naps     sync.Map // project/service -> *nap, the requests of services that may sleep
+	// wakeWait is spec.WakeWait, shorter in tests.
+	wakeWait time.Duration
 }
 
 func New(d Docker, st *store.Store, platform func() *config.Platform, ing *ingress.Controller, log *slog.Logger, h Hooks) *Engine {
@@ -150,7 +153,7 @@ func New(d Docker, st *store.Store, platform func() *config.Platform, ing *ingre
 			return err == nil
 		}
 	}
-	return &Engine{Docker: d, Store: st, Platform: platform, Ingress: ing, Log: log, ResolveSettle: time.Second, hooks: h}
+	return &Engine{Docker: d, Store: st, Platform: platform, Ingress: ing, Log: log, ResolveSettle: time.Second, hooks: h, wakeWait: spec.WakeWait}
 }
 
 func (e *Engine) lock(project, service string) func() {
@@ -163,6 +166,24 @@ func (e *Engine) lock(project, service string) func() {
 		mu.Unlock()
 		g.RUnlock()
 	}
+}
+
+// tryLock is lock for work that can wait for another time: ok is false while an operation holds it.
+func (e *Engine) tryLock(project, service string) (unlock func(), ok bool) {
+	g := e.gate(project)
+	if !g.TryRLock() {
+		return nil, false
+	}
+	m, _ := e.locks.LoadOrStore(project+"/"+service, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	if !mu.TryLock() {
+		g.RUnlock()
+		return nil, false
+	}
+	return func() {
+		mu.Unlock()
+		g.RUnlock()
+	}, true
 }
 
 func (e *Engine) gate(project string) *sync.RWMutex {
@@ -515,7 +536,9 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 		return fail(err)
 	}
 	defer e.unreserve(req.Project, s.Name)
-	if stopFirst && old != nil {
+	// The containers of a sleeping service are down already, and stay down if this release fails.
+	stopOld := stopFirst && old != nil && !svc.Asleep
+	if stopOld {
 		progress("stop-first: stopping r%d before starting r%d", old.ID, rel.ID)
 		for _, c := range old.Containers {
 			e.Docker.ContainerStop(ctx, c, old.Spec.StopGrace)
@@ -527,7 +550,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 		for _, c := range started {
 			e.Docker.ContainerRemove(context.WithoutCancel(ctx), c)
 		}
-		if stopFirst && old != nil {
+		if stopOld {
 			progress("starting previous release r%d again", old.ID)
 			for _, c := range old.Containers {
 				e.Docker.ContainerStart(context.WithoutCancel(ctx), c)
@@ -608,7 +631,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 	if old != nil {
 		old.Status = store.StatusSuperseded
 		e.Store.PutRelease(*old)
-		e.drain(*old, stopFirst, progress)
+		e.drain(*old, stopFirst || svc.Asleep, progress)
 	}
 	e.gc(context.WithoutCancel(ctx), req.Project, s.Name)
 	verb := "deployed"
@@ -774,8 +797,9 @@ func (e *Engine) projectMemory(project, except string) (int64, error) {
 }
 
 // freeMemory estimates memory not promised to any clowdr container: total minus the
-// platform reserve minus every running container's limit, and the reserve of every plugin,
-// running or asleep: one that sleeps wakes on its next call and needs it then. -1 when unknown.
+// platform reserve minus every running container's limit, the limit of every sleeping service
+// and the reserve of every plugin, running or asleep: one that sleeps wakes on its next call and
+// needs it then. -1 when unknown.
 func (e *Engine) freeMemory(ctx context.Context) (int64, error) {
 	info, err := e.Docker.Info(ctx)
 	if err != nil || info.MemTotal == 0 {
@@ -785,9 +809,13 @@ func (e *Engine) freeMemory(ctx context.Context) (int64, error) {
 	if err != nil {
 		return -1, err
 	}
+	asleep, err := e.sleeping()
+	if err != nil {
+		return -1, err
+	}
 	var promised int64
 	for _, c := range cs {
-		if c.State != "running" && c.Labels[runtime.LabelRole] != runtime.RolePlugin {
+		if c.State != "running" && c.Labels[runtime.LabelRole] != runtime.RolePlugin && !asleep[c.Name()] {
 			continue
 		}
 		promised += memoryLabel(c.Labels)
@@ -1140,6 +1168,7 @@ func (e *Engine) Start(ctx context.Context, project, service string, progress Pr
 	if err := e.Store.SetStopped(project, service, false); err != nil {
 		return err
 	}
+	e.nap(project, service).use(0)
 	return e.RenderProject(ctx, project)
 }
 
@@ -1273,7 +1302,8 @@ func (e *Engine) renderProject(project string) (string, error) {
 				view.Targets = targets(r.Containers, v.Spec.Port)
 			}
 			if len(view.Targets) > 0 {
-				view.Targets = append(view.Targets, e.overlaps[project+"/"+v.Name]...)
+				next := e.overlaps[project+"/"+v.Name]
+				view.Targets, view.Switching = append(view.Targets, next...), len(next) > 0
 			}
 		}
 		views = append(views, view)

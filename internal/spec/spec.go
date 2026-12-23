@@ -28,6 +28,9 @@ type Service struct {
 	MaxBody    *int64        `json:"max_body,omitempty"`
 	Timeout    time.Duration `json:"timeout,omitempty"`
 	NginxExtra string        `json:"nginx_extra,omitempty"`
+	// SleepAfter stops the service's containers after this long without a request; the next one
+	// starts them and waits until they are healthy. 0 = never.
+	SleepAfter time.Duration `json:"sleep_after,omitempty"`
 	Volumes    []Volume      `json:"volumes,omitempty"`
 	Env        []string      `json:"env,omitempty"` // names whose values come from `clowctl env set`
 	Uses       []string      `json:"uses,omitempty"`
@@ -124,6 +127,13 @@ type Volume struct {
 	Target string `json:"target"`
 	RO     bool   `json:"ro,omitempty"`
 }
+
+// Limits of SleepAfter, and how long a request waits for a sleeping service before it gets a 503.
+const (
+	MinSleepAfter = time.Minute
+	MaxSleepAfter = 7 * 24 * time.Hour
+	WakeWait      = 30 * time.Second
+)
 
 // MaxMemory is the largest memory limit of one replica, 1 TiB.
 const MaxMemory = 1 << 40
@@ -292,6 +302,9 @@ func (s *Service) Validate() error {
 			return errf("plugins.%s: larger than 64 KB", name)
 		}
 	}
+	if err := s.validateSleep(); err != nil {
+		return errf("sleep_after: %w", err)
+	}
 	if s.IndexNowKey != "" && !ValidIndexNowKey(s.IndexNowKey) {
 		return errf("indexnow key must be 8 to 128 letters, digits or '-'")
 	}
@@ -303,11 +316,63 @@ func (s *Service) Validate() error {
 	return nil
 }
 
+// proxyPassRe finds a proxy_pass directive in a raw snippet, and none of its longer namesakes.
+var proxyPassRe = regexp.MustCompile(`\bproxy_pass\b`)
+
+// validateSleep refuses what would leave a sleeping service unreachable: only a request nginx
+// passes to it wakes it, and it answers once its health check does.
+func (s *Service) validateSleep() error {
+	switch {
+	case s.SleepAfter == 0:
+		return nil
+	case s.SleepAfter < MinSleepAfter || s.SleepAfter > MaxSleepAfter:
+		return fmt.Errorf("must be between %s and %s", MinSleepAfter, MaxSleepAfter)
+	case s.Port == 0 || s.Health.Path == "":
+		return errors.New("needs a port and a health path: a request waits for them when it wakes the service")
+	case len(s.ExposeTo) > 0:
+		return errors.New("not with expose_to: other projects reach the container without nginx, which would not wake it")
+	}
+	extras, timeouts := []string{s.NginxExtra}, []time.Duration{s.Timeout}
+	for _, r := range s.Routes {
+		if r.Plugin == "" {
+			extras, timeouts = append(extras, r.NginxExtra), append(timeouts, r.Timeout)
+		}
+	}
+	if slices.ContainsFunc(extras, proxyPassRe.MatchString) {
+		return errors.New("not with a proxy_pass in nginx_extra: it reaches the container without waking it")
+	}
+	if slices.ContainsFunc(timeouts, shorterThanWake) {
+		return fmt.Errorf("a timeout must be longer than %s, the time a request may wait for the service to wake", WakeWait)
+	}
+	return nil
+}
+
+// shorterThanWake reports whether nginx would give up on a request before clowdrd answers it.
+func shorterThanWake(timeout time.Duration) bool { return timeout > 0 && timeout <= WakeWait }
+
+// Reachable returns the services requests from outside get to: they have a domain, or a route of
+// one that has leads to them. No other service that sleeps would ever wake.
+func Reachable(services []Service) map[string]bool {
+	out := map[string]bool{}
+	for _, s := range services {
+		if len(s.Domains) == 0 {
+			continue
+		}
+		out[s.Name] = true
+		for _, r := range s.Routes {
+			if r.Service != "" {
+				out[r.Service] = true
+			}
+		}
+	}
+	return out
+}
+
 // ValidateProject checks a set of services that belong to one project.
 func ValidateProject(services []Service) error {
-	byName := map[string]bool{}
+	byName := map[string]Service{}
 	for _, s := range services {
-		byName[s.Name] = true
+		byName[s.Name] = s
 	}
 	domains := map[string]string{}
 	for _, s := range services {
@@ -321,8 +386,15 @@ func ValidateProject(services []Service) error {
 			domains[d] = s.Name
 		}
 		for _, r := range s.Routes {
-			if r.Service != "" && !byName[r.Service] {
+			if r.Service == "" {
+				continue
+			}
+			to, ok := byName[r.Service]
+			if !ok {
 				return fmt.Errorf("service %s: route %s points to unknown service %s", s.Name, r.Path, r.Service)
+			}
+			if to.SleepAfter > 0 && shorterThanWake(r.Timeout) {
+				return fmt.Errorf("service %s: route %s: %s may sleep (sleep_after), so the timeout must be longer than %s", s.Name, r.Path, r.Service, WakeWait)
 			}
 		}
 	}

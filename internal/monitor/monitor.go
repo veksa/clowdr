@@ -387,7 +387,11 @@ func (m *Monitor) handle(ctx context.Context, ev runtime.Event) {
 		}
 		if m.stoppedOnPurpose(id, name) {
 			// clowdrd stopped it: a stop-first switch, a drain, a rollback, a stop, a rename or
-			// an addon change. The release may still be current at that moment.
+			// an addon change, a service gone to sleep. The release may still be current at that
+			// moment. Its next start is no crash's, so it does not count towards a restart loop.
+			m.mu.Lock()
+			delete(m.starts, name)
+			m.mu.Unlock()
 			if role == runtime.RoleService && m.Logs != nil {
 				m.Logs.Flush(logs.Key{Project: project, Kind: logs.KindApp, Name: service})
 			}
@@ -508,7 +512,7 @@ func (m *Monitor) watchHealth(ctx context.Context) {
 			continue
 		}
 		for _, v := range svcs {
-			if v.Stopped || v.Current == 0 || v.Spec.Health.Path == "" || v.Spec.Port == 0 {
+			if v.Stopped || v.Asleep || v.Current == 0 || v.Spec.Health.Path == "" || v.Spec.Port == 0 {
 				continue
 			}
 			rel, err := m.Store.Release(v.Project, v.Name, v.Current)
