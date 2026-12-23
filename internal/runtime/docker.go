@@ -748,16 +748,20 @@ type Stats struct {
 	CPUPercent  float64
 }
 
+type cpuUsage struct {
+	TotalUsage uint64 `json:"total_usage"`
+}
+
 func (d *Docker) Stats(ctx context.Context, id string) (Stats, error) {
 	var s struct {
 		CPUStats struct {
-			CPUUsage    struct{ TotalUsage uint64 } `json:"cpu_usage"`
-			SystemUsage uint64                      `json:"system_cpu_usage"`
-			OnlineCPUs  int                         `json:"online_cpus"`
+			CPUUsage    cpuUsage `json:"cpu_usage"`
+			SystemUsage uint64   `json:"system_cpu_usage"`
+			OnlineCPUs  int      `json:"online_cpus"`
 		} `json:"cpu_stats"`
 		PreCPUStats struct {
-			CPUUsage    struct{ TotalUsage uint64 } `json:"cpu_usage"`
-			SystemUsage uint64                      `json:"system_cpu_usage"`
+			CPUUsage    cpuUsage `json:"cpu_usage"`
+			SystemUsage uint64   `json:"system_cpu_usage"`
 		} `json:"precpu_stats"`
 		MemoryStats struct {
 			Usage int64            `json:"usage"`

@@ -167,3 +167,26 @@ func TestStoppedOnPurpose(t *testing.T) {
 		t.Fatal("an expired mark still counts")
 	}
 }
+
+func TestStats(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{
+			"cpu_stats": {"cpu_usage": {"total_usage": 1500}, "system_cpu_usage": 20000, "online_cpus": 2},
+			"precpu_stats": {"cpu_usage": {"total_usage": 1000}, "system_cpu_usage": 10000},
+			"memory_stats": {"usage": 300, "limit": 1000, "stats": {"inactive_file": 100}}
+		}`))
+	}))
+	defer srv.Close()
+	t.Setenv("DOCKER_HOST", "tcp://"+strings.TrimPrefix(srv.URL, "http://"))
+	d, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.Stats(context.Background(), "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Stats{MemoryUsage: 200, MemoryLimit: 1000, CPUPercent: 10}); got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
