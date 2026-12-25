@@ -476,3 +476,24 @@ test('metrics add one beforeExit listener however often the writer is reset', as
     setMetricsWriter(null);
     assert.equal(process.listenerCount('beforeExit'), before);
 });
+
+test('http middleware: a one-time code in a body is redacted, the handler still reads it', () => {
+    const c = capture();
+    const mw = httpTraceMiddleware();
+    const record = (body: unknown) => {
+        const req = {method: 'POST', originalUrl: '/enter', body};
+        const res: any = Object.assign(new EventEmitter(), {statusCode: 200, writableEnded: true, setHeader() {}, send() {}});
+        let read: unknown;
+        mw(req, res, () => { read = req.body; });
+        assert.equal(read, body);
+        return c.records.at(-1).data.body;
+    };
+    for (const key of ['code', 'twoFactorCode', 'two_factor_code', 'recoveryCode', 'recoveryCodes', 'emailCode', 'totpCode']) {
+        const body = {email: 'a@b.example', [key]: '493817'};
+        assert.deepEqual(record(body), {email: 'a@b.example', [key]: '<redacted>'});
+        assert.equal(body[key], '493817');
+    }
+    for (const body of [{countryCode: 'PT'}, {promoCode: 'SPRING'}, {code: null}, {code: ''}, {}, [{code: 'E1'}]]) {
+        assert.deepEqual(record(body), body);
+    }
+});

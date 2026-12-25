@@ -59,7 +59,7 @@ export function httpTraceMiddleware(options: HttpTraceOptions = {}) {
                         dir: 'in',
                         path,
                         query: redactQuery(nonEmpty(req.query)),
-                        body: method === 'GET' ? undefined : req.body,
+                        body: method === 'GET' ? undefined : redactCodes(req.body),
                         ip: req.ip,
                         userAgent: req.headers?.['user-agent'],
                     },
@@ -115,6 +115,26 @@ export function httpTraceMiddleware(options: HttpTraceOptions = {}) {
 function redactQuery(q: unknown): unknown {
     if (!q || typeof q !== 'object' || !('code' in q)) return q;
     return {...(q as Record<string, unknown>), code: '<redacted>'};
+}
+
+/**
+ * A field of a request's body which opens an account for a while: the code of a letter, of an
+ * authenticator, a recovery code. A bare `code` counts too: in what a caller sends it is a code to be
+ * let in by, in an answer it is an error's.
+ */
+const ONE_TIME_CODE =
+    /^(code|(one[-_]?time|two[-_]?factor|second[-_]?factor|2fa|mfa|totp|recovery|backup|verification|confirmation|e?mail|sms|login|sign[-_]?in|reset)[-_]?codes?)$/i;
+
+/** The body for the record: a copy where it hides something, the handler reads the body after this. */
+function redactCodes(body: unknown): unknown {
+    if (!body || typeof body !== 'object') return body;
+    // A parsed form or JSON object only: a raw body is a Buffer, with an entry for every byte.
+    const proto = Object.getPrototypeOf(body);
+    if (proto !== Object.prototype && proto !== null) return body;
+    const entries = Object.entries(body);
+    const secret = ([key, value]: [string, unknown]) => ONE_TIME_CODE.test(key) && value != null && value !== '';
+    if (!entries.some(secret)) return body;
+    return Object.fromEntries(entries.map(entry => (secret(entry) ? [entry[0], '<redacted>'] : entry)));
 }
 
 function nonEmpty(v: unknown): unknown {
