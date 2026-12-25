@@ -33,6 +33,10 @@ const SECRET_VALUE_RES: RegExp[] = [
 // `code` is the OAuth authorisation code; as a plain field name it is usually an error code.
 const SECRET_PARAM_RE = /([?&;](?:x-amz-signature|x-amz-credential|x-amz-security-token|code|access_token|refresh_token|id_token|token|sig|signature|otp|password)=|:_authToken=)[^&#\s"']+/gi;
 
+// A store's purchase token is a part of the path: `/purchases/subscriptionsv2/tokens/<token>:acknowledge`.
+// A route's own name (`/tokens/:token`) is shorter and stays.
+const SECRET_PATH_RE = /(\/tokens\/)[A-Za-z0-9._~%-]{20,}/g;
+
 const extraKeys: RegExp[] = [];
 
 /** Teach the sanitiser a service's own secret shapes: a field name or a value pattern. */
@@ -44,7 +48,7 @@ export function addSecretPattern(p: {key?: RegExp; value?: RegExp}): void {
 const BASE64_RE = /^[A-Za-z0-9+/\s]{512,}={0,2}$/;
 
 export function maskSecrets(value: string): string {
-    let out = value.replace(SECRET_PARAM_RE, '$1<redacted>');
+    let out = value.replace(SECRET_PARAM_RE, '$1<redacted>').replace(SECRET_PATH_RE, '$1<redacted>');
     for (const re of SECRET_VALUE_RES) out = out.replace(re, '<redacted>');
     return out;
 }

@@ -60,6 +60,30 @@ test('secrets are redacted by key and by shape; huge records are cut to fit a li
     assert.ok(c.lines[1].length < 1 << 20, String(c.lines[1].length));
 });
 
+test('a purchase token in the path of a request is redacted, a route name is not', async () => {
+    const c = capture();
+    const native = globalThis.fetch;
+    const token = 'abcdefghijklmnop.AO-J1Oy_' + 'x1'.repeat(40);
+    const base = 'https://store.example.test/v3/applications/com.example.shop/purchases';
+    globalThis.fetch = (async () => new Response('{}')) as typeof globalThis.fetch;
+    traceFetch();
+    try {
+        await fetch(`${base}/subscriptionsv2/tokens/${token}`);
+        await fetch(`${base}/products/coins/tokens/${token}:consume`, {method: 'POST'});
+    } finally {
+        untraceFetch();
+        globalThis.fetch = native;
+    }
+    emitTrace({type: 'http', name: 'GET /devices/tokens/:token', data: {path: '/tokens/mine'}});
+
+    assert.equal(c.records.length, 3);
+    assert.ok(!c.lines.join('').includes(token), c.lines.join(''));
+    assert.match(c.records[0].name, /subscriptionsv2\/tokens\/<redacted>$/);
+    assert.match(c.records[1].data.url, /coins\/tokens\/<redacted>:consume$/);
+    assert.equal(c.records[2].name, 'GET /devices/tokens/:token');
+    assert.equal(c.records[2].data.path, '/tokens/mine');
+});
+
 test('presigned urls, one-time codes, basic auth and clowdr tokens are redacted', () => {
     const c = capture();
     const tok = 'clw_' + 'a1'.repeat(6) + '_' + 'b2'.repeat(24);
