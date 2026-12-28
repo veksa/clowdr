@@ -64,6 +64,7 @@ func (a *app) diffCmd() *cobra.Command {
 				}
 				local.Defaults()
 				cur, ok := onServer[n]
+				cur.Routes = withoutHookRoutes(cur, local)
 				switch {
 				case !ok:
 					out = append(out, serviceDiff{Service: n, Action: "not-deployed"})
@@ -119,6 +120,19 @@ func (a *app) diffCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// withoutHookRoutes is the routes of the service on the server without the exact ones the deploy
+// hooks of its plugins added (an IndexNow key file). deploy.yml cannot have those, and apply asks
+// the plugins for them again, so they are a change only when the plugin's block is one.
+func withoutHookRoutes(cur, local spec.Service) []spec.Route {
+	var out []spec.Route
+	for _, r := range cur.Routes {
+		if _, ok := local.Plugins[r.Plugin]; !ok || !r.Exact {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (a *app) printDiff(out []serviceDiff) {

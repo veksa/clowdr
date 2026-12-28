@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -32,5 +33,25 @@ func TestSpecDiff(t *testing.T) {
 	}
 	if d := specDiff(old, old); len(d) != 0 {
 		t.Fatal(d)
+	}
+}
+
+func TestDiffLeavesOutHookRoutes(t *testing.T) {
+	own := spec.Route{Path: "/api/", Service: "server"}
+	files := spec.Route{Path: "/files/", Plugin: "indexnow"}
+	key := spec.Route{Path: "/abcdef0123456789.txt", Plugin: "indexnow", Exact: true}
+	with := spec.Service{Plugins: map[string]json.RawMessage{"indexnow": json.RawMessage(`{}`)}}
+	for _, c := range []struct {
+		name         string
+		local        spec.Service
+		routes, want []spec.Route
+	}{
+		{"the key file alone", with, []spec.Route{key}, nil},
+		{"beside other routes", with, []spec.Route{own, files, key}, []spec.Route{own, files}},
+		{"the block is gone from deploy.yml", spec.Service{}, []spec.Route{own, key}, []spec.Route{own, key}},
+	} {
+		if got := withoutHookRoutes(spec.Service{Routes: c.routes}, c.local); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
