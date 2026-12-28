@@ -668,15 +668,15 @@ setting does not exist and yarn refuses unknown settings, so nothing is written.
 	return cmd
 }
 
-// packTarball packs the package in dir with the project's own tool: yarn when the project uses
-// it (a yarn.lock here or above), npm otherwise. Replaced in tests.
+// packTarball packs the package in dir with the project's own tool: yarn when the package belongs
+// to a yarn project, npm otherwise. Replaced in tests.
 var packTarball = func(ctx context.Context, dir string) ([]byte, error) {
 	tmp, err := os.MkdirTemp("", "clowctl-pack-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
-	args := packCommand(findUp(dir, "yarn.lock", "") != "", yarnMajor(ctx, dir), filepath.Join(tmp, "package.tgz"))
+	args := packCommand(inYarnProject(dir), yarnMajor(ctx, dir), filepath.Join(tmp, "package.tgz"))
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
 	c.Dir = dir
 	if out, err := c.CombinedOutput(); err != nil {
@@ -852,7 +852,7 @@ func (a *app) npmPublishCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "publish [dir]",
 		Short: "Pack the package with the project's own npm or yarn and publish it here",
-		Long: `Packs the package in dir (default: here) with yarn pack (in a yarn project) or npm pack and
+		Long: `Packs the package in dir (default: here) with yarn pack (its own yarn.lock, or a workspace of a yarn project) or npm pack and
 publishes the tarball with the npm token from clowctl npm login. package.json must name a scoped
 package and set publishConfig.registry to this registry, so that a plain npm publish can never
 send it to the public registry instead.`,

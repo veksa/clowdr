@@ -750,6 +750,37 @@ func TestPackCommand(t *testing.T) {
 	}
 }
 
+// A package under a yarn.lock that is not its project's is packed with npm: yarn 2+ refuses it.
+func TestInYarnProject(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  bool
+	}{
+		{"no lock", map[string]string{}, false},
+		{"own lock", map[string]string{"packages/tool/yarn.lock": ""}, true},
+		{"foreign lock", map[string]string{"yarn.lock": "", "package.json": `{"private":true}`}, false},
+		{"foreign lock without package.json", map[string]string{"yarn.lock": ""}, false},
+		{"workspace", map[string]string{"yarn.lock": "", "package.json": `{"workspaces":["packages/*"]}`}, true},
+		{"workspace by ./path/", map[string]string{"yarn.lock": "", "package.json": `{"workspaces":["./packages/tool/"]}`}, true},
+		{"workspace in the object form", map[string]string{"yarn.lock": "", "package.json": `{"workspaces":{"packages":["packages/*"]}}`}, true},
+		{"workspace of a workspace", map[string]string{"yarn.lock": "", "package.json": `{"workspaces":["packages"]}`, "packages/package.json": `{"workspaces":["*"]}`}, true},
+		{"beside the workspaces", map[string]string{"yarn.lock": "", "package.json": `{"workspaces":["apps/*"]}`}, false},
+		{"a pattern only yarn reads", map[string]string{"yarn.lock": "", "package.json": `{"workspaces":["**"]}`}, true},
+		{"broken package.json", map[string]string{"yarn.lock": "", "package.json": `{`}, true},
+	} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "packages", "tool")
+		os.MkdirAll(dir, 0o755)
+		for name, text := range c.files {
+			os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(text), 0o644)
+		}
+		if got := inYarnProject(dir); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A token file linked out of home or into a git work tree is refused before the server is asked;
 // a link to a private file in home keeps working.
 func TestNPMTokenFileLinks(t *testing.T) {

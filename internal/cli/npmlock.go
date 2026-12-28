@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -266,15 +267,7 @@ func collectManifestDeps(dir string, seen map[string]bool, workspaces bool) erro
 	if !workspaces {
 		return nil
 	}
-	var patterns []string
-	if raw, ok := pj["workspaces"]; ok && json.Unmarshal(raw, &patterns) != nil {
-		var ws struct {
-			Packages []string `json:"packages"`
-		}
-		json.Unmarshal(raw, &ws)
-		patterns = ws.Packages
-	}
-	for _, pat := range patterns {
+	for _, pat := range workspacePatterns(pj["workspaces"]) {
 		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(strings.TrimSuffix(pat, "/"))))
 		for _, m := range matches {
 			if fi, err := os.Stat(m); err == nil && fi.IsDir() {
@@ -285,6 +278,54 @@ func collectManifestDeps(dir string, seen map[string]bool, workspaces bool) erro
 		}
 	}
 	return nil
+}
+
+// workspacePatterns reads the workspaces field of a package.json: a list, or {"packages": list}.
+func workspacePatterns(raw json.RawMessage) []string {
+	var patterns []string
+	if len(raw) > 0 && json.Unmarshal(raw, &patterns) != nil {
+		var ws struct {
+			Packages []string `json:"packages"`
+		}
+		json.Unmarshal(raw, &ws)
+		patterns = ws.Packages
+	}
+	return patterns
+}
+
+// inYarnProject tells whether the package in dir belongs to a yarn project: it has a yarn.lock
+// of its own, or a package.json between it and the nearest yarn.lock above lists it as a
+// workspace. Under somebody else's yarn.lock (a repository whose root only pins a tool) yarn 2+
+// refuses to pack it. A pattern that is more than a path with * counts as a match: yarn decides.
+func inYarnProject(dir string) bool {
+	lock := findUp(dir, "yarn.lock", "")
+	if lock == "" {
+		return false
+	}
+	dir, _ = filepath.Abs(dir)
+	root := filepath.Dir(lock)
+	for at := dir; at != root; {
+		at = filepath.Dir(at)
+		b, err := os.ReadFile(filepath.Join(at, "package.json"))
+		if err != nil {
+			continue
+		}
+		var pj struct {
+			Workspaces json.RawMessage `json:"workspaces"`
+		}
+		if json.Unmarshal(b, &pj) != nil {
+			return true // yarn says what is wrong with the file
+		}
+		rel, _ := filepath.Rel(at, dir)
+		for _, pat := range workspacePatterns(pj.Workspaces) {
+			pat = strings.TrimSuffix(strings.TrimPrefix(pat, "./"), "/")
+			ok, err := path.Match(pat, filepath.ToSlash(rel))
+			if ok || err != nil || strings.Contains(pat, "**") || strings.ContainsAny(pat, "!{(") {
+				return true
+			}
+		}
+	}
+	return dir == root
 }
 
 // scopeOf is "@scope" of "@scope/name", "" for an unscoped name.
