@@ -18,7 +18,7 @@ On top of the raw stream clowdr keeps, per project:
   lifecycle over any period, long after the raw records left the hot window;
 - an **archive** in the project's own S3 bucket: raw days, rollups and a weekly snapshot of the
   index, so a lost disk comes back by itself once the config and the secrets are set again;
-- a **daily digest** and **install notifications** in the project's Telegram chat.
+- a **digest** (every day, week or month) and **install notifications** in the project's Telegram chat.
 
 Test persons (person property `test: true`, configurable) are left out of every number unless a
 query asks for them with `--include-test`.
@@ -138,6 +138,7 @@ analytics:
     bucket: shop-analytics
     style: path                  # path (default) | virtual
   digest:
+    every: [day]                 # any of day (default), week, month: see "Digests of a day, a week and a month"
     hour: 7                      # UTC; default 7
     lang: ru                     # ru (default) | en
     name: Shop                   # shown in the messages; default: the project
@@ -206,6 +207,25 @@ as `n/base`, and a platform's versions only from 20 actives. «Из них в п
 of the day who were active in the product within 30 days: it sees only visitors who are the same
 actor in both (a device signed in on the site, or one device id across them).
 
+### Digests of a day, a week and a month
+
+`digest.every` lists the digests a project gets; each is a message of its own, sent at `digest.hour`:
+
+| | Sent | Of |
+|---|---|---|
+| `day` | every day | the day before |
+| `week` | on Mondays | the week before, from Monday to Sunday |
+| `month` | on the 1st | the month before |
+
+`every: [week, month]` leaves the daily one out; `off: true` sends none. A digest that could not be
+sent is tried again until it goes; a week or a month turned on in its middle starts with the next one.
+
+A week and a month count a person once however many days they came. They tell the average DAU, set
+the actives against the period before, and give the return of those who came first one and four weeks
+ago (W1, W4) or one month ago (M1); the length of a session is a mean, as medians of days do not add up.
+Who updated within the period is under both versions. Page views (`access: true`) reach back only as
+far as the access log is kept (platform.yml), so a month of 31 days needs that to be longer than 31.
+
 Secrets never go into deploy.yml; the analytics plugin keeps them per project, in its volume
 (`clowctl plugin rm analytics --purge` deletes them):
 
@@ -267,6 +287,7 @@ clowctl analytics events --user 870 --since 7d
 clowctl analytics catalog                                        # every event, its dimensions and properties
 clowctl analytics status                                         # records, window, rollups, archive, digest
 clowctl analytics digest --dry-run                               # yesterday's digest, not sent
+clowctl analytics digest --period week --dry-run                 # last week's; or month
 ```
 
 Every query takes `--since`, `--until`, `--include-test`, `--app`, `--platform` and `-o json`. Keys
@@ -353,7 +374,7 @@ clowctl analytics import --include-live-days tail.ndjson.zst -e prod
 | `POST /v1/projects/{project}/x/analytics/query` | a query (`kind`: trends, funnel, retention, stickiness, lifecycle, paths, person, events, catalog, installs; `app`, `platform`); the answer's `covers` says what it counted |
 | `GET …/x/analytics/status` | what `clowctl analytics status` prints |
 | `GET …/x/analytics/archive?since=&until=` | presigned URLs of the archived raw days |
-| `POST …/x/analytics/digest?day=&dry_run=1` | the digest text; sent unless `dry_run` |
+| `POST …/x/analytics/digest?period=&day=&dry_run=1` | the digest of the `day` (default), `week` or `month` that has the day in it, by default the last one that is over; sent unless `dry_run` |
 | `GET`, `PUT`, `DELETE …/x/analytics/config` | the `analytics:` block |
 | `PUT …/x/analytics/secrets/{name}` | `{"value": …}`; empty removes it |
 | `POST …/x/analytics/import?live_days=1` | admin token; body: records as NDJSON, or NDJSON+zstd (at most 64 MB, and 32 MB uncompressed — split a longer history over files); writes them into the archive and rebuilds, streams progress; `live_days=1` takes days of the stream as late records (see "Importing history") |

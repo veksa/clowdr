@@ -730,18 +730,36 @@ func (p *Project) tick(ctx context.Context) {
 		}
 	}
 
-	if cfg.Digest == nil || !cfg.Digest.Off {
-		if now.Hour() >= cfg.DigestHour() {
-			day := now.AddDate(0, 0, -1).Format(DayLayout)
-			var last string
-			p.state.GetMeta("digest_sent", &last)
-			if last < day {
-				if err := p.SendDigest(ctx, day); err != nil {
-					log.Warn("analytics: digest", "err", err)
-				} else {
-					p.state.SetMeta("digest_sent", day)
-				}
+	if now.Hour() >= cfg.DigestHour() {
+		for _, kind := range cfg.DigestEvery() {
+			if err := p.digestDue(ctx, kind, now); err != nil {
+				log.Warn("analytics: digest", "period", kind, "err", err)
 			}
 		}
 	}
+}
+
+// digestSent is the key of the last day a digest of the kind was sent for.
+func digestSent(kind string) string {
+	if kind == config.DigestDay {
+		return "digest_sent"
+	}
+	return "digest_sent_" + kind
+}
+
+// digestDue sends the digest of the last period that is over, once: on the first day after it, and
+// later only when the one before it was sent (Telegram or the server was down). So a week or a
+// month turned on in its middle starts with the next one.
+func (p *Project) digestDue(ctx context.Context, kind string, now time.Time) error {
+	s := lastPeriod(kind, now)
+	var last string
+	p.state.GetMeta(digestSent(kind), &last)
+	first := now.Format(DayLayout) == s.back(-1).from.Format(DayLayout)
+	if last >= s.end() || !first && last != s.back(1).end() {
+		return nil
+	}
+	if err := p.SendDigest(ctx, kind, s.end()); err != nil {
+		return err
+	}
+	return p.state.SetMeta(digestSent(kind), s.end())
 }

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,13 +28,14 @@ func sameJSON(a, b any) bool {
 // minShareBase is the smallest base a share is printed for; below it only the numbers are.
 const minShareBase = 20
 
-// SendDigest builds the digest of a day and sends it to the project's Telegram chat.
-func (p *Project) SendDigest(ctx context.Context, day string) error {
+// SendDigest builds the digest of the day, week or month that has the day in it and sends it to the
+// project's Telegram chat.
+func (p *Project) SendDigest(ctx context.Context, kind, day string) error {
 	tg := p.telegram()
 	if tg == nil {
 		return errors.New("telegram-token and telegram-chat are not set (clowctl analytics secret set)")
 	}
-	text, err := p.Digest(day)
+	text, err := p.Digest(kind, day)
 	if err != nil {
 		return err
 	}
@@ -43,30 +45,35 @@ func (p *Project) SendDigest(ctx context.Context, day string) error {
 	return tg.Deliver(ctx, text)
 }
 
-// Digest is the text of a day's digest (Telegram HTML); "" when there is nothing to say.
-func (p *Project) Digest(day string) (string, error) {
+// Digest is the text of the digest of the day, week or month that has the day in it (Telegram HTML);
+// "" when there is nothing to say.
+func (p *Project) Digest(kind, day string) (string, error) {
 	cfg := p.Config()
 	if cfg == nil {
 		cfg = &config.AnalyticsConf{} // a dry run before deploy.yml has the block: the defaults
 	}
-	if _, err := time.Parse(DayLayout, day); err != nil {
+	if !slices.Contains(config.DigestKinds, kind) {
+		return "", fmt.Errorf("bad period %q: day, week or month", kind)
+	}
+	d, err := time.Parse(DayLayout, day)
+	if err != nil {
 		return "", fmt.Errorf("bad day %q", day)
 	}
+	s := periodOf(kind, d)
 	lang := p.lang()
 	l := labels(lang)
-	d := dayTime(day)
-	p.ensureRollups(days(d.AddDate(0, 0, -29), d))
+	p.ensureRollups(days(s.reach(), s.to))
 	var lines []string
-	lines = append(lines, fmt.Sprintf("ℹ️ <b>%s %s %s %s</b> (UTC)", l["digest"], html.EscapeString(p.displayName()), l["for"], d.Format("02.01")))
-	body := p.eventLines(day, l)
+	lines = append(lines, fmt.Sprintf("ℹ️ <b>%s %s %s %s</b> (UTC)", l["digest"], html.EscapeString(p.displayName()), l["for_"+kind], s))
+	body := p.eventLines(s, l)
 	if cfg.Digest != nil && cfg.Digest.Access {
-		body = append(body, p.accessLines(d, l)...)
+		body = append(body, p.accessLines(s, l)...)
 	}
 	if len(body) == 0 {
 		body = append(body, l["no_data"])
 	}
 	lines = append(lines, body...)
-	if w := p.warnings(day, l); w != "" {
+	if w := p.warnings(s, l); w != "" {
 		lines = append(lines, "⚠️ "+w)
 	}
 	return strings.Join(lines, "\n"), nil
@@ -140,34 +147,25 @@ func shareOrCount(n, base int) string {
 	return fmt.Sprintf("%d/%d", n, base)
 }
 
-func (p *Project) eventLines(day string, l map[string]string) []string {
-	rd := p.day(day)
-	if rd == nil {
-		return nil
-	}
-	d := dayTime(day)
+func (p *Project) eventLines(s period, l map[string]string) []string {
+	d := s.to
 	v := &digestView{p: p}
 	cats := newCategories(p.Config())
 	q := &qctx{p: p, now: d.Add(48 * time.Hour), cats: cats}
 	if cats != nil {
 		v.cat, q.cat = config.CategoryProduct, config.CategoryProduct
-		p.staleCats(days(d.AddDate(0, 0, -30), d))
-		rd = p.day(day)
+		p.staleCats(days(s.reach(), d))
 	}
 	v.q = q
-	r := v.part(rd)
+	r := v.over(s)
+	if r == nil {
+		return nil
+	}
 	var out []string
 
 	dau := r.Active.Card()
 	if dau > 0 {
-		avg, n := 0, 0
-		for i := 1; i <= 7; i++ {
-			if pr := v.day(d.AddDate(0, 0, -i).Format(DayLayout)); pr != nil {
-				avg += pr.Active.Card()
-				n++
-			}
-		}
-		line := fmt.Sprintf("%s: %s", l["active"], code("DAU "+thousands(dau)))
+		line := fmt.Sprintf("%s: %s", l["active"], code(actives[s.kind]+" "+thousands(dau)))
 		if pfs := platforms(r.ActiveBy["pf"]); len(pfs) > 1 {
 			var parts []string
 			for _, pf := range pfs {
@@ -175,17 +173,13 @@ func (p *Project) eventLines(day string, l map[string]string) []string {
 			}
 			line += " (" + html.EscapeString(strings.Join(parts, " · ")) + ")"
 		}
-		wau := q.periodSet("any", d.AddDate(0, 0, -6), d).Card()
-		mau := q.periodSet("any", d.AddDate(0, 0, -29), d).Card()
-		line += fmt.Sprintf(" · %s · %s", code("WAU "+thousands(wau)), code("MAU "+thousands(mau)))
-		if n > 0 {
-			mean := float64(avg) / float64(n)
-			line += fmt.Sprintf(" · %s %s", l["avg7"], thousands(int(mean+0.5)))
-			if mean >= minShareBase {
-				line += fmt.Sprintf(" (%+.0f%%)", 100*(float64(dau)-mean)/mean)
-			}
+		if s.kind == config.DigestDay {
+			line += " · " + code("WAU "+thousands(q.periodSet("any", d.AddDate(0, 0, -6), d).Card()))
 		}
-		out = append(out, line)
+		if s.kind != config.DigestMonth {
+			line += " · " + code("MAU "+thousands(q.periodSet("any", d.AddDate(0, 0, -29), d).Card()))
+		}
+		out = append(out, line+v.compared(s, dau, l))
 	}
 
 	in := r.Installs
@@ -232,15 +226,16 @@ func (p *Project) eventLines(day string, l map[string]string) []string {
 	}
 
 	var ret []string
-	for _, off := range []int{1, 7} {
-		cd := d.AddDate(0, 0, -off)
-		cr := v.day(cd.Format(DayLayout))
+	letter, offs := s.cohorts()
+	for _, off := range offs {
+		cs := s.back(off)
+		cr := v.over(cs)
 		if cr == nil || cr.First.Card() == 0 {
 			continue
 		}
 		base := cr.First.Card()
 		back := and(cr.First, r.Active).Card()
-		item := fmt.Sprintf("D%d %s %s: %s (%s %d", off, l["cohort"], cd.Format("02.01"), code(shareOrCount(back, base)), l["of"], base)
+		item := fmt.Sprintf("%s%d %s %s: %s (%s %d", letter, off, l["cohort"], cs, code(shareOrCount(back, base)), l["of"], base)
 		if pfs := platforms(cr.ActiveBy["pf"]); len(pfs) > 1 {
 			var parts []string
 			for _, pf := range pfs {
@@ -283,10 +278,14 @@ func (p *Project) eventLines(day string, l map[string]string) []string {
 		}
 	}
 
-	if s := r.Sessions; s != nil && s.N > 0 {
-		line := fmt.Sprintf("%s: %s", l["sessions"], code(thousands(s.N)))
-		if s.Ended > 0 {
-			line += fmt.Sprintf(", %s %s", l["median"], code(fmt.Sprintf("%.0f %s", float64(s.DurP50)/60000, l["min"])))
+	if ss := r.Sessions; ss != nil && ss.N > 0 {
+		line := fmt.Sprintf("%s: %s", l["sessions"], code(thousands(ss.N)))
+		if ss.Ended > 0 {
+			what, ms := l["median"], ss.DurP50
+			if s.kind != config.DigestDay {
+				what, ms = l["mean"], ss.DurTotal/int64(ss.Ended)
+			}
+			line += fmt.Sprintf(", %s %s", what, code(fmt.Sprintf("%.0f %s", float64(ms)/60000, l["min"])))
 		}
 		var cat Catalog
 		p.state.GetMeta("catalog", &cat)
@@ -312,17 +311,58 @@ func (p *Project) eventLines(day string, l map[string]string) []string {
 	}
 
 	if cats != nil {
-		if line := siteLine(v, rd, d, l); line != "" {
+		if line := siteLine(v, s, l); line != "" {
 			out = append(out, line)
 		}
-	} else if apps := platforms(rd.ActiveBy["app"]); len(apps) > 1 {
+	} else if apps := platforms(r.ActiveBy["app"]); len(apps) > 1 {
 		out = append(out, "💡 "+fmt.Sprintf(l["no_apps"], html.EscapeString(strings.Join(apps, ", "))))
 	}
 	return out
 }
 
-// versionsLine is the versions of the day's actors per platform (iOS and Android ship
-// different ones): the two largest and the rest as older. Rollups from before pf_av have the
+// actives names the active people of a period.
+var actives = map[string]string{config.DigestDay: "DAU", config.DigestWeek: "WAU", config.DigestMonth: "MAU"}
+
+// compared sets the active people of a day against the mean of the seven days before, and those of
+// a week or a month against the one before, with the mean of its days.
+func (v *digestView) compared(s period, active int, l map[string]string) string {
+	mean := func(from, to time.Time) (float64, bool) {
+		sum, n := 0, 0
+		for _, d := range days(from, to) {
+			if r := v.day(d); r != nil {
+				sum += r.Active.Card()
+				n++
+			}
+		}
+		return float64(sum) / float64(max(n, 1)), n > 0
+	}
+	var out, name string
+	var base float64
+	if s.kind == config.DigestDay {
+		m, ok := mean(s.to.AddDate(0, 0, -7), s.to.AddDate(0, 0, -1))
+		if !ok {
+			return ""
+		}
+		name, base = l["avg7"], m
+	} else {
+		dau, _ := mean(s.from, s.to)
+		out = fmt.Sprintf(" · %s %s", l["avg_dau"], thousands(int(dau+0.5)))
+		prev := v.over(s.back(1))
+		if prev == nil {
+			return out
+		}
+		name, base = l["prev_"+s.kind], float64(prev.Active.Card())
+	}
+	out += fmt.Sprintf(" · %s %s", name, thousands(int(base+0.5)))
+	if base >= minShareBase {
+		out += fmt.Sprintf(" (%+.0f%%)", 100*(float64(active)-base)/base)
+	}
+	return out
+}
+
+// versionsLine is the versions of the period's actors per platform (iOS and Android ship
+// different ones): the two largest and the rest as older. Who updated within a week or a month is
+// under both versions. Rollups from before pf_av have the
 // versions of all platforms together.
 func versionsLine(r *Part, l map[string]string) string {
 	byPF := map[string]map[string]int{}
@@ -377,11 +417,11 @@ func versionsLine(r *Part, l map[string]string) string {
 	return l["versions"] + ": " + code(strings.Join(groups, " | "))
 }
 
-// siteLine is the site's visitors of the day, how many were new, and how many of them were
+// siteLine is the site's visitors of the period, how many were new, and how many of them were
 // active in the product within 30 days (counted only when a visitor and a product user are the
 // same actor: a device signed in on both, or one device id across them).
-func siteLine(v *digestView, rd *DayRollup, d time.Time, l map[string]string) string {
-	site := rd.Cat(config.CategorySite)
+func siteLine(v *digestView, s period, l map[string]string) string {
+	site := (&digestView{p: v.p, cat: config.CategorySite}).over(s)
 	if site == nil || site.Active.Card() == 0 {
 		return ""
 	}
@@ -389,18 +429,18 @@ func siteLine(v *digestView, rd *DayRollup, d time.Time, l map[string]string) st
 	if a := site.Installs.Get(KindFirstVisit).N; a > 0 && a != site.First.Card() {
 		line += fmt.Sprintf(" · %s %s", l["first_visit"], thousands(a))
 	}
-	inProduct := and(site.Active, v.q.periodSet("any", d.AddDate(0, 0, -29), d)).Card()
+	inProduct := and(site.Active, v.q.periodSet("any", s.to.AddDate(0, 0, -29), s.to)).Card()
 	line += fmt.Sprintf(" · %s %s", l["site_in_product"], code(thousands(inProduct)))
 	return line
 }
 
 // warnings is the ⚠️ line: archive days not uploaded for two days, and what the server dropped.
-func (p *Project) warnings(day string, l map[string]string) string {
+func (p *Project) warnings(s period, l map[string]string) string {
 	var parts []string
 	if cfg := p.Config(); cfg != nil && cfg.ArchiveOn() {
 		a := p.archiveState()
 		ws := p.WindowStart().Format(DayLayout)
-		d := dayTime(day)
+		d := s.to
 		var missing []string
 		for i := 7; i >= 1; i-- {
 			md := d.AddDate(0, 0, -i).Format(DayLayout)
@@ -420,9 +460,8 @@ func (p *Project) warnings(day string, l map[string]string) string {
 		}
 	}
 	if cats := newCategories(p.Config()); cats != nil {
-		d := dayTime(day)
 		var stale []string
-		for _, sd := range days(d.AddDate(0, 0, -30), d) {
+		for _, sd := range days(s.reach(), s.to) {
 			if r := p.day(sd); r != nil && r.CatsKey != cats.Key() {
 				stale = append(stale, sd)
 			}
@@ -431,7 +470,7 @@ func (p *Project) warnings(day string, l map[string]string) string {
 			parts = append(parts, fmt.Sprintf(l["stale_cats"], len(stale), stale[0]))
 		}
 	}
-	if dropped := p.Dropped(dayTime(day), dayTime(day).AddDate(0, 0, 1)); len(dropped) > 0 {
+	if dropped := p.Dropped(s.from, s.to.AddDate(0, 0, 1)); len(dropped) > 0 {
 		keys := make([]string, 0, len(dropped))
 		for k := range dropped {
 			keys = append(keys, k)
@@ -500,7 +539,7 @@ type accessEntry struct {
 	IP     string `json:"ip"`
 }
 
-// AccessSummary is a day of a site from the access log: page views of people, roughly how many
+// AccessSummary is a time of a site from the access log: page views of people, roughly how many
 // people (distinct address and browser, counted in memory and not kept), top pages and referrers.
 type AccessSummary struct {
 	Views     int
@@ -509,13 +548,12 @@ type AccessSummary struct {
 	Referrers counter
 }
 
-// AccessDay summarises the access log of [from, from+24h).
-func (p *Project) AccessDay(from time.Time) AccessSummary {
+// Access summarises the access log of [from, to), as far back as the log is kept.
+func (p *Project) Access(from, to time.Time) AccessSummary {
 	s := AccessSummary{Pages: counter{}, Referrers: counter{}}
 	if p.m.Logs == nil {
 		return s
 	}
-	to := from.Add(24 * time.Hour)
 	visitors := map[string]bool{}
 	hosts := map[string]bool{}
 	p.m.Logs.Read(logs.Key{Project: p.name, Kind: logs.KindAccess, Name: "_"}, logs.Query{Since: from, Until: to}, func(l logs.Line) {
@@ -553,8 +591,8 @@ func (p *Project) AccessDay(from time.Time) AccessSummary {
 	return s
 }
 
-func (p *Project) accessLines(day time.Time, l map[string]string) []string {
-	s := p.AccessDay(day)
+func (p *Project) accessLines(of period, l map[string]string) []string {
+	s := p.Access(of.from, of.to.AddDate(0, 0, 1))
 	if s.Views == 0 {
 		return nil
 	}

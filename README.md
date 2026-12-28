@@ -185,7 +185,7 @@ format and the Node API: [docs/metrics.md](docs/metrics.md). CPU profiles of a N
 
 Product analytics is the third stream: lines starting with `{"$":"analytics"` are product events
 (installs, screens, purchases). clowdr links devices to persons, decides installs and reinstalls,
-keeps daily rollups, archives to the project's S3 bucket and sends a daily Telegram digest.
+keeps daily rollups, archives to the project's S3 bucket and sends a daily, weekly or monthly Telegram digest.
 `clowctl analytics trends|funnel|retention|installs|person …` once the `analytics`
 [server plugin](docs/plugin-host.md) is installed (`clowctl plugin install analytics`; upgrading
 from 0.9.x installs it and moves the data by itself); format, config and secrets:

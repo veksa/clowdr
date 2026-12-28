@@ -116,6 +116,9 @@ func TestAnalyticsCommands(t *testing.T) {
 
 	// The digest: printed only with --dry-run; sending needs the configuration.
 	contains(t, h.ok("analytics", "digest", "--dry-run", "--day", day(0)), "DAU")
+	contains(t, h.ok("analytics", "digest", "--dry-run", "--period", "week", "--day", day(0)), "WAU")
+	contains(t, h.ok("analytics", "digest", "--dry-run", "--period", "month", "--day", day(0)), "MAU")
+	h.fails("analytics", "digest", "--dry-run", "--period", "year")
 	h.fails("analytics", "digest", "--day", day(0))
 	h.fails("analytics", "archive")
 	h.fails("analytics", "rebuild")

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -14,9 +15,9 @@ import (
 type AnalyticsConf struct {
 	// Archive is where clowdr uploads each raw day and the rollups; nil or Off = no upload.
 	Archive *ArchiveConf `yaml:"archive" json:"archive,omitempty"`
-	// Digest is the daily Telegram digest; nil = defaults (07:00 UTC, Russian).
+	// Digest is the Telegram digest; nil = defaults (every day, 07:00 UTC, Russian).
 	Digest *DigestConf `yaml:"digest" json:"digest,omitempty"`
-	// Installs: digest (only in the daily digest, the default), hourly or each.
+	// Installs: digest (only in the digest, the default), hourly or each.
 	Installs string `yaml:"installs" json:"installs,omitempty"`
 	// Exclude drops persons whose properties match every pair from every query, unless the query
 	// asks to include them. Default: {test: true}.
@@ -100,9 +101,22 @@ func decodeKnown(n *yaml.Node, v any) error {
 	return newStrictDecoder(b).Decode(v)
 }
 
-// DigestConf configures the daily digest.
+// Periods a digest tells of.
+const (
+	DigestDay   = "day"
+	DigestWeek  = "week"
+	DigestMonth = "month"
+)
+
+// DigestKinds lists the periods, the shortest first.
+var DigestKinds = []string{DigestDay, DigestWeek, DigestMonth}
+
+// DigestConf configures the digest.
 type DigestConf struct {
-	// Hour is the UTC hour the digest of the previous day is sent at; default 7.
+	// Every lists the digests sent: day (of the day before), week (on Mondays, of the week before)
+	// and month (on the 1st, of the month before), each a message of its own. Default: [day].
+	Every []string `yaml:"every" json:"every,omitempty"`
+	// Hour is the UTC hour the digests are sent at; default 7.
 	Hour *int `yaml:"hour" json:"hour,omitempty"`
 	// Lang is ru (default) or en.
 	Lang string `yaml:"lang" json:"lang,omitempty"`
@@ -124,6 +138,19 @@ const (
 )
 
 var analyticsEventRe = regexp.MustCompile(`^[$a-z][a-z0-9_]{1,47}$`)
+
+// DigestEvery is the periods digests are sent of, none when the digest is off.
+func (c *AnalyticsConf) DigestEvery() []string {
+	switch {
+	case c == nil || c.Digest == nil:
+		return []string{DigestDay}
+	case c.Digest.Off:
+		return nil
+	case len(c.Digest.Every) == 0:
+		return []string{DigestDay}
+	}
+	return c.Digest.Every
+}
 
 // DigestHour is the hour the digest goes out.
 func (c *AnalyticsConf) DigestHour() int {
@@ -172,6 +199,14 @@ func (c *AnalyticsConf) Validate() error {
 	if d := c.Digest; d != nil {
 		if d.Hour != nil && (*d.Hour < 0 || *d.Hour > 23) {
 			return fmt.Errorf("analytics.digest.hour: %d is not 0..23", *d.Hour)
+		}
+		for i, kind := range d.Every {
+			if !slices.Contains(DigestKinds, kind) {
+				return fmt.Errorf("analytics.digest.every: %q is not day, week or month", kind)
+			}
+			if slices.Contains(d.Every[:i], kind) {
+				return fmt.Errorf("analytics.digest.every: %s is there twice", kind)
+			}
 		}
 		if d.Lang != "" && d.Lang != "ru" && d.Lang != "en" {
 			return fmt.Errorf("analytics.digest.lang: %q is neither ru nor en", d.Lang)

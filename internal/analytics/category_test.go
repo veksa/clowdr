@@ -65,7 +65,7 @@ func TestCategoriesDigest(t *testing.T) {
 	e.feed(time.Time{}, mixedStream()...)
 	p := e.project()
 	p.Recompute([]string{"2026-11-10", "2026-11-11"})
-	text, err := p.Digest("2026-11-11")
+	text, err := p.Digest(config.DigestDay, "2026-11-11")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestCategoriesDigest(t *testing.T) {
 
 	// Without analytics.apps: everything together, and the hint.
 	e.configure(config.AnalyticsConf{}, nil)
-	text, _ = p.Digest("2026-11-11")
+	text, _ = p.Digest(config.DigestDay, "2026-11-11")
 	if !strings.Contains(text, "DAU 38") || !strings.Contains(text, "💡") {
 		t.Errorf("without apps:\n%s", text)
 	}

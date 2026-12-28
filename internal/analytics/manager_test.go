@@ -611,11 +611,11 @@ func TestDigest(t *testing.T) {
 	p := e.project()
 	en := config.AnalyticsConf{Digest: &config.DigestConf{Lang: "en"}}
 	p.SetConfig(en)
-	text, _ = p.Digest("2026-11-01")
+	text, _ = p.Digest(config.DigestDay, "2026-11-01")
 	if !strings.Contains(text, "Analytics shop for 01.11") || !strings.Contains(text, "no events") {
 		t.Fatal(text)
 	}
-	if _, err := p.Digest("yesterday"); err == nil {
+	if _, err := p.Digest(config.DigestDay, "yesterday"); err == nil {
 		t.Fatal("bad day")
 	}
 }
@@ -643,7 +643,7 @@ func TestDigestShares(t *testing.T) {
 	e.feed(time.Time{}, lines...)
 	p := e.project()
 	p.Recompute([]string{"2026-11-10", "2026-11-11"})
-	text, err := p.Digest("2026-11-11")
+	text, err := p.Digest(config.DigestDay, "2026-11-11")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -749,7 +749,7 @@ func TestAccessDigest(t *testing.T) {
 	add("1.1.1.1", "/missing", "", chrome, 404)             // not a page view
 	add("2.2.2.2", "/posts/go/", "", chrome, 301)           // a redirect: its target is logged on its own
 	add("1.1.1.1", "/", "", chrome, 304)                    // a revalidated page is a view
-	text, err := e.project().Digest("2026-11-10")
+	text, err := e.project().Digest(config.DigestDay, "2026-11-10")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -789,7 +789,7 @@ func TestStatusAndConfig(t *testing.T) {
 		t.Fatal("config not deleted")
 	}
 	// A dry run before deploy.yml has the block renders with the defaults.
-	if text, err := p.Digest("2026-11-10"); err != nil || !strings.Contains(text, "Аналитика shop") {
+	if text, err := p.Digest(config.DigestDay, "2026-11-10"); err != nil || !strings.Contains(text, "Аналитика shop") {
 		t.Fatal(text, err)
 	}
 }

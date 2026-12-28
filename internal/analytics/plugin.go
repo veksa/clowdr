@@ -31,9 +31,10 @@ type ArchiveLinks struct {
 
 // DigestResult is POST …/digest.
 type DigestResult struct {
-	Day  string `json:"day"`
-	Text string `json:"text"`
-	Sent bool   `json:"sent"`
+	Period string `json:"period"`
+	Day    string `json:"day"` // the last one of the period
+	Text   string `json:"text"`
+	Sent   bool   `json:"sent"`
 }
 
 // Progress is one line of a rebuild's or an import's progress, as clowdrd streams a deploy's:
@@ -80,7 +81,7 @@ func Plugin(m *Manager, version string) *pluginsdk.Plugin {
 	}
 	return &pluginsdk.Plugin{
 		Name: "analytics", Version: version,
-		Description: "product analytics: an index, daily rollups, an S3 archive, a daily digest and install notifications",
+		Description: "product analytics: an index, daily rollups, an S3 archive, a digest and install notifications",
 		Project:     mux,
 		Events: func(_ context.Context, e pluginsdk.Event) error {
 			switch e.Kind {
@@ -211,25 +212,28 @@ func (a *api) status(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// digest renders the daily digest (?day=, yesterday by default) and sends it unless
-// ?dry_run=1.
+// digest renders the digest of a day, a week or a month (?period=, day by default) that has ?day=
+// in it, the last one that is over by default, and sends it unless ?dry_run=1.
 func (a *api) digest(w http.ResponseWriter, r *http.Request) {
 	p, ok := a.project(w, r)
 	if !ok {
 		return
 	}
-	day := r.URL.Query().Get("day")
-	if day == "" {
-		day = time.Now().UTC().AddDate(0, 0, -1).Format(DayLayout)
+	kind, day := r.URL.Query().Get("period"), r.URL.Query().Get("day")
+	if kind == "" {
+		kind = config.DigestDay
 	}
-	text, err := p.Digest(day)
+	if day == "" {
+		day = lastPeriod(kind, time.Now()).end()
+	}
+	text, err := p.Digest(kind, day)
 	if err != nil {
 		pluginsdk.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	out := DigestResult{Day: day, Text: text}
+	out := DigestResult{Period: kind, Day: periodOf(kind, dayTime(day)).end(), Text: text}
 	if r.URL.Query().Get("dry_run") != "1" {
-		if err := p.SendDigest(r.Context(), day); err != nil {
+		if err := p.SendDigest(r.Context(), kind, day); err != nil {
 			pluginsdk.WriteError(w, http.StatusBadGateway, err.Error())
 			return
 		}

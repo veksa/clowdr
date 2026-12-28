@@ -25,9 +25,10 @@ type Status struct {
 	Rollups    int                   `json:"rollups"`
 	Computed   string                `json:"rollups_computed,omitempty"`
 	Archive    ArchiveStatus         `json:"archive"`
-	Digest     string                `json:"digest_sent,omitempty"`
-	Dropped    map[string]float64    `json:"dropped_24h,omitempty"` // by the server, analytics_dropped_total
-	IndexDrops int64                 `json:"index_drops,omitempty"` // records the indexer could not take
+	Digest     string                `json:"digest_sent,omitempty"`  // the last day a daily digest was sent for
+	Digests    map[string]string     `json:"digests_sent,omitempty"` // the same by period: day, week, month
+	Dropped    map[string]float64    `json:"dropped_24h,omitempty"`  // by the server, analytics_dropped_total
+	IndexDrops int64                 `json:"index_drops,omitempty"`  // records the indexer could not take
 }
 
 // ArchiveStatus is the archive part of Status.
@@ -69,7 +70,17 @@ func (p *Project) Status() Status {
 	s.Window = Window{Since: p.WindowStart().Format(time.RFC3339), Until: now.Format(time.RFC3339)}
 	s.Rollups = len(RollupDays(p.dir))
 	p.state.GetMeta("rollups_computed", &s.Computed)
-	p.state.GetMeta("digest_sent", &s.Digest)
+	for _, kind := range config.DigestKinds {
+		var last string
+		p.state.GetMeta(digestSent(kind), &last)
+		if last != "" {
+			if s.Digests == nil {
+				s.Digests = map[string]string{}
+			}
+			s.Digests[kind] = last
+		}
+	}
+	s.Digest = s.Digests[config.DigestDay]
 	s.Dropped = p.Dropped(now.Add(-24*time.Hour), now)
 	p.mu.Lock()
 	s.IndexDrops = p.idx.dropped

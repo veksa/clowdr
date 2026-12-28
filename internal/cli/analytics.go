@@ -30,7 +30,7 @@ func (a *app) analyticsCmd() *cobra.Command {
 		Long: `Services write one record per product event to stdout (docs/analytics.md). clowdr keeps
 the raw records for the hot window (platform.yml logs.analytics), links devices to persons,
 decides installs and reinstalls, computes daily rollups, archives everything to the project's
-S3 bucket and sends a daily digest to Telegram. Test persons are left out unless --include-test.`,
+S3 bucket and sends a digest to Telegram every day, week or month. Test persons are left out unless --include-test.`,
 		Example: `  clowctl analytics trends episode_viewed --since 14d
   clowctl analytics trends any --math dau --by pf
   clowctl analytics trends any --math dau --app site
@@ -351,7 +351,13 @@ func (a *app) anStatusCmd() *cobra.Command {
 			if s.Archive.LastError != "" {
 				row("", fmt.Sprintf("⚠ %s: %s", s.Archive.LastErrorAt, s.Archive.LastError))
 			}
-			row("digest", "last sent for "+dash(s.Digest))
+			sent := []string{}
+			for _, kind := range config.DigestKinds {
+				if d := s.Digests[kind]; d != "" {
+					sent = append(sent, kind+" "+d)
+				}
+			}
+			row("digest", "last sent for "+dash(strings.Join(sent, ", ")))
 			if len(s.Dropped) > 0 {
 				var parts []string
 				for k, v := range s.Dropped {
@@ -428,18 +434,18 @@ func (a *app) anArchiveCmd() *cobra.Command {
 }
 
 func (a *app) anDigestCmd() *cobra.Command {
-	var day string
+	var kind, day string
 	var dry bool
 	cmd := &cobra.Command{
 		Use:   "digest",
-		Short: "The daily digest (yesterday by default): print it, and send it to Telegram unless --dry-run",
+		Short: "The digest of a day, a week or a month: print it, and send it to Telegram unless --dry-run",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			t, err := a.target(true)
 			if err != nil {
 				return err
 			}
-			v := url.Values{}
+			v := url.Values{"period": {kind}}
 			if day != "" {
 				v.Set("day", day)
 			}
@@ -464,7 +470,8 @@ func (a *app) anDigestCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&day, "day", "", "the day, e.g. 2026-11-10 (default: yesterday, UTC)")
+	cmd.Flags().StringVar(&kind, "period", config.DigestDay, "day, week (from Monday) or month")
+	cmd.Flags().StringVar(&day, "day", "", "a day of the period, e.g. 2026-11-10 (default: of the last one that is over, UTC)")
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "only print it")
 	return cmd
 }

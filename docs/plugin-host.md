@@ -28,7 +28,7 @@ So does one for a plugin that does not start, or does not install as `platform.y
 |---|---|
 | [`telegram`](plugins/telegram.md) | delivers notifications (the server's alerts among them) to a Telegram chat |
 | [`indexnow`](plugins/indexnow.md) | submits a site's pages to IndexNow after each deploy, and serves its key file |
-| [`analytics`](analytics.md) | product analytics: follows the projects' analytics streams, keeps an index, rollups, an S3 archive, a daily digest and install notifications |
+| [`analytics`](analytics.md) | product analytics: follows the projects' analytics streams, keeps an index, rollups, an S3 archive, a daily, weekly or monthly digest and install notifications |
 | [`npm`](npm.md) | the private npm registry at `/npm/` and the [Claude Code plugin marketplace](plugins.md) at `/plugins/`; the `npm:` section of `platform.yml` installs it |
 
 ```sh
