@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/pluginsdk"
 )
 
@@ -50,7 +51,7 @@ func checkManifest(m pluginsdk.Manifest, name string, grants []string) error {
 var mountRe = regexp.MustCompile(`^/[a-z0-9][a-z0-9._-]{0,62}/$`)
 
 // reservedMounts are the folders of clowdrd's own routes on the deploy host.
-var reservedMounts = []string{"/v1/", "/v2/", "/x/", "/_plugin/", "/sdk/", "/.well-known/", "/healthz/", "/api/"}
+var reservedMounts = []string{"/v1/", "/v2/", "/x/", ingress.PluginRoutePrefix, "/sdk/", "/.well-known/", "/healthz/", "/api/"}
 
 // checkMount refuses a mount that is not one folder at the root, or one of clowdrd's.
 func checkMount(m string) error {
