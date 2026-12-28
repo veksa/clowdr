@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/veksa/clowdr/internal/auth"
@@ -87,6 +88,9 @@ type Hooks struct {
 	OnEvent func(ctx context.Context, project, service, kind string, failed bool, msg string)
 	// RoutesChanged is called after a project's nginx config changed (ACME picks up new domains).
 	RoutesChanged func()
+	// NginxDown is called when clowdrd starts and cannot bring nginx up: RecoverNginx is to be
+	// tried again soon.
+	NginxDown func()
 	// LogConfig sets the docker log driver of service containers (fluentd into clowdrd);
 	// nil keeps json-file.
 	LogConfig func(project, service string, release uint64, replica int) *runtime.LogConfig
@@ -129,6 +133,7 @@ type Engine struct {
 	renameM  sync.Mutex
 	pushed   sync.Map // image -> time.Time of the last push
 	renderM  sync.Mutex
+	unserved atomic.Bool // nginx was down when clowdrd started: the config is not all written yet
 	// overlaps are targets rendered next to a service's current ones while a start-first
 	// switch lets nginx resolve them, project/service -> host:port. Guarded by renderM.
 	overlaps map[string][]string

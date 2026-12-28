@@ -134,13 +134,17 @@ func (e *Engine) StartNginx(ctx context.Context) error {
 		// Nothing serves, so there is no config to check it with: report, keep the daemon up
 		// (API, alerts, renewals) and let the watchdog and housekeeping retry. An old
 		// container in its restart backoff gets back the main files it last ran on: the new
-		// ones are checked against no image yet. With no container, the new files stay for
-		// the configured image they were written for.
+		// ones are checked against no image yet. With no container, or one that is not running
+		// (Docker could not start it), the new files stay for the next try to start on.
 		e.Log.Error("nginx is down and cannot be brought up now; clowdrd keeps running and retries", "err", err)
-		if _, ierr := e.Docker.ContainerInspect(ctx, NginxContainer); ierr == nil && before != nil {
+		if ci, ierr := e.Docker.ContainerInspect(ctx, NginxContainer); ierr == nil && ci.State.Restarting && before != nil {
 			if err := e.Ingress.Write(before...); err != nil {
 				return err
 			}
+		}
+		e.unserved.Store(true)
+		if e.hooks.NginxDown != nil {
+			e.hooks.NginxDown()
 		}
 		return nil
 	} else if err != nil {
@@ -155,6 +159,20 @@ func (e *Engine) StartNginx(ctx context.Context) error {
 		return fmt.Errorf("nginx config: %w", err)
 	}
 	return nil
+}
+
+// RecoverNginx is EnsureNginx for an nginx that went down, or that StartNginx could not bring up:
+// that start wrote no project's config, so the first nginx to run after it gets all of it.
+func (e *Engine) RecoverNginx(ctx context.Context) error {
+	err := e.EnsureNginx(ctx)
+	if err != nil && !errors.Is(err, ErrNginxDegraded) || !e.unserved.Load() {
+		return err
+	}
+	if rerr := e.RenderAll(ctx); rerr != nil {
+		return errors.Join(err, fmt.Errorf("nginx config: %w", rerr))
+	}
+	e.unserved.Store(false)
+	return err
 }
 
 // nginxCurrent tells whether the nginx container runs the configured image and is up, i.e.

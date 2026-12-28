@@ -569,6 +569,46 @@ func TestStartNginx(t *testing.T) {
 		}
 	})
 
+	// Docker sends no event for a container that never started, so the start itself asks for the
+	// next try, and that one also writes the sites this start could not.
+	t.Run("nginx that cannot start is brought up later with its sites", func(t *testing.T) {
+		f, ng := setup(t)
+		started(t, f, ng, "")
+		if _, err := f.e.Deploy(ctx, Request{Project: "shop", Spec: serverSpec(), Image: f.push("v1"), Author: "test"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		// A host with the state of a deploy, but no nginx and none of its files.
+		f.d.ContainerRemove(ctx, NginxContainer)
+		site := ingress.ProjectFile("shop")
+		for _, name := range []string{"nginx.conf", "proxy_defaults.conf", site} {
+			if err := os.Remove(filepath.Join(f.dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asked := 0
+		f.e.hooks.NginxDown = func() { asked++ }
+		f.d.StartErr = errors.New("failed to bind host port 0.0.0.0:443/tcp: address already in use")
+		if err := f.e.StartNginx(ctx); err != nil {
+			t.Fatalf("the daemon must still start: %v", err)
+		}
+		if asked != 1 {
+			t.Fatalf("asked for another try %d times, want 1", asked)
+		}
+		if read(f, "nginx.conf") == "" {
+			t.Fatal("no nginx.conf for the next try to start on")
+		}
+		if err := f.e.RecoverNginx(ctx); !errors.Is(err, ErrNginxDown) {
+			t.Fatalf("want ErrNginxDown while the port is taken, got %v", err)
+		}
+		f.d.StartErr = nil
+		if err := f.e.RecoverNginx(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !f.d.ByName[NginxContainer].Running || read(f, site) == "" {
+			t.Fatal("nginx is up without the project's config")
+		}
+	})
+
 	t.Run("rejected config", func(t *testing.T) {
 		f, ng := setup(t)
 		old := "# written by the previous version\n"

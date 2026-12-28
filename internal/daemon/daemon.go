@@ -143,6 +143,14 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	}
 	// Route changes wake the certificate loop below.
 	kick := make(chan struct{}, 1)
+	// A nginx that is down wakes the watchdog below.
+	nginxDown := make(chan struct{}, 1)
+	wakeNginx := func() {
+		select {
+		case nginxDown <- struct{}{}:
+		default:
+		}
+	}
 	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log, deploy.Hooks{
 		Prober:  prober,
 		Syslog:  true,
@@ -160,6 +168,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 			plugins.ProjectRemoved(project)
 		},
 		KeepImages: plugins.Images,
+		NginxDown:  wakeNginx,
 		LogConfig:  fluentdLogConfig,
 		// Migrate output is masked by the engine and stored as replica 0 of its release.
 		MigrateLog: func(project, service string, release uint64, stderr bool, line string) {
@@ -180,13 +189,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		},
 	})
 	mon.Logs, mon.Events = logStore, events
-	nginxDown := make(chan struct{}, 1)
-	mon.NginxDown = func() {
-		select {
-		case nginxDown <- struct{}{}:
-		default:
-		}
-	}
+	mon.NginxDown = wakeNginx
 	warnings := &startWarnings{}
 	go mon.Run(ctx)
 	go func() {
@@ -308,7 +311,8 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	}()
 
 	// nginx watchdog: docker restarts a crashed nginx itself, but not one that was stopped or
-	// removed. Check shortly after it went down, retrying until it runs.
+	// removed, and not one that could not start with clowdrd (a port still taken). Check shortly
+	// after it went down, retrying until it runs.
 	go func() {
 		for {
 			select {
@@ -322,7 +326,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 					return
 				case <-time.After(5 * time.Second):
 				}
-				err := eng.EnsureNginx(ctx)
+				err := eng.RecoverNginx(ctx)
 				if err == nil {
 					break
 				}
@@ -358,7 +362,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 				if _, err := eng.GC(ctx); err != nil {
 					log.Warn("gc", "err", err)
 				}
-				if err := eng.EnsureNginx(ctx); err != nil {
+				if err := eng.RecoverNginx(ctx); err != nil {
 					log.Error("nginx", "err", err)
 				}
 			}

@@ -61,6 +61,8 @@ type Docker struct {
 	// ExecFn answers Exec; nil = empty output, exit 0. Execs records every call.
 	ExecFn func(container string, cmd []string) (string, int, error)
 	Execs  []string
+	// StartErr makes ContainerStart fail, as when another process holds a published port.
+	StartErr error
 	// Crash makes containers of these images exit right after start.
 	Crash map[string]bool
 	// NoPull makes pulls of these references fail, as for images that exist only locally.
@@ -200,6 +202,9 @@ func (f *Docker) ContainerStart(_ context.Context, id string) error {
 	c, ok := f.ByName[id]
 	if !ok {
 		return &runtime.APIError{Status: 404}
+	}
+	if f.StartErr != nil {
+		return f.StartErr
 	}
 	c.Running = !f.Crash[c.Config.Image]
 	if !c.Running {
