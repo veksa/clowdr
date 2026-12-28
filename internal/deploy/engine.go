@@ -1028,7 +1028,7 @@ func (e *Engine) gc(ctx context.Context, project, service string) {
 		if keep[r.Image] || r.ImageRemoved || r.Status == store.StatusRemoved || r.Status == store.StatusDeploying {
 			continue
 		}
-		if strings.HasPrefix(r.Image, "clowdr.local/") {
+		if strings.HasPrefix(r.Image, registry.ImagePrefix) {
 			if err := e.Docker.ImageRemove(ctx, r.Image); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 				e.Log.Warn("gc image", "image", r.Image, "err", err)
 				continue
@@ -1192,7 +1192,7 @@ func (e *Engine) Remove(ctx context.Context, project, service string) error {
 	}
 	e.pruneForeign(ctx, project)
 	for _, r := range rels {
-		if strings.HasPrefix(r.Image, "clowdr.local/") {
+		if strings.HasPrefix(r.Image, registry.ImagePrefix) {
 			e.Docker.ImageRemove(ctx, r.Image)
 		}
 		if r.Migrate != nil {

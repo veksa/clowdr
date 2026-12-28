@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/release"
 	"github.com/veksa/clowdr/pluginsdk"
 )
@@ -34,7 +35,7 @@ import (
 
 // officialRepo names the images clowdrd builds of its official plugins; they never leave the
 // server.
-const officialRepo = "clowdr.local/plugin-"
+const officialRepo = registry.ImagePrefix + "plugin-"
 
 // defaultBinDir is where a clowdrd that is not a release finds its official plugins' binaries.
 const defaultBinDir = "/usr/local/lib/clowdr/plugins"

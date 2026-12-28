@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/veksa/clowdr/internal/config"
+	"github.com/veksa/clowdr/internal/registry"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
 )
@@ -345,14 +346,14 @@ func (e *Engine) GC(ctx context.Context) (GCResult, error) {
 		Images(ctx context.Context, reference string) ([]runtime.ImageSummary, error)
 	}); ok {
 		// Service images are clowdr.local/<project>/<service>, migrate images one level deeper.
-		imgs, err := lister.Images(ctx, "clowdr.local/*/*")
-		if more, merr := lister.Images(ctx, "clowdr.local/*/*/*"); err == nil && merr == nil {
+		imgs, err := lister.Images(ctx, registry.ImagePrefix+"*/*")
+		if more, merr := lister.Images(ctx, registry.ImagePrefix+"*/*/*"); err == nil && merr == nil {
 			imgs = append(imgs, more...)
 		}
 		if err == nil {
 			for _, img := range imgs {
 				for _, tag := range img.RepoTags {
-					if strings.HasPrefix(tag, "clowdr.local/") && !keepI[tag] && e.unused(tag) {
+					if strings.HasPrefix(tag, registry.ImagePrefix) && !keepI[tag] && e.unused(tag) {
 						if err := e.Docker.ImageRemove(ctx, tag); err == nil {
 							res.Images = append(res.Images, tag)
 						}
