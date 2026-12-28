@@ -20,6 +20,7 @@ dump() {
 	step "diagnostics"
 	journalctl -u clowdrd -n 300 --no-pager || true
 	docker ps -a || true
+	ss -ltnp || true
 	ls -R /etc/clowdr/nginx || true
 	cat /etc/clowdr/nginx/conf.d/*.conf || true
 }
