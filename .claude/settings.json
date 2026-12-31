@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx shallowlint hook session-start"
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && npx shallowlint hook session-start"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx shallowlint hook stop"
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && npx shallowlint hook stop"
           }
         ]
       }
