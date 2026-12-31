@@ -57,6 +57,12 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       # Architecture check of the Go code and the TypeScript in sdk/ (shallowlint is pinned in the root package.json).
+      # Without the Go modules on disk it cannot tell which methods they call.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: go mod download
+        working-directory: .
       - run: corepack enable && yarn install --immutable
         working-directory: .
       - run: npx shallowlint --format github
