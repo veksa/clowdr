@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/veksa/clowdr/internal/ingress"
 	"github.com/veksa/clowdr/internal/release"
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/spec"
@@ -70,10 +71,8 @@ const (
 	socketName = "plugin.sock"
 	// socketInside is where the plugin finds its folder, read-only, with the host API's socket;
 	// sockInside, in it, is the folder it writes its own socket to.
-	socketInside = "/run/clowdr"
+	socketInside = ingress.RunDir
 	sockInside   = socketInside + "/" + sockDirName
-	// dataInside is where a plugin's volume is mounted.
-	dataInside = "/data"
 	// startWait is how long a started plugin has to answer its manifest.
 	startWait = 30 * time.Second
 	// stopGrace is how long a plugin has to exit after SIGTERM.
@@ -298,7 +297,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		pluginsdk.EnvPlugin + "=" + p.Name,
 		pluginsdk.EnvSocket + "=" + sockInside + "/" + socketName,
 		pluginsdk.EnvHost + "=" + socketInside + "/" + hostSocketName,
-		pluginsdk.EnvData + "=" + dataInside,
+		pluginsdk.EnvData + "=" + pluginsdk.DefaultDataDir,
 	}
 	if h.Domain != nil {
 		env = append(env, pluginsdk.EnvDomain+"="+h.Domain())
@@ -340,7 +339,7 @@ func (h *Host) start(ctx context.Context, p store.Plugin) (pluginsdk.Manifest, e
 		Mounts: []runtime.Mount{
 			{Type: "bind", Source: dir, Target: socketInside, ReadOnly: true},
 			{Type: "bind", Source: sockDir, Target: sockInside},
-			{Type: "volume", Source: VolumeName(p.Name), Target: dataInside},
+			{Type: "volume", Source: VolumeName(p.Name), Target: pluginsdk.DefaultDataDir},
 		},
 		ReadOnly: true,
 		// the root is read-only: /tmp is for a library that needs one, in the plugin's memory

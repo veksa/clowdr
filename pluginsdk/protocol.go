@@ -185,6 +185,8 @@ const (
 	EnvPlugin = "CLOWDR_PLUGIN"
 	EnvSocket = "CLOWDR_SOCKET"
 	EnvData   = "CLOWDR_DATA"
+	// DefaultDataDir is where the plugin's volume is mounted, and what DataDir answers without EnvData.
+	DefaultDataDir = "/data"
 	// EnvConfig is the plugin's install.<name>.config of platform.yml, as JSON ("" without).
 	EnvConfig = "CLOWDR_CONFIG"
 	// EnvDomain is the server's domain (platform.yml domain): deploy.<domain> is its deploy host.

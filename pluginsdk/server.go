@@ -263,7 +263,7 @@ func DataDir() string {
 	if d := os.Getenv(EnvData); d != "" {
 		return d
 	}
-	return "/data"
+	return DefaultDataDir
 }
 
 // Route is the kind of route r came by: RoutePublic, RouteProject or RouteAdmin.
