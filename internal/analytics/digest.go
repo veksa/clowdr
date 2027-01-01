@@ -151,173 +151,235 @@ func (p *Project) eventLines(s period, l map[string]string) []string {
 	d := s.to
 	v := &digestView{p: p}
 	cats := newCategories(p.Config())
-	q := &qctx{p: p, now: d.Add(48 * time.Hour), cats: cats}
+	v.q = &qctx{p: p, now: d.Add(48 * time.Hour), cats: cats}
 	if cats != nil {
-		v.cat, q.cat = config.CategoryProduct, config.CategoryProduct
+		v.cat, v.q.cat = config.CategoryProduct, config.CategoryProduct
 		p.staleCats(days(s.reach(), d))
 	}
-	v.q = q
 	r := v.over(s)
 	if r == nil {
 		return nil
 	}
+	t := digestText{v: v, s: s, r: r, l: l, active: r.Active.Card()}
 	var out []string
+	for _, line := range []string{t.activeLine(), t.newLine(), t.installsLine(), t.retentionLine(), t.moneyLine(),
+		t.keyLine(), t.sessionsLine(), versionsLine(r, l), t.appsLine()} {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
 
-	dau := r.Active.Card()
-	if dau > 0 {
-		line := fmt.Sprintf("%s: %s", l["active"], code(actives[s.kind]+" "+thousands(dau)))
-		if pfs := platforms(r.ActiveBy["pf"]); len(pfs) > 1 {
-			var parts []string
-			for _, pf := range pfs {
-				parts = append(parts, pfLabel(pf)+" "+thousands(r.ActiveBy["pf"][pf].U.Card()))
-			}
-			line += " (" + html.EscapeString(strings.Join(parts, " · ")) + ")"
-		}
-		if s.kind == config.DigestDay {
-			line += " · " + code("WAU "+thousands(q.periodSet("any", d.AddDate(0, 0, -6), d).Card()))
-		}
-		if s.kind != config.DigestMonth {
-			line += " · " + code("MAU "+thousands(q.periodSet("any", d.AddDate(0, 0, -29), d).Card()))
-		}
-		out = append(out, line+v.compared(s, dau, l))
-	}
+// digestText writes the lines of a digest out of what its period counted; a line with nothing to
+// say is "".
+type digestText struct {
+	v      *digestView
+	s      period
+	r      *Part
+	l      map[string]string
+	active int
+}
 
-	in := r.Installs
-	var news []string
-	if n := in.Get(KindInstall).N; n > 0 {
-		news = append(news, l["installs"]+" "+code(thousands(n)))
+// activeLine is the active people, by platform when there are several, with the longer periods they
+// belong to.
+func (t digestText) activeLine() string {
+	if t.active == 0 {
+		return ""
 	}
-	if n := in.Get(KindReinstall).N; n > 0 {
-		news = append(news, l["reinstalls"]+" "+code(thousands(n)))
-	}
-	if n := in.Get(KindFirstVisit).N; n > 0 {
-		news = append(news, l["first_visit"]+" "+code(thousands(n)))
-	}
-	if e := r.Events["user_signed_up"]; e != nil && e.N > 0 {
-		news = append(news, l["signups"]+" "+code(thousands(e.N)))
-	}
-	if len(news) > 0 {
-		out = append(out, l["new"]+": "+strings.Join(news, " · "))
-	}
-
-	if in != nil {
-		pf, src, cc := counter{}, counter{}, counter{}
-		for _, k := range []string{KindInstall, KindReinstall} {
-			agg := in.Get(k)
-			for v, c := range agg.By["pf"] {
-				pf.addN(pfLabel(v), c.N)
-			}
-			for v, c := range agg.By["source"] {
-				src.addN(shortSource(v), c.N)
-			}
-			for v, c := range agg.By["cc"] {
-				cc.addN(v, c.N)
-			}
-		}
+	d := t.s.to
+	line := fmt.Sprintf("%s: %s", t.l["active"], code(actives[t.s.kind]+" "+thousands(t.active)))
+	if pfs := platforms(t.r.ActiveBy["pf"]); len(pfs) > 1 {
 		var parts []string
-		for _, c := range []counter{pf, src, cc} {
-			if s := c.top(3, l["more"]); s != "" {
-				parts = append(parts, code(s))
-			}
+		for _, pf := range pfs {
+			parts = append(parts, pfLabel(pf)+" "+thousands(t.r.ActiveBy["pf"][pf].U.Card()))
 		}
-		if len(parts) > 0 {
-			out = append(out, l["installs_line"]+": "+strings.Join(parts, " | "))
+		line += " (" + html.EscapeString(strings.Join(parts, " · ")) + ")"
+	}
+	if t.s.kind == config.DigestDay {
+		line += " · " + code("WAU "+thousands(t.v.q.periodSet("any", d.AddDate(0, 0, -6), d).Card()))
+	}
+	if t.s.kind != config.DigestMonth {
+		line += " · " + code("MAU "+thousands(t.v.q.periodSet("any", d.AddDate(0, 0, -29), d).Card()))
+	}
+	return line + t.v.compared(t.s, t.active, t.l)
+}
+
+// newLine is who came for the first time: installs, first visits, sign-ups.
+func (t digestText) newLine() string {
+	var news []string
+	add := func(label string, n int) {
+		if n > 0 {
+			news = append(news, t.l[label]+" "+code(thousands(n)))
 		}
 	}
+	add("installs", t.r.Installs.Get(KindInstall).N)
+	add("reinstalls", t.r.Installs.Get(KindReinstall).N)
+	add("first_visit", t.r.Installs.Get(KindFirstVisit).N)
+	add("signups", t.count("user_signed_up"))
+	if len(news) == 0 {
+		return ""
+	}
+	return t.l["new"] + ": " + strings.Join(news, " · ")
+}
 
+// installsLine is where the installs came from: platforms, sources, countries.
+func (t digestText) installsLine() string {
+	if t.r.Installs == nil {
+		return ""
+	}
+	pf, src, cc := counter{}, counter{}, counter{}
+	for _, k := range []string{KindInstall, KindReinstall} {
+		agg := t.r.Installs.Get(k)
+		for v, c := range agg.By["pf"] {
+			pf.addN(pfLabel(v), c.N)
+		}
+		for v, c := range agg.By["source"] {
+			src.addN(shortSource(v), c.N)
+		}
+		for v, c := range agg.By["cc"] {
+			cc.addN(v, c.N)
+		}
+	}
+	var parts []string
+	for _, c := range []counter{pf, src, cc} {
+		if s := c.top(3, t.l["more"]); s != "" {
+			parts = append(parts, code(s))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return t.l["installs_line"] + ": " + strings.Join(parts, " | ")
+}
+
+// retentionLine is how many of those who came in earlier periods were active in this one.
+func (t digestText) retentionLine() string {
 	var ret []string
-	letter, offs := s.cohorts()
+	letter, offs := t.s.cohorts()
 	for _, off := range offs {
-		cs := s.back(off)
-		cr := v.over(cs)
+		cs := t.s.back(off)
+		cr := t.v.over(cs)
 		if cr == nil || cr.First.Card() == 0 {
 			continue
 		}
 		base := cr.First.Card()
-		back := and(cr.First, r.Active).Card()
-		item := fmt.Sprintf("%s%d %s %s: %s (%s %d", letter, off, l["cohort"], cs, code(shareOrCount(back, base)), l["of"], base)
-		if pfs := platforms(cr.ActiveBy["pf"]); len(pfs) > 1 {
-			var parts []string
-			for _, pf := range pfs {
-				g := and(cr.First, cr.ActiveBy["pf"][pf].U)
-				if g.Card() == 0 {
-					continue
-				}
-				parts = append(parts, pfLabel(pf)+" "+shareOrCount(and(g, r.Active).Card(), g.Card()))
-			}
-			if len(parts) > 0 {
-				item += "; " + html.EscapeString(strings.Join(parts, " · "))
-			}
+		back := and(cr.First, t.r.Active).Card()
+		item := fmt.Sprintf("%s%d %s %s: %s (%s %d", letter, off, t.l["cohort"], cs, code(shareOrCount(back, base)), t.l["of"], base)
+		if parts := t.returnedBy(cr); len(parts) > 0 {
+			item += "; " + html.EscapeString(strings.Join(parts, " · "))
 		}
 		ret = append(ret, item+")")
 	}
-	if len(ret) > 0 {
-		out = append(out, l["retention"]+" "+strings.Join(ret, " · "))
+	if len(ret) == 0 {
+		return ""
 	}
+	return t.l["retention"] + " " + strings.Join(ret, " · ")
+}
 
-	n := func(e string) int {
-		if a := r.Events[e]; a != nil {
-			return a.N
+// returnedBy is the share of a cohort that came back, by platform when it has several.
+func (t digestText) returnedBy(cohort *Part) []string {
+	pfs := platforms(cohort.ActiveBy["pf"])
+	if len(pfs) < 2 {
+		return nil
+	}
+	var parts []string
+	for _, pf := range pfs {
+		g := and(cohort.First, cohort.ActiveBy["pf"][pf].U)
+		if g.Card() == 0 {
+			continue
 		}
+		parts = append(parts, pfLabel(pf)+" "+shareOrCount(and(g, t.r.Active).Card(), g.Card()))
+	}
+	return parts
+}
+
+// count is how often an event came.
+func (t digestText) count(event string) int {
+	if a := t.r.Events[event]; a != nil {
+		return a.N
+	}
+	return 0
+}
+
+// moneyLine is purchases and what became of the subscriptions.
+func (t digestText) moneyLine() string {
+	buys, started, renewed := t.count("purchase_completed"), t.count("subscription_started"), t.count("subscription_renewed")
+	canceled, refunded := t.count("subscription_canceled"), t.count("subscription_refunded")+t.count("purchase_refunded")
+	if buys+started+renewed+canceled+refunded == 0 {
+		return ""
+	}
+	l := t.l
+	return fmt.Sprintf("%s: %s %s · %s +%s / %s %s / %s %s / %s %s", l["money"], l["purchases"], code(thousands(buys)),
+		l["subs"], code(thousands(started)), l["renewed"], code(thousands(renewed)), l["canceled"], code(thousands(canceled)), l["refunds"], code(thousands(refunded)))
+}
+
+// keyLine is the key events of deploy.yml.
+func (t digestText) keyLine() string {
+	cfg := t.v.p.Config()
+	if cfg == nil || cfg.Digest == nil {
+		return ""
+	}
+	var parts []string
+	for _, e := range cfg.Digest.KeyEvents {
+		if a := t.r.Events[e]; a != nil && a.N > 0 {
+			parts = append(parts, fmt.Sprintf("%s %s (%s %s)", html.EscapeString(e), code(thousands(a.N)), thousands(a.U.Card()), t.l["people"]))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return t.l["key"] + ": " + strings.Join(parts, " · ")
+}
+
+// sessionsLine is the sessions, how long they were and how many people had no crash.
+func (t digestText) sessionsLine() string {
+	ss, l := t.r.Sessions, t.l
+	if ss == nil || ss.N == 0 {
+		return ""
+	}
+	line := fmt.Sprintf("%s: %s", l["sessions"], code(thousands(ss.N)))
+	if ss.Ended > 0 {
+		what, ms := l["median"], ss.DurP50
+		if t.s.kind != config.DigestDay {
+			what, ms = l["mean"], ss.DurTotal/int64(ss.Ended)
+		}
+		line += fmt.Sprintf(", %s %s", what, code(fmt.Sprintf("%.0f %s", float64(ms)/60000, l["min"])))
+	}
+	// A product that never reported a crash may have no reporter: nothing is said of it.
+	var cat Catalog
+	t.v.p.state.GetMeta("catalog", &cat)
+	if cat.Events[EventClientError] != nil && t.active >= minShareBase {
+		free := t.active - t.crashed()
+		line += fmt.Sprintf(" · %s %s %s", l["crash_free"], code(fmt.Sprintf("%.1f%%", 100*float64(free)/float64(t.active))), l["users"])
+	}
+	return line
+}
+
+// crashed is how many of the active people had a fatal error.
+func (t digestText) crashed() int {
+	e := t.r.Events[EventClientError]
+	if e == nil {
 		return 0
 	}
-	if buys, st, ren, can, ref := n("purchase_completed"), n("subscription_started"), n("subscription_renewed"), n("subscription_canceled"), n("subscription_refunded")+n("purchase_refunded"); buys+st+ren+can+ref > 0 {
-		out = append(out, fmt.Sprintf("%s: %s %s · %s +%s / %s %s / %s %s / %s %s", l["money"], l["purchases"], code(thousands(buys)),
-			l["subs"], code(thousands(st)), l["renewed"], code(thousands(ren)), l["canceled"], code(thousands(can)), l["refunds"], code(thousands(ref))))
+	n := 0
+	for _, fatal := range []string{"1", "true"} {
+		if c := e.By["fatal"][fatal]; c != nil {
+			n += and(c.U, t.r.Active).Card()
+		}
 	}
+	return n
+}
 
-	if cfg := p.Config(); cfg != nil && cfg.Digest != nil && len(cfg.Digest.KeyEvents) > 0 {
-		var parts []string
-		for _, e := range cfg.Digest.KeyEvents {
-			if a := r.Events[e]; a != nil && a.N > 0 {
-				parts = append(parts, fmt.Sprintf("%s %s (%s %s)", html.EscapeString(e), code(thousands(a.N)), thousands(a.U.Card()), l["people"]))
-			}
-		}
-		if len(parts) > 0 {
-			out = append(out, l["key"]+": "+strings.Join(parts, " · "))
-		}
+// appsLine is the landing beside the product, or the hint that nothing tells them apart.
+func (t digestText) appsLine() string {
+	if t.v.q.cats != nil {
+		return siteLine(t.v, t.s, t.l)
 	}
-
-	if ss := r.Sessions; ss != nil && ss.N > 0 {
-		line := fmt.Sprintf("%s: %s", l["sessions"], code(thousands(ss.N)))
-		if ss.Ended > 0 {
-			what, ms := l["median"], ss.DurP50
-			if s.kind != config.DigestDay {
-				what, ms = l["mean"], ss.DurTotal/int64(ss.Ended)
-			}
-			line += fmt.Sprintf(", %s %s", what, code(fmt.Sprintf("%.0f %s", float64(ms)/60000, l["min"])))
-		}
-		var cat Catalog
-		p.state.GetMeta("catalog", &cat)
-		if cat.Events[EventClientError] != nil && dau > 0 {
-			crashed := 0
-			if e := r.Events[EventClientError]; e != nil {
-				if c := e.By["fatal"]["1"]; c != nil {
-					crashed = and(c.U, r.Active).Card()
-				}
-				if c := e.By["fatal"]["true"]; c != nil {
-					crashed += and(c.U, r.Active).Card()
-				}
-			}
-			if dau >= minShareBase {
-				line += fmt.Sprintf(" · %s %s %s", l["crash_free"], code(fmt.Sprintf("%.1f%%", 100*float64(dau-crashed)/float64(dau))), l["users"])
-			}
-		}
-		out = append(out, line)
+	if apps := platforms(t.r.ActiveBy["app"]); len(apps) > 1 {
+		return "💡 " + fmt.Sprintf(t.l["no_apps"], html.EscapeString(strings.Join(apps, ", ")))
 	}
-
-	if line := versionsLine(r, l); line != "" {
-		out = append(out, line)
-	}
-
-	if cats != nil {
-		if line := siteLine(v, s, l); line != "" {
-			out = append(out, line)
-		}
-	} else if apps := platforms(r.ActiveBy["app"]); len(apps) > 1 {
-		out = append(out, "💡 "+fmt.Sprintf(l["no_apps"], html.EscapeString(strings.Join(apps, ", "))))
-	}
-	return out
+	return ""
 }
 
 // actives names the active people of a period.
