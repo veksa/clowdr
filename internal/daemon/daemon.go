@@ -79,15 +79,8 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		return err
 	}
 
-	docker, err := runtime.New()
+	docker, info, err := connectDocker(ctx, o, log)
 	if err != nil {
-		return err
-	}
-	info, err := docker.Info(ctx)
-	if err != nil {
-		return fmt.Errorf("docker is not reachable: %w", err)
-	}
-	if err := checkDocker(info, o, log); err != nil {
 		return err
 	}
 	tuneConntrack(log)
@@ -95,19 +88,11 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		go keepMetadataBlocked(ctx, log)
 	}
 
-	var regStore registry.Store
-	regKind := "containerd"
-	if o.RegistryDir != "" {
-		regStore, regKind = &registry.FSStore{Dir: o.RegistryDir}, "fs"
-		log.Warn("registry uses a plain directory: pushed images are NOT visible to docker", "dir", o.RegistryDir)
-	} else {
-		cs, err := registry.NewContainerdStore(o.Containerd, info.Driver)
-		if err != nil {
-			return err
-		}
-		defer cs.Close()
-		regStore = cs
+	regStore, regKind, closeRegistry, err := openRegistry(o, info.Driver, log)
+	if err != nil {
+		return err
 	}
+	defer closeRegistry()
 
 	current := plat
 	ing := &ingress.Controller{Dir: ingress.ConfDir, Nginx: deploy.NginxExec{Docker: docker}}
@@ -141,16 +126,8 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	plugins.Alert = func(ctx context.Context, text string) {
 		events.Emit(ctx, monitor.Event{Kind: "plugin", Severity: monitor.Error, Message: text}, "")
 	}
-	// Route changes wake the certificate loop below.
-	kick := make(chan struct{}, 1)
-	// A nginx that is down wakes the watchdog below.
-	nginxDown := make(chan struct{}, 1)
-	wakeNginx := func() {
-		select {
-		case nginxDown <- struct{}{}:
-		default:
-		}
-	}
+	routesChanged := make(signal, 1) // wakes keepCertificates
+	nginxDown := make(signal, 1)     // wakes watchNginx
 	eng := deploy.New(docker, st, func() *config.Platform { return current }, ing, log, deploy.Hooks{
 		Prober:  prober,
 		Syslog:  true,
@@ -168,7 +145,7 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 			plugins.ProjectRemoved(project)
 		},
 		KeepImages: plugins.Images,
-		NginxDown:  wakeNginx,
+		NginxDown:  nginxDown.send,
 		LogConfig:  fluentdLogConfig,
 		// Migrate output is masked by the engine and stored as replica 0 of its release.
 		MigrateLog: func(project, service string, release uint64, stderr bool, line string) {
@@ -181,46 +158,16 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 			}
 			events.Emit(ctx, monitor.Event{Project: project, Service: service, Kind: kind, Severity: sev, Message: msg}, "")
 		},
-		RoutesChanged: func() {
-			select {
-			case kick <- struct{}{}:
-			default:
-			}
-		},
+		RoutesChanged: routesChanged.send,
 	})
 	mon.Logs, mon.Events = logStore, events
-	mon.NginxDown = wakeNginx
+	mon.NginxDown = nginxDown.send
 	warnings := &startWarnings{}
 	go mon.Run(ctx)
-	go func() {
-		plugins.Start(ctx)
-		// a move or a declared plugin that failed (no network, a release not published yet) is
-		// tried again soon, then hourly (settleAfter), not only at the next start
-		settle := func() bool { return settle(ctx, st, o.StateDir, started, plugins, plat, log, warnings) }
-		retry := settle()
-		go plugins.Run(ctx)
-		for try := 0; retry; try++ {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(settleAfter(try)):
-			}
-			retry = settle()
-		}
-	}()
+	go startPlugins(ctx, plugins, func() bool { return settle(ctx, st, o.StateDir, started, plugins, plat, log, warnings) })
 
-	// nginx: make sure the container runs on the current config (checked reload if it already ran).
-	if err := eng.StartNginx(ctx); err != nil {
+	if err := bringUp(ctx, eng, log); err != nil {
 		return err
-	}
-	// Finish what a killed clowdrd or a reboot left half-done, before anything deploys.
-	if err := eng.Recover(ctx); err != nil {
-		log.Error("recover", "err", err)
-	}
-	if res, err := eng.GC(ctx); err != nil {
-		log.Warn("gc", "err", err)
-	} else if len(res.Containers)+len(res.Images) > 0 {
-		log.Info("gc", "containers", res.Containers, "images", res.Images)
 	}
 
 	if err := bootstrapAdmin(st, o.StateDir, log); err != nil {
@@ -238,19 +185,185 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 	srv.Registry = reg
 	handler := srv.Handler()
 
-	errc := make(chan error, 3)
-	var servers []*http.Server
-	serve := func(l net.Listener, what string) {
-		hs := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
-		servers = append(servers, hs)
-		log.Info("listening", "on", what)
-		go func() {
-			if err := hs.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errc <- fmt.Errorf("%s: %w", what, err)
-			}
-		}()
+	ls := &listeners{handler: handler, log: log, failed: make(chan error, 3)}
+	if err := ls.open(o, plat); err != nil {
+		return err
 	}
 
+	certs := &acme.Manager{
+		Directory: plat.ACMEDirectory, Email: plat.ACMEEmail, StateDir: o.StateDir,
+		CertDir: ingress.CertDir, ChallengeDir: api.ACMEDir, Log: log,
+	}
+	go keepCertificates(ctx, certs, eng, routesChanged, log)
+	go watchNginx(ctx, eng, nginxDown, log)
+	// Services with sleep_after go to sleep here.
+	go every(ctx, 30*time.Second, func() { eng.SleepIdle(ctx) })
+	// Housekeeping.
+	go every(ctx, 10*time.Minute, func() {
+		reg.ExpireUploads(ctx, time.Hour)
+		if _, err := eng.GC(ctx); err != nil {
+			log.Warn("gc", "err", err)
+		}
+		if err := eng.RecoverNginx(ctx); err != nil {
+			log.Error("nginx", "err", err)
+		}
+	})
+
+	select {
+	case <-ctx.Done():
+	case err = <-ls.failed:
+	}
+	log.Info("shutting down")
+	ls.shutdown()
+	eng.WaitDrains()
+	return err
+}
+
+// bringUp puts the server in order before anything deploys: nginx runs, and nothing is left
+// half-done.
+func bringUp(ctx context.Context, eng *deploy.Engine, log *slog.Logger) error {
+	// nginx: make sure the container runs on the current config (checked reload if it already ran).
+	if err := eng.StartNginx(ctx); err != nil {
+		return err
+	}
+	// Finish what a killed clowdrd or a reboot left half-done, before anything deploys.
+	if err := eng.Recover(ctx); err != nil {
+		log.Error("recover", "err", err)
+	}
+	if res, err := eng.GC(ctx); err != nil {
+		log.Warn("gc", "err", err)
+	} else if len(res.Containers)+len(res.Images) > 0 {
+		log.Info("gc", "containers", res.Containers, "images", res.Images)
+	}
+	return nil
+}
+
+// connectDocker finds a docker clowdr can work with.
+func connectDocker(ctx context.Context, o Options, log *slog.Logger) (*runtime.Docker, runtime.Info, error) {
+	docker, err := runtime.New()
+	if err != nil {
+		return nil, runtime.Info{}, err
+	}
+	info, err := docker.Info(ctx)
+	if err != nil {
+		return nil, info, fmt.Errorf("docker is not reachable: %w", err)
+	}
+	return docker, info, checkDocker(info, o, log)
+}
+
+// openRegistry is where pushed images are kept, and the name of that kind of store.
+func openRegistry(o Options, driver string, log *slog.Logger) (images registry.Store, kind string, closeStore func() error, err error) {
+	if o.RegistryDir != "" {
+		log.Warn("registry uses a plain directory: pushed images are NOT visible to docker", "dir", o.RegistryDir)
+		return &registry.FSStore{Dir: o.RegistryDir}, "fs", func() error { return nil }, nil
+	}
+	cs, err := registry.NewContainerdStore(o.Containerd, driver)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return cs, "containerd", cs.Close, nil
+}
+
+// signal wakes a loop that may be busy: however many come meanwhile, it wakes once.
+type signal chan struct{}
+
+func (s signal) send() {
+	select {
+	case s <- struct{}{}:
+	default:
+	}
+}
+
+// every runs f once a period, until ctx ends.
+func every(ctx context.Context, period time.Duration, f func()) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			f()
+		}
+	}
+}
+
+// startPlugins starts the plugins and settles what platform.yml says of them. A move or a declared
+// plugin that failed (no network, a release not published yet) is tried again soon, then hourly
+// (settleAfter), not only at the next start.
+func startPlugins(ctx context.Context, plugins *plugin.Host, settle func() (retry bool)) {
+	plugins.Start(ctx)
+	retry := settle()
+	go plugins.Run(ctx)
+	for try := 0; retry; try++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(settleAfter(try)):
+		}
+		retry = settle()
+	}
+}
+
+// keepCertificates keeps those of deploy.<domain> and of `tls: direct` domains: checked on start,
+// after route changes and twice a day; nginx reloads when a certificate was issued.
+func keepCertificates(ctx context.Context, certs *acme.Manager, eng *deploy.Engine, routesChanged signal, log *slog.Logger) {
+	t := time.NewTicker(12 * time.Hour)
+	defer t.Stop()
+	for {
+		issued, err := certs.Ensure(ctx, eng.CertDomains())
+		if err != nil {
+			log.Error("acme", "err", err)
+		}
+		if len(issued) > 0 {
+			if err := eng.RenderAll(ctx); err != nil {
+				log.Error("nginx after new certificates", "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-routesChanged:
+		}
+	}
+}
+
+// watchNginx brings nginx back: docker restarts a crashed nginx itself, but not one that was stopped
+// or removed, and not one that could not start with clowdrd (a port still taken). It is checked
+// shortly after it went down, until it runs.
+func watchNginx(ctx context.Context, eng *deploy.Engine, down signal, log *slog.Logger) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-down:
+		}
+		for i := 0; i < 12; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			err := eng.RecoverNginx(ctx)
+			if err == nil {
+				break
+			}
+			log.Error("nginx", "err", err)
+		}
+	}
+}
+
+// listeners serve the API and the registry on every address clowdrd listens on.
+type listeners struct {
+	handler http.Handler
+	log     *slog.Logger
+	servers []*http.Server
+	failed  chan error // a server that stopped by itself; room for one of each address
+}
+
+// open listens on the socket nginx proxies to, and on the addresses of platform.yml and of the flags.
+func (ls *listeners) open(o Options, plat *config.Platform) error {
 	// Unix socket: nginx proxies deploy.<domain> and ACME challenges here.
 	os.Remove(ingress.APISocket)
 	ul, err := net.Listen("unix", ingress.APISocket)
@@ -258,14 +371,14 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		return err
 	}
 	os.Chmod(ingress.APISocket, 0o666) // nginx workers run unprivileged; every request still needs a token
-	serve(ul, "unix:"+ingress.APISocket)
+	ls.serve(ul, "unix:"+ingress.APISocket)
 
 	if plat.Listen != "" {
 		tl, err := net.Listen("tcp", plat.Listen)
 		if err != nil {
 			return err
 		}
-		serve(tl, "http://"+plat.Listen)
+		ls.serve(tl, "http://"+plat.Listen)
 	}
 
 	if plat.Domain == "" && o.TLSListen != "" {
@@ -277,110 +390,31 @@ func Run(ctx context.Context, o Options, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		serve(tl, "https://"+o.TLSListen)
-		log.Info("no domain configured: API and registry use a self-signed certificate", "fingerprint", fp)
+		ls.serve(tl, "https://"+o.TLSListen)
+		ls.log.Info("no domain configured: API and registry use a self-signed certificate", "fingerprint", fp)
 		os.WriteFile(filepath.Join(o.StateDir, "tls", "fingerprint"), []byte(fp+"\n"), 0o644)
 	}
+	return nil
+}
 
-	// Certificates: deploy.<domain> and `tls: direct` domains. Checked on start, after route
-	// changes and twice a day; nginx reloads when a certificate was issued.
-	certs := &acme.Manager{
-		Directory: plat.ACMEDirectory, Email: plat.ACMEEmail, StateDir: o.StateDir,
-		CertDir: ingress.CertDir, ChallengeDir: api.ACMEDir, Log: log,
-	}
+func (ls *listeners) serve(l net.Listener, what string) {
+	hs := &http.Server{Handler: ls.handler, ReadHeaderTimeout: 30 * time.Second}
+	ls.servers = append(ls.servers, hs)
+	ls.log.Info("listening", "on", what)
 	go func() {
-		t := time.NewTicker(12 * time.Hour)
-		defer t.Stop()
-		for {
-			issued, err := certs.Ensure(ctx, eng.CertDomains())
-			if err != nil {
-				log.Error("acme", "err", err)
-			}
-			if len(issued) > 0 {
-				if err := eng.RenderAll(ctx); err != nil {
-					log.Error("nginx after new certificates", "err", err)
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			case <-kick:
-			}
+		if err := hs.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			ls.failed <- fmt.Errorf("%s: %w", what, err)
 		}
 	}()
+}
 
-	// nginx watchdog: docker restarts a crashed nginx itself, but not one that was stopped or
-	// removed, and not one that could not start with clowdrd (a port still taken). Check shortly
-	// after it went down, retrying until it runs.
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-nginxDown:
-			}
-			for i := 0; i < 12; i++ {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(5 * time.Second):
-				}
-				err := eng.RecoverNginx(ctx)
-				if err == nil {
-					break
-				}
-				log.Error("nginx", "err", err)
-			}
-		}
-	}()
-
-	// Services with sleep_after go to sleep here.
-	go func() {
-		t := time.NewTicker(30 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				eng.SleepIdle(ctx)
-			}
-		}
-	}()
-
-	// Housekeeping.
-	go func() {
-		t := time.NewTicker(10 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				reg.ExpireUploads(ctx, time.Hour)
-				if _, err := eng.GC(ctx); err != nil {
-					log.Warn("gc", "err", err)
-				}
-				if err := eng.RecoverNginx(ctx); err != nil {
-					log.Error("nginx", "err", err)
-				}
-			}
-		}
-	}()
-
-	select {
-	case <-ctx.Done():
-	case err = <-errc:
-	}
-	log.Info("shutting down")
-	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// shutdown lets the requests in flight end, for half a minute at most.
+func (ls *listeners) shutdown() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	for _, hs := range servers {
-		hs.Shutdown(sctx)
+	for _, hs := range ls.servers {
+		hs.Shutdown(ctx)
 	}
-	eng.WaitDrains()
-	return err
 }
 
 func loadPlatform(path string, log *slog.Logger) (*config.Platform, error) {
