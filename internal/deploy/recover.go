@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/veksa/clowdr/internal/runtime"
 	"github.com/veksa/clowdr/internal/store"
@@ -57,16 +56,15 @@ func (e *Engine) recoverService(ctx context.Context, v store.Service) error {
 	for _, r := range rels {
 		switch {
 		case r.ID == v.Current && r.Status == store.StatusDeploying:
-			r.Status, r.Finished = store.StatusActive, time.Now().UTC()
+			r.Succeed()
 			e.Store.PutRelease(r)
 			e.Log.Info("recover: release was switched to before clowdrd stopped", "service", v.Project+"/"+v.Name, "release", r.ID)
 		case r.Status == store.StatusDeploying:
-			r.Status, r.Finished = store.StatusFailed, time.Now().UTC()
-			r.Error = "interrupted: clowdrd stopped during the deploy"
+			r.Fail("interrupted: clowdrd stopped during the deploy")
 			e.Store.PutRelease(r)
 			e.event(ctx, v.Project, v.Name, "deploy", true, fmt.Sprintf("r%d %s failed: %s", r.ID, short(r.Version), r.Error))
 		case r.ID != v.Current && r.Status == store.StatusActive:
-			r.Status = store.StatusSuperseded
+			r.Supersede()
 			e.Store.PutRelease(r)
 		}
 		byID[r.ID] = r

@@ -130,6 +130,31 @@ type Release struct {
 	Finished     time.Time `json:"finished,omitzero"`
 }
 
+// Run records the containers that run the release.
+func (r *Release) Run(containers []string) { r.Containers = containers }
+
+// MigrationsRan records that the release ran its migrate image.
+func (r *Release) MigrationsRan() { r.Migrated = true }
+
+// Succeed records that the release took over.
+func (r *Release) Succeed() { r.Status, r.Finished = StatusActive, time.Now().UTC() }
+
+// Fail records why the release never took over.
+func (r *Release) Fail(reason string) {
+	r.Status, r.Error, r.Finished = StatusFailed, reason, time.Now().UTC()
+}
+
+// Supersede records that another release took its place.
+func (r *Release) Supersede() { r.Status = StatusSuperseded }
+
+// DropImage records that its image is gone; a failed release keeps its status.
+func (r *Release) DropImage() {
+	r.ImageRemoved = true
+	if r.Status == StatusSuperseded {
+		r.Status = StatusRemoved
+	}
+}
+
 type Store struct {
 	db *bolt.DB
 }

@@ -69,224 +69,301 @@ func (e *Engine) RenameProject(ctx context.Context, old, name, author string, pr
 	e.renames.Store(name, old)
 	defer e.renames.Delete(name)
 
-	var (
-		connected  [][2]string // network, container
-		tagged     []string
-		started    []string
-		stopped    []store.Release
-		newVols    []string
-		stopFirsts = map[string]bool{}
-	)
-	cleanup := func() {
-		ctx := context.WithoutCancel(ctx)
-		for _, c := range started {
-			e.Docker.ContainerRemove(ctx, c)
-		}
-		// The old containers come back on their old volumes, which nothing has changed.
-		for _, v := range newVols {
-			if err := e.Docker.VolumeRemove(ctx, v); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-				e.Log.Warn("rename: remove new volume", "volume", v, "err", err)
-			}
-		}
-		for _, r := range stopped {
-			progress("starting %s again", strings.Join(r.Containers, ", "))
-			for _, c := range r.Containers {
-				e.Docker.ContainerStart(ctx, c)
-			}
-		}
-		for _, c := range connected {
-			e.Docker.NetworkDisconnect(ctx, c[0], c[1])
-		}
-		e.Docker.NetworkDisconnect(ctx, NetworkName(name), NginxContainer)
-		if err := e.Docker.NetworkRemove(ctx, NetworkName(name)); err != nil {
-			e.Log.Warn("remove network", "network", NetworkName(name), "err", err)
-		}
-		for _, ref := range tagged {
-			e.Docker.ImageRemove(ctx, ref)
-		}
-	}
-
-	if err := e.connectNginx(ctx, name); err != nil {
-		cleanup()
+	r := &renaming{e: e, old: old, name: name, progress: progress, svcs: svcs, current: current,
+		stopFirst: map[string]bool{}, containers: map[uint64][]string{}}
+	if err := r.prepare(ctx, all, vols); err != nil {
+		r.undo(ctx)
 		return err
 	}
-	// Containers exposed to this project (a shared redis) join the new network without a restart:
-	// the new containers need them from their first second.
-	for _, v := range all {
-		if !contains(v.Spec.ExposeTo, old) || v.Current == 0 {
-			continue
-		}
-		r, err := e.Store.Release(v.Project, v.Name, v.Current)
-		if err != nil {
-			cleanup()
-			return err
-		}
-		for _, c := range r.Containers {
-			if err := e.Docker.NetworkConnect(ctx, NetworkName(name), c, []string{v.Project + "-" + v.Name}); err != nil {
-				cleanup()
-				return fmt.Errorf("connect %s to %s: %w", c, NetworkName(name), err)
-			}
-			connected = append(connected, [2]string{NetworkName(name), c})
-			progress("%s joined %s", c, NetworkName(name))
+	if err := r.switchOver(ctx); err != nil {
+		return err
+	}
+	progress("traffic switched to %s", name)
+	r.finish()
+	e.event(ctx, name, "", "rename", false, fmt.Sprintf("renamed from %s by %s in %s", old, author, time.Since(start).Round(time.Second)))
+	return nil
+}
+
+// renaming is one RenameProject on its way: what it made under the new name and what it stopped
+// under the old one, all of which has to come back when it fails.
+type renaming struct {
+	e         *Engine
+	old, name string
+	progress  Progress
+	svcs      []store.Service
+	current   map[string]store.Release // by service name
+
+	connected [][2]string // network, container
+	tagged    []string
+	started   []string
+	stopped   []store.Release
+	newVols   []string
+
+	stopFirst  map[string]bool     // services whose old containers were stopped before the new ones
+	containers map[uint64][]string // the new containers, by release
+	warmed     bool                // nginx has the upstreams of the new name
+
+	refs    map[string]string // images under their new names
+	removed map[string]bool
+	saved   map[uint64]store.Release
+}
+
+// undo brings the old project back as it was before prepare.
+func (r *renaming) undo(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	e, network := r.e, NetworkName(r.name)
+	for _, c := range r.started {
+		e.Docker.ContainerRemove(ctx, c)
+	}
+	// The old containers come back on their old volumes, which nothing has changed.
+	for _, v := range r.newVols {
+		if err := e.Docker.VolumeRemove(ctx, v); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			e.Log.Warn("rename: remove new volume", "volume", v, "err", err)
 		}
 	}
+	for _, rel := range r.stopped {
+		r.progress("starting %s again", strings.Join(rel.Containers, ", "))
+		for _, c := range rel.Containers {
+			e.Docker.ContainerStart(ctx, c)
+		}
+	}
+	for _, c := range r.connected {
+		e.Docker.NetworkDisconnect(ctx, c[0], c[1])
+	}
+	e.Docker.NetworkDisconnect(ctx, network, NginxContainer)
+	if err := e.Docker.NetworkRemove(ctx, network); err != nil {
+		e.Log.Warn("remove network", "network", network, "err", err)
+	}
+	for _, ref := range r.tagged {
+		e.Docker.ImageRemove(ctx, ref)
+	}
+}
 
-	refs, removed, saved, err := e.retagImages(ctx, old, name, svcs, &tagged)
+// prepare brings the project up under its new name next to the old one: the network, the images,
+// the volumes, the containers and nginx's upstreams. The state and the sites are not touched.
+func (r *renaming) prepare(ctx context.Context, all []store.Service, vols []runtime.Volume) (err error) {
+	e := r.e
+	if err := e.connectNginx(ctx, r.name); err != nil {
+		return err
+	}
+	if err := r.connectExposed(ctx, all); err != nil {
+		return err
+	}
+	r.refs, r.removed, r.saved, err = e.retagImages(ctx, r.old, r.name, r.svcs, &r.tagged)
 	if err != nil {
-		cleanup()
 		return err
 	}
-
-	// Start-first where the quota and the host have room for a second copy, as in a deploy.
-	var used, quota int64
-	if p, err := e.Store.Project(old); err == nil {
-		quota = p.Memory
-	}
-	for _, v := range svcs {
-		used += int64(v.Spec.Replicas) * v.Spec.Memory
-	}
-	free, err := e.freeMemory(ctx)
+	room, err := r.room(ctx)
 	if err != nil {
-		cleanup()
 		return err
 	}
-	stopOld := func(service string, r store.Release) {
-		stopFirsts[service] = true
-		stopped = append(stopped, r)
-		for _, c := range r.Containers {
-			e.Docker.ContainerStop(ctx, c, r.Spec.StopGrace)
-		}
+	if err := r.copyVolumes(ctx, vols); err != nil {
+		return err
 	}
-	// Nothing may write to a volume while it is copied.
-	for _, v := range svcs {
-		if r, ok := current[v.Name]; ok && len(r.Spec.Volumes) > 0 {
-			progress("stopping %s: its volumes are copied while it is down", v.Name)
-			stopOld(v.Name, r)
-		}
-	}
-	for _, v := range vols {
-		to := VolumeName(name, strings.TrimPrefix(v.Name, old+"_"))
-		newVols = append(newVols, to)
-		if err := e.copyVolume(ctx, old, name, v.Name, to, progress); err != nil {
-			cleanup()
-			return fmt.Errorf("copy volume %s: %w", v.Name, err)
-		}
-	}
-	containers := map[uint64][]string{}
-	for _, v := range svcs {
-		r, ok := current[v.Name]
-		if !ok {
-			continue
-		}
-		s := r.Spec
-		need := int64(len(r.Containers)) * s.Memory
-		if stopFirsts[v.Name] {
-			// Stopped above, for its volumes.
-		} else if s.Switch == spec.SwitchStopFirst || (quota > 0 && used+need > quota) || (free >= 0 && need > free) {
-			progress("stop-first: stopping %s before starting it under the new name", v.Name)
-			stopOld(v.Name, r)
-		} else {
-			used += need
-			if free >= 0 {
-				free -= need
-			}
-		}
-		env := e.containerEnv(name, s, v.Env)
-		for i := range r.Containers {
-			c := containerName(name, v.Name, r.ID, i+1)
-			if _, err := e.startContainer(ctx, name, s, r.ID, i+1, c, refs[r.Image], env); err != nil {
-				cleanup()
-				return fmt.Errorf("start %s: %w", c, err)
-			}
-			started = append(started, c)
-			containers[r.ID] = append(containers[r.ID], c)
-			progress("started %s", c)
-		}
-		for i, c := range containers[r.ID] {
-			if err := e.waitHealthy(ctx, name, s, c, progress); err != nil {
-				if tail := e.tail(ctx, name, v.Name, r.ID, i+1, c, 20); tail != "" {
-					progress("last log lines of %s:\n%s", c, tail)
-				}
-				cleanup()
+	for _, v := range r.svcs {
+		if rel, ok := r.current[v.Name]; ok {
+			if err := r.start(ctx, v, rel, room); err != nil {
 				return err
 			}
 		}
 	}
+	return r.warm(ctx)
+}
 
-	// The new name is a new upstream for nginx: it gets the new containers in a config no site
-	// uses yet, so their names resolve before the switch; see ingress.RenderUpstreams.
-	var views []ingress.ServiceView
-	for _, v := range svcs {
-		if r, ok := current[v.Name]; ok && v.Spec.Port != 0 && len(containers[r.ID]) > 0 {
-			views = append(views, ingress.ServiceView{Spec: v.Spec, Targets: targets(containers[r.ID], v.Spec.Port)})
+// connectExposed joins the containers exposed to this project (a shared redis) to the new network
+// without a restart: the new containers need them from their first second.
+func (r *renaming) connectExposed(ctx context.Context, all []store.Service) error {
+	e, network := r.e, NetworkName(r.name)
+	for _, v := range all {
+		if !contains(v.Spec.ExposeTo, r.old) || v.Current == 0 {
+			continue
+		}
+		rel, err := e.Store.Release(v.Project, v.Name, v.Current)
+		if err != nil {
+			return err
+		}
+		for _, c := range rel.Containers {
+			if err := e.Docker.NetworkConnect(ctx, network, c, []string{v.Project + "-" + v.Name}); err != nil {
+				return fmt.Errorf("connect %s to %s: %w", c, network, err)
+			}
+			r.connected = append(r.connected, [2]string{network, c})
+			r.progress("%s joined %s", c, network)
 		}
 	}
-	warmed := false
-	if len(views) > 0 {
-		e.renderM.Lock()
-		err := e.Ingress.Apply(ctx, ingress.File{Path: ingress.ProjectFile(name), Content: ingress.RenderUpstreams(name, views)})
-		e.renderM.Unlock()
-		if err != nil {
-			cleanup()
-			return fmt.Errorf("nginx: %w", err)
+	return nil
+}
+
+// room is the memory for a second copy of the services next to the first.
+type room struct {
+	used, quota int64 // of the project; quota 0: no limit
+	free        int64 // of the host; below 0: not known
+}
+
+func (r *renaming) room(ctx context.Context) (*room, error) {
+	var m room
+	if p, err := r.e.Store.Project(r.old); err == nil {
+		m.quota = p.Memory
+	}
+	for _, v := range r.svcs {
+		m.used += int64(v.Spec.Replicas) * v.Spec.Memory
+	}
+	free, err := r.e.freeMemory(ctx)
+	m.free = free
+	return &m, err
+}
+
+// take is whether need fits; it is counted when it does.
+func (m *room) take(need int64) bool {
+	if (m.quota > 0 && m.used+need > m.quota) || (m.free >= 0 && need > m.free) {
+		return false
+	}
+	m.used += need
+	if m.free >= 0 {
+		m.free -= need
+	}
+	return true
+}
+
+// stop stops the old containers of a service before its new ones start.
+func (r *renaming) stop(ctx context.Context, service string, rel store.Release) {
+	r.stopFirst[service] = true
+	r.stopped = append(r.stopped, rel)
+	for _, c := range rel.Containers {
+		r.e.Docker.ContainerStop(ctx, c, rel.Spec.StopGrace)
+	}
+}
+
+// copyVolumes copies the volumes to their new names. Nothing may write to one meanwhile.
+func (r *renaming) copyVolumes(ctx context.Context, vols []runtime.Volume) error {
+	for _, v := range r.svcs {
+		if rel, ok := r.current[v.Name]; ok && len(rel.Spec.Volumes) > 0 {
+			r.progress("stopping %s: its volumes are copied while it is down", v.Name)
+			r.stop(ctx, v.Name, rel)
 		}
-		warmed = true
-		if err := e.settle(ctx); err != nil {
-			e.dropFile(name)
-			cleanup()
+	}
+	for _, v := range vols {
+		to := VolumeName(r.name, strings.TrimPrefix(v.Name, r.old+"_"))
+		r.newVols = append(r.newVols, to)
+		if err := r.e.copyVolume(ctx, r.old, r.name, v.Name, to, r.progress); err != nil {
+			return fmt.Errorf("copy volume %s: %w", v.Name, err)
+		}
+	}
+	return nil
+}
+
+// start runs the current release of a service under the new name and waits until it is healthy:
+// start-first where the quota and the host have room for a second copy, as in a deploy.
+func (r *renaming) start(ctx context.Context, v store.Service, rel store.Release, room *room) error {
+	e, s := r.e, rel.Spec
+	// One stopped for its volumes is down already.
+	if !r.stopFirst[v.Name] && (s.Switch == spec.SwitchStopFirst || !room.take(int64(len(rel.Containers))*s.Memory)) {
+		r.progress("stop-first: stopping %s before starting it under the new name", v.Name)
+		r.stop(ctx, v.Name, rel)
+	}
+	env := e.containerEnv(r.name, s, v.Env)
+	for i := range rel.Containers {
+		c := containerName(r.name, v.Name, rel.ID, i+1)
+		if _, err := e.startContainer(ctx, r.name, s, rel.ID, i+1, c, r.refs[rel.Image], env); err != nil {
+			return fmt.Errorf("start %s: %w", c, err)
+		}
+		r.started = append(r.started, c)
+		r.containers[rel.ID] = append(r.containers[rel.ID], c)
+		r.progress("started %s", c)
+	}
+	for i, c := range r.containers[rel.ID] {
+		if err := e.waitHealthy(ctx, r.name, s, c, r.progress); err != nil {
+			if tail := e.tail(ctx, r.name, v.Name, rel.ID, i+1, c, 20); tail != "" {
+				r.progress("last log lines of %s:\n%s", c, tail)
+			}
 			return err
 		}
 	}
+	return nil
+}
 
-	// The switch: state first (the renderer reads it), then nginx; on nginx failure back to both.
-	err = e.Store.RenameProject(old, name, func(r *store.Release) { r.Moved(refs, removed, containers[r.ID]) })
+// warm tells nginx of the new containers. The new name is a new upstream: it gets them in a config
+// no site uses yet, so their names resolve before the switch; see ingress.RenderUpstreams.
+func (r *renaming) warm(ctx context.Context) error {
+	e := r.e
+	var views []ingress.ServiceView
+	for _, v := range r.svcs {
+		if rel, ok := r.current[v.Name]; ok && v.Spec.Port != 0 && len(r.containers[rel.ID]) > 0 {
+			views = append(views, ingress.ServiceView{Spec: v.Spec, Targets: targets(r.containers[rel.ID], v.Spec.Port)})
+		}
+	}
+	if len(views) == 0 {
+		return nil
+	}
+	e.renderM.Lock()
+	err := e.Ingress.Apply(ctx, ingress.File{Path: ingress.ProjectFile(r.name), Content: ingress.RenderUpstreams(r.name, views)})
+	e.renderM.Unlock()
 	if err != nil {
-		if warmed {
-			e.dropFile(name)
-		}
-		cleanup()
+		return fmt.Errorf("nginx: %w", err)
+	}
+	if err := e.settle(ctx); err != nil {
+		e.dropFile(r.name)
 		return err
 	}
-	if err := e.switchProjectFile(ctx, old, name); err != nil {
-		ctx := context.WithoutCancel(ctx)
-		if rerr := e.Store.RenameProject(name, old, func(r *store.Release) {
-			if s, ok := saved[r.ID]; ok {
-				r.Restore(s)
-			}
-		}); rerr != nil {
-			return errors.Join(err, rerr)
-		}
-		if rerr := e.Store.FinishRename(old); rerr != nil {
-			e.Log.Warn("rename: reverted state", "err", rerr)
-		}
-		if rerr := e.switchProjectFile(ctx, name, old); rerr != nil {
-			e.Log.Error("rename: restore nginx config", "project", old, "err", rerr)
-		}
-		cleanup()
-		return err
-	}
-	progress("traffic switched to %s", name)
+	r.warmed = true
+	return nil
+}
 
+// switchOver moves the state first (the renderer reads it), then nginx; on nginx failure back to
+// both. It undoes everything itself when it fails, unless the state could not go back: then the new
+// containers are the only ones it names.
+func (r *renaming) switchOver(ctx context.Context) error {
+	e := r.e
+	err := e.Store.RenameProject(r.old, r.name, func(rel *store.Release) { rel.Moved(r.refs, r.removed, r.containers[rel.ID]) })
+	if err != nil {
+		if r.warmed {
+			e.dropFile(r.name)
+		}
+		r.undo(ctx)
+		return err
+	}
+	err = e.switchProjectFile(ctx, r.old, r.name)
+	if err == nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	if rerr := e.Store.RenameProject(r.name, r.old, func(rel *store.Release) {
+		if s, ok := r.saved[rel.ID]; ok {
+			rel.Restore(s)
+		}
+	}); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	if rerr := e.Store.FinishRename(r.old); rerr != nil {
+		e.Log.Warn("rename: reverted state", "err", rerr)
+	}
+	if rerr := e.switchProjectFile(ctx, r.name, r.old); rerr != nil {
+		e.Log.Error("rename: restore nginx config", "project", r.old, "err", rerr)
+	}
+	r.undo(ctx)
+	return err
+}
+
+// finish moves the history and removes the old containers once they have drained.
+func (r *renaming) finish() {
+	e := r.e
 	// History is readable under the new name at once; what the old containers still say while
 	// they drain is moved after them.
 	if e.hooks.MoveLogs != nil {
-		e.hooks.MoveLogs(old, name)
+		e.hooks.MoveLogs(r.old, r.name)
 	}
 	var wait time.Duration
-	for _, v := range svcs {
-		if r, ok := current[v.Name]; ok && !stopFirsts[v.Name] {
-			wait = max(wait, r.Spec.Drain)
+	for _, v := range r.svcs {
+		if rel, ok := r.current[v.Name]; ok && !r.stopFirst[v.Name] {
+			wait = max(wait, rel.Spec.Drain)
 		}
 	}
-	progress("draining the old containers for %s, then removing them", wait)
+	r.progress("draining the old containers for %s, then removing them", wait)
 	e.drains.Add(1)
 	go func() {
 		defer e.drains.Done()
 		time.Sleep(wait)
-		e.finishRename(context.Background(), old, name)
+		e.finishRename(context.Background(), r.old, r.name)
 	}()
-	e.event(ctx, name, "", "rename", false, fmt.Sprintf("renamed from %s by %s in %s", old, author, time.Since(start).Round(time.Second)))
-	return nil
 }
 
 // checkRename refuses a rename that would lose data or break something, before anything changed.

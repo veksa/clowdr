@@ -464,187 +464,235 @@ func (e *Engine) Deploy(ctx context.Context, req Request, progress Progress) (st
 	if err := CheckImage(req.Project, req.Image); err != nil {
 		return store.Release{}, err
 	}
-	var migrate *spec.Migrate
-	if req.Migrate != nil {
-		m := *req.Migrate
-		m.Defaults()
-		if err := m.Validate(); err != nil {
-			return store.Release{}, err
-		}
-		if !strings.HasPrefix(m.Image, registry.ImagePrefix+req.Project+"/") {
-			return store.Release{}, fmt.Errorf("migrate image %s: only images pushed to this server run as migrations", m.Image)
-		}
-		if err := CheckImage(req.Project, m.Image); err != nil {
-			return store.Release{}, err
-		}
-		migrate = &m
-	} else if req.RunMigrate {
-		return store.Release{}, errors.New("migrate: no migrate image")
+	migrate, err := migrateOf(req)
+	if err != nil {
+		return store.Release{}, err
 	}
 
-	rel := store.Release{
+	d := &deployment{e: e, req: req, s: s, progress: progress, rel: store.Release{
 		Project: req.Project, Service: s.Name, Image: req.Image, Digest: req.Digest,
 		Version: req.Version, Author: req.Author, Status: store.StatusDeploying,
 		Spec: s, Rollback: req.Rollback, AllowOutdated: req.AllowOutdated, Migrate: migrate,
-	}
-	if err := e.Store.CreateRelease(&rel); err != nil {
-		return rel, err
+	}}
+	if err := e.Store.CreateRelease(&d.rel); err != nil {
+		return d.rel, err
 	}
 	start := time.Now()
-	fail := func(err error) (store.Release, error) {
-		rel.Status = store.StatusFailed
-		rel.Error = err.Error()
-		rel.Finished = time.Now().UTC()
-		e.Store.PutRelease(rel)
-		e.event(ctx, req.Project, s.Name, "deploy", true, fmt.Sprintf("r%d %s failed: %v", rel.ID, short(req.Version), err))
-		return rel, err
-	}
-	progress("release r%d: %s", rel.ID, req.Image)
-
-	svc, err := e.Store.Service(req.Project, s.Name)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fail(err)
-	}
-	var old *store.Release
-	if svc.Current != 0 {
-		if r, err := e.Store.Release(req.Project, s.Name, svc.Current); err == nil {
-			old = &r
-		}
-	}
-
-	if err := e.ensureImage(ctx, req.Project, req.Image, progress); err != nil {
-		return fail(err)
-	}
-	if req.RunMigrate {
-		if _, err := e.Docker.ImageInspect(ctx, migrate.Image); err != nil {
-			return fail(fmt.Errorf("migrate image %s is not on the server (push it first)", migrate.Image))
-		}
-	}
-	if err := e.prepare(ctx, req.Project, s, progress); err != nil {
-		return fail(err)
-	}
-	env := e.containerEnv(req.Project, s, svc.Env)
-	// Migrations run before anything of the old release is touched: a failure leaves it serving.
-	if req.RunMigrate {
-		if p, err := e.Store.Project(req.Project); err == nil && p.Memory > 0 && migrate.Memory > p.Memory {
-			return fail(fmt.Errorf("migrate: memory %s is above the project quota %s", config.FormatBytes(migrate.Memory), config.FormatBytes(p.Memory)))
-		}
-		if err := e.runMigrate(ctx, req.Project, s.Name, rel.ID, *migrate, MigrateApply, env, progress); err != nil {
-			return fail(fmt.Errorf("%w (r%d not started, the running release is untouched)", err, rel.ID))
-		}
-		rel.Migrated = true
-		e.Store.PutRelease(rel)
-	}
-
-	stopFirst, err := e.planMemory(ctx, req.Project, s, old)
-	if err != nil {
-		return fail(err)
-	}
+	progress("release r%d: %s", d.rel.ID, req.Image)
 	defer e.unreserve(req.Project, s.Name)
-	// The containers of a sleeping service are down already, and stay down if this release fails.
-	stopOld := stopFirst && old != nil && !svc.Asleep
-	if stopOld {
-		progress("stop-first: stopping r%d before starting r%d", old.ID, rel.ID)
-		for _, c := range old.Containers {
-			e.Docker.ContainerStop(ctx, c, old.Spec.StopGrace)
-		}
+	if err := d.run(ctx); err != nil {
+		d.rel.Fail(err.Error())
+		e.Store.PutRelease(d.rel)
+		e.event(ctx, req.Project, s.Name, "deploy", true, fmt.Sprintf("r%d %s failed: %v", d.rel.ID, short(req.Version), err))
+		return d.rel, err
 	}
-
-	var started []string
-	cleanup := func() {
-		for _, c := range started {
-			e.Docker.ContainerRemove(context.WithoutCancel(ctx), c)
-		}
-		if stopOld {
-			progress("starting previous release r%d again", old.ID)
-			for _, c := range old.Containers {
-				e.Docker.ContainerStart(context.WithoutCancel(ctx), c)
-			}
-		}
-	}
-	for i := 1; i <= s.Replicas; i++ {
-		name := containerName(req.Project, s.Name, rel.ID, i)
-		_, err := e.startContainer(ctx, req.Project, s, rel.ID, i, name, req.Image, env)
-		if err != nil {
-			cleanup()
-			return fail(fmt.Errorf("start %s: %w", name, err))
-		}
-		started = append(started, name)
-		progress("started %s", name)
-	}
-	rel.Containers = started
-	e.Store.PutRelease(rel)
-
-	for i, c := range started {
-		if err := e.waitHealthy(ctx, req.Project, s, c, progress); err != nil {
-			tail := e.tail(ctx, req.Project, s.Name, rel.ID, i+1, c, 20)
-			if tail != "" {
-				progress("last log lines of %s:\n%s", c, tail)
-			}
-			cleanup()
-			return fail(err)
-		}
-	}
-
-	// Start-first: nginx first serves the new containers next to the old ones, so it has resolved
-	// their names when they take the traffic alone; see ingress.RenderUpstreams.
-	overlap := old != nil && !stopFirst && !svc.Stopped && svc.Spec.Port != 0 && s.Port != 0 && len(old.Containers) > 0
-	if overlap {
-		progress("r%d takes traffic next to r%d", rel.ID, old.ID)
-		if err := e.overlap(ctx, req.Project, s.Name, targets(started, s.Port)); err != nil {
-			e.endOverlap(req.Project, s.Name)
-			e.RenderProject(context.WithoutCancel(ctx), req.Project)
-			cleanup()
-			return fail(fmt.Errorf("nginx: %w", err))
-		}
-	}
-
-	// Switch: state first (the renderer reads it), then nginx; on nginx failure revert both.
-	prevSvc := svc
-	_, err = e.Store.UpdateService(req.Project, s.Name, func(v *store.Service) error { v.Activate(s, rel.ID); return nil })
-	if overlap {
-		e.endOverlap(req.Project, s.Name)
-	}
-	if err != nil {
-		if overlap {
-			e.RenderProject(context.WithoutCancel(ctx), req.Project)
-		}
-		cleanup()
-		return fail(err)
-	}
-	if err := e.RenderProject(ctx, req.Project); err != nil {
-		if prevSvc.Name == "" {
-			e.Store.DeleteService(req.Project, s.Name)
-			e.Store.PutRelease(rel) // DeleteService dropped the release history too
-		} else {
-			e.Store.PutService(prevSvc)
-		}
-		e.RenderProject(context.WithoutCancel(ctx), req.Project)
-		cleanup()
-		return fail(err)
-	}
-	e.pruneForeign(ctx, req.Project)
-	if s.Port != 0 {
-		progress("traffic switched to r%d", rel.ID)
-	} else {
-		progress("r%d is live", rel.ID)
-	}
-
-	rel.Status = store.StatusActive
-	rel.Finished = time.Now().UTC()
-	e.Store.PutRelease(rel)
-	if old != nil {
-		old.Status = store.StatusSuperseded
-		e.Store.PutRelease(*old)
-		e.drain(*old, stopFirst || svc.Asleep, progress)
-	}
-	e.gc(context.WithoutCancel(ctx), req.Project, s.Name)
+	d.finish(ctx)
 	verb := "deployed"
 	if req.Rollback {
 		verb = "rolled back"
 	}
-	e.event(ctx, req.Project, s.Name, "deploy", false, fmt.Sprintf("r%d %s %s by %s in %s", rel.ID, short(req.Version), verb, req.Author, time.Since(start).Round(time.Second)))
-	return rel, nil
+	e.event(ctx, req.Project, s.Name, "deploy", false, fmt.Sprintf("r%d %s %s by %s in %s", d.rel.ID, short(req.Version), verb, req.Author, time.Since(start).Round(time.Second)))
+	return d.rel, nil
+}
+
+// migrateOf is the checked migrate step of a request, nil when it has none.
+func migrateOf(req Request) (*spec.Migrate, error) {
+	if req.Migrate == nil {
+		if req.RunMigrate {
+			return nil, errors.New("migrate: no migrate image")
+		}
+		return nil, nil
+	}
+	m := *req.Migrate
+	m.Defaults()
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(m.Image, registry.ImagePrefix+req.Project+"/") {
+		return nil, fmt.Errorf("migrate image %s: only images pushed to this server run as migrations", m.Image)
+	}
+	if err := CheckImage(req.Project, m.Image); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// deployment is one Deploy on its way: the release it makes, and what has to come back when it fails.
+type deployment struct {
+	e        *Engine
+	req      Request
+	s        spec.Service
+	rel      store.Release
+	progress Progress
+
+	svc       store.Service  // the service before the release
+	old       *store.Release // the release it replaces, nil without one
+	stopFirst bool           // no memory for both, or the spec asks for it
+	stopped   bool           // old was stopped for it
+}
+
+// run takes the release from its image to live traffic.
+func (d *deployment) run(ctx context.Context) error {
+	e, project := d.e, d.req.Project
+	svc, err := e.Store.Service(project, d.s.Name)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	d.svc = svc
+	if svc.Current != 0 {
+		if r, err := e.Store.Release(project, d.s.Name, svc.Current); err == nil {
+			d.old = &r
+		}
+	}
+
+	if err := e.ensureImage(ctx, project, d.req.Image, d.progress); err != nil {
+		return err
+	}
+	if d.req.RunMigrate {
+		if _, err := e.Docker.ImageInspect(ctx, d.rel.Migrate.Image); err != nil {
+			return fmt.Errorf("migrate image %s is not on the server (push it first)", d.rel.Migrate.Image)
+		}
+	}
+	if err := e.prepare(ctx, project, d.s, d.progress); err != nil {
+		return err
+	}
+	env := e.containerEnv(project, d.s, svc.Env)
+	// Migrations run before anything of the old release is touched: a failure leaves it serving.
+	if d.req.RunMigrate {
+		if err := d.migrate(ctx, env); err != nil {
+			return err
+		}
+	}
+
+	d.stopFirst, err = e.planMemory(ctx, project, d.s, d.old)
+	if err != nil {
+		return err
+	}
+	// The containers of a sleeping service are down already, and stay down if this release fails.
+	d.stopped = d.stopFirst && d.old != nil && !svc.Asleep
+	if d.stopped {
+		d.progress("stop-first: stopping r%d before starting r%d", d.old.ID, d.rel.ID)
+		for _, c := range d.old.Containers {
+			e.Docker.ContainerStop(ctx, c, d.old.Spec.StopGrace)
+		}
+	}
+
+	started, err := d.start(ctx, env)
+	if err == nil {
+		err = d.takeTraffic(ctx)
+	}
+	if err != nil {
+		for _, c := range started {
+			e.Docker.ContainerRemove(context.WithoutCancel(ctx), c)
+		}
+		if d.stopped {
+			d.progress("starting previous release r%d again", d.old.ID)
+			for _, c := range d.old.Containers {
+				e.Docker.ContainerStart(context.WithoutCancel(ctx), c)
+			}
+		}
+	}
+	return err
+}
+
+// migrate runs the migrations of the release.
+func (d *deployment) migrate(ctx context.Context, env []string) error {
+	e, project, m := d.e, d.req.Project, *d.rel.Migrate
+	if p, err := e.Store.Project(project); err == nil && p.Memory > 0 && m.Memory > p.Memory {
+		return fmt.Errorf("migrate: memory %s is above the project quota %s", config.FormatBytes(m.Memory), config.FormatBytes(p.Memory))
+	}
+	if err := e.runMigrate(ctx, project, d.s.Name, d.rel.ID, m, MigrateApply, env, d.progress); err != nil {
+		return fmt.Errorf("%w (r%d not started, the running release is untouched)", err, d.rel.ID)
+	}
+	d.rel.MigrationsRan()
+	e.Store.PutRelease(d.rel)
+	return nil
+}
+
+// start starts the containers of the release and waits until they are healthy. It returns those it
+// started, also with an error.
+func (d *deployment) start(ctx context.Context, env []string) (started []string, err error) {
+	e, project := d.e, d.req.Project
+	for i := 1; i <= d.s.Replicas; i++ {
+		name := containerName(project, d.s.Name, d.rel.ID, i)
+		if _, err := e.startContainer(ctx, project, d.s, d.rel.ID, i, name, d.req.Image, env); err != nil {
+			return started, fmt.Errorf("start %s: %w", name, err)
+		}
+		started = append(started, name)
+		d.progress("started %s", name)
+	}
+	d.rel.Run(started)
+	e.Store.PutRelease(d.rel)
+
+	for i, c := range started {
+		if err := e.waitHealthy(ctx, project, d.s, c, d.progress); err != nil {
+			if tail := e.tail(ctx, project, d.s.Name, d.rel.ID, i+1, c, 20); tail != "" {
+				d.progress("last log lines of %s:\n%s", c, tail)
+			}
+			return started, err
+		}
+	}
+	return started, nil
+}
+
+// takeTraffic gives the traffic to the containers of the release; nginx and the state are as they
+// were when it fails.
+func (d *deployment) takeTraffic(ctx context.Context) error {
+	e, project, s := d.e, d.req.Project, d.s
+	// Start-first: nginx first serves the new containers next to the old ones, so it has resolved
+	// their names when they take the traffic alone; see ingress.RenderUpstreams.
+	overlap := d.old != nil && !d.stopFirst && !d.svc.Stopped && d.svc.Spec.Port != 0 && s.Port != 0 && len(d.old.Containers) > 0
+	if overlap {
+		d.progress("r%d takes traffic next to r%d", d.rel.ID, d.old.ID)
+		if err := e.overlap(ctx, project, s.Name, targets(d.rel.Containers, s.Port)); err != nil {
+			e.endOverlap(project, s.Name)
+			e.RenderProject(context.WithoutCancel(ctx), project)
+			return fmt.Errorf("nginx: %w", err)
+		}
+	}
+
+	// Switch: state first (the renderer reads it), then nginx; on nginx failure revert both.
+	_, err := e.Store.UpdateService(project, s.Name, func(v *store.Service) error { v.Activate(s, d.rel.ID); return nil })
+	if overlap {
+		e.endOverlap(project, s.Name)
+	}
+	if err != nil {
+		if overlap {
+			e.RenderProject(context.WithoutCancel(ctx), project)
+		}
+		return err
+	}
+	if err := e.RenderProject(ctx, project); err != nil {
+		if d.svc.Name == "" {
+			e.Store.DeleteService(project, s.Name)
+			e.Store.PutRelease(d.rel) // DeleteService dropped the release history too
+		} else {
+			e.Store.PutService(d.svc)
+		}
+		e.RenderProject(context.WithoutCancel(ctx), project)
+		return err
+	}
+	return nil
+}
+
+// finish records the release as the running one and lets the old one drain.
+func (d *deployment) finish(ctx context.Context) {
+	e, project := d.e, d.req.Project
+	e.pruneForeign(ctx, project)
+	if d.s.Port != 0 {
+		d.progress("traffic switched to r%d", d.rel.ID)
+	} else {
+		d.progress("r%d is live", d.rel.ID)
+	}
+
+	d.rel.Succeed()
+	e.Store.PutRelease(d.rel)
+	if d.old != nil {
+		d.old.Supersede()
+		e.Store.PutRelease(*d.old)
+		e.drain(*d.old, d.stopFirst || d.svc.Asleep, d.progress)
+	}
+	e.gc(context.WithoutCancel(ctx), project, d.s.Name)
 }
 
 func short(v string) string {
@@ -1044,10 +1092,7 @@ func (e *Engine) gc(ctx context.Context, project, service string) {
 				e.Log.Warn("gc migrate image", "image", r.Migrate.Image, "err", err)
 			}
 		}
-		r.ImageRemoved = true
-		if r.Status == store.StatusSuperseded {
-			r.Status = store.StatusRemoved
-		}
+		r.DropImage()
 		e.Store.PutRelease(r)
 	}
 	// Keep history bounded.
