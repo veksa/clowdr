@@ -958,73 +958,120 @@ func (a *app) clowdrRegistries() map[string]bool {
 //     retention.
 func (a *app) npmCheck(ctx context.Context, dir string) (npmCheckResult, error) {
 	var res npmCheckResult
-	homeYarnrc, _ := homeFile(".yarnrc.yml")
-	homeNpmrc, _ := homeFile(".npmrc")
-	mapped := map[string]string{} // @scope → registry
-	yarnrcs := projectYarnrcs(dir)
-	yarnrc := ""
-	if len(yarnrcs) > 0 {
-		yarnrc = yarnrcs[0]
+	scopes, err := a.scopesOf(dir)
+	if err != nil {
+		return res, err
 	}
-	for _, f := range yarnrcs { // nearest first: a nearer file's mapping wins, as in yarn
-		scopes, err := yamlMap(f, "npmScopes")
+	lock := lockOf(dir)
+	names, err := scopes.guardedNames(dir, lock.packages)
+	if err != nil {
+		return res, err
+	}
+	// A lockfile that cannot be read matters only to a project that uses a private scope: one
+	// whose package.json names one, or that maps a scope to a clowdr registry.
+	if lock.err != nil && (len(names) > 0 || scopes.mapsClowdr()) {
+		return res, lock.err
+	}
+	if len(names) == 0 {
+		return res, nil
+	}
+	res.Guarded = true
+	if lock.unsupported != "" {
+		res.Problems = append(res.Problems, npmProblem{"", fmt.Sprintf("%s cannot be checked (clowctl reads yarn.lock, package-lock.json and npm-shrinkwrap.json): its versions of %s are not verified", lock.unsupported, strings.Join(names, ", "))})
+	}
+	unmapped, bad := scopes.problems(names)
+	res.Problems = append(res.Problems, unmapped...)
+
+	served := registryDocs{a: a, clients: map[string]*api.Client{}, docs: map[string]*registryDoc{}}
+	for _, p := range lock.packages {
+		s := scopeOf(p.Name)
+		if !scopes.guarded[s] || bad[s] {
+			continue
+		}
+		reg := scopes.mapped[s]
+		doc, err := served.of(ctx, reg, p.Name)
 		if err != nil {
 			return res, err
 		}
+		if text := doc.problemWith(p, reg); text != "" {
+			res.Problems = append(res.Problems, npmProblem{p.Name, text})
+		}
+	}
+	return res, nil
+}
+
+// npmScopes is where a project's package scopes come from.
+type npmScopes struct {
+	mapped  map[string]string // @scope → the registry the project's files name
+	clowdr  map[string]bool   // registries known to be clowdr's
+	guarded map[string]bool   // scopes a login is for, and those mapped to a clowdr registry
+	yarnrc  string            // the project's nearest .yarnrc.yml, "" without one
+}
+
+// scopesOf reads the scopes of the project at dir. The nearest .yarnrc.yml wins, as in yarn, and
+// any of them over an .npmrc.
+func (a *app) scopesOf(dir string) (npmScopes, error) {
+	sc := npmScopes{mapped: map[string]string{}, clowdr: a.clowdrRegistries(), guarded: map[string]bool{}}
+	yarnrcs := projectYarnrcs(dir)
+	if len(yarnrcs) > 0 {
+		sc.yarnrc = yarnrcs[0]
+	}
+	for _, f := range yarnrcs {
+		scopes, err := yamlMap(f, "npmScopes")
+		if err != nil {
+			return sc, err
+		}
 		for s, n := range scopes {
-			if _, dup := mapped["@"+s]; dup {
+			if _, dup := sc.mapped["@"+s]; dup {
 				continue
 			}
 			if v, err := yamlChild(n, "npmRegistryServer", false); err == nil && v != nil {
-				mapped["@"+s] = normRegistry(v.Value)
+				sc.mapped["@"+s] = normRegistry(v.Value)
 			}
 		}
 	}
+	homeNpmrc, _ := homeFile(".npmrc")
 	if npmrc := findUp(dir, ".npmrc", homeNpmrc); npmrc != "" {
 		b, _ := os.ReadFile(npmrc)
 		for _, line := range strings.Split(string(b), "\n") {
 			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 			if s, isScope := strings.CutSuffix(strings.TrimSpace(k), ":registry"); ok && isScope && strings.HasPrefix(s, "@") {
-				if _, dup := mapped[s]; !dup {
-					mapped[s] = normRegistry(v)
+				if _, dup := sc.mapped[s]; !dup {
+					sc.mapped[s] = normRegistry(v)
 				}
 			}
 		}
 	}
-	clowdr := a.clowdrRegistries()
-	guarded := map[string]bool{}
 	if a.cfg.NPM != nil {
 		for _, l := range a.cfg.NPM.Logins {
 			for _, s := range l.Scopes {
-				guarded[s] = true
+				sc.guarded[s] = true
 			}
 		}
 	}
-	for s, reg := range mapped {
-		if clowdr[reg] {
-			guarded[s] = true
+	for s, reg := range sc.mapped {
+		if sc.clowdr[reg] {
+			sc.guarded[s] = true
 		}
 	}
+	return sc, nil
+}
 
-	var locked []lockedPackage
-	var lockErr error
-	lockDir, unsupported := "", ""
-	for _, f := range append(slices.Clone(lockfileNames), unsupportedLockfiles...) {
-		if p := findUp(dir, f, ""); p != "" && (lockDir == "" || len(filepath.Dir(p)) > len(lockDir)) {
-			lockDir = filepath.Dir(p)
+// mapsClowdr is whether the project maps any scope to a clowdr registry.
+func (sc npmScopes) mapsClowdr() bool {
+	for _, reg := range sc.mapped {
+		if sc.clowdr[reg] {
+			return true
 		}
 	}
-	for _, f := range unsupportedLockfiles {
-		if _, err := os.Stat(filepath.Join(lockDir, f)); lockDir != "" && err == nil {
-			unsupported = filepath.Join(lockDir, f)
-		}
-	}
-	if lockDir != "" {
-		locked, lockErr = lockedPackages(lockDir)
-	}
+	return false
+}
+
+// guardedNames are the packages of guarded scopes the project at dir depends on or locks.
+func (sc npmScopes) guardedNames(dir string, locked []lockedPackage) ([]string, error) {
 	deps, err := manifestDeps(dir)
 	if err != nil {
-		return res, err
+		return nil, err
 	}
 	used := map[string]bool{}
 	for _, d := range deps {
@@ -1035,90 +1082,126 @@ func (a *app) npmCheck(ctx context.Context, dir string) (npmCheckResult, error) 
 	}
 	names := make([]string, 0, len(used))
 	for n := range used {
-		if guarded[scopeOf(n)] {
+		if sc.guarded[scopeOf(n)] {
 			names = append(names, n)
 		}
 	}
 	sort.Strings(names)
-	// A lockfile that cannot be read matters only to a project that uses a private scope: one
-	// whose package.json names one, or that maps a scope to a clowdr registry.
-	mapsClowdr := false
-	for _, reg := range mapped {
-		mapsClowdr = mapsClowdr || clowdr[reg]
-	}
-	if lockErr != nil && (len(names) > 0 || mapsClowdr) {
-		return res, lockErr
-	}
-	if len(names) == 0 {
-		return res, nil
-	}
-	res.Guarded = true
-	if unsupported != "" {
-		res.Problems = append(res.Problems, npmProblem{"", fmt.Sprintf("%s cannot be checked (clowctl reads yarn.lock, package-lock.json and npm-shrinkwrap.json): its versions of %s are not verified", unsupported, strings.Join(names, ", "))})
-	}
-	where := yarnrc
+	return names, nil
+}
+
+// problems are the scopes of names that lead past the clowdr registry, each told once by its first
+// package; bad has those scopes.
+func (sc npmScopes) problems(names []string) (found []npmProblem, bad map[string]bool) {
+	where := sc.yarnrc
 	if where == "" {
 		where = ".yarnrc.yml"
 	}
-	badScope := map[string]bool{}
+	bad = map[string]bool{}
 	for _, n := range names {
 		s := scopeOf(n)
-		switch reg := mapped[s]; {
-		case badScope[s]:
+		switch reg := sc.mapped[s]; {
+		case bad[s]:
 		case reg == "":
-			badScope[s] = true
-			res.Problems = append(res.Problems, npmProblem{n, fmt.Sprintf("%s is used but %s does not map it to the clowdr registry, so it could be fetched from the public registry: clowctl npm setup --scope %s", s, where, s)})
-		case !clowdr[reg]:
-			badScope[s] = true
-			res.Problems = append(res.Problems, npmProblem{n, fmt.Sprintf("%s is mapped to %s, which is not a clowdr registry you know", s, reg)})
+			bad[s] = true
+			found = append(found, npmProblem{n, fmt.Sprintf("%s is used but %s does not map it to the clowdr registry, so it could be fetched from the public registry: clowctl npm setup --scope %s", s, where, s)})
+		case !sc.clowdr[reg]:
+			bad[s] = true
+			found = append(found, npmProblem{n, fmt.Sprintf("%s is mapped to %s, which is not a clowdr registry you know", s, reg)})
 		}
 	}
+	return found, bad
+}
 
-	docs := map[string]*registryDoc{}
-	clients := map[string]*api.Client{}
-	for _, p := range locked {
-		s := scopeOf(p.Name)
-		if !guarded[s] || badScope[s] {
-			continue
-		}
-		reg := mapped[s]
-		c, ok := clients[reg]
-		if !ok {
-			l := a.cfg.npmLogin(reg)
-			if l == nil {
-				tok, _ := yamlGet(homeYarnrc, "npmRegistries", reg, "npmAuthToken")
-				if tok == "" {
-					return res, fmt.Errorf("no npm token for %s to check %s: clowctl npm login", reg, p.Name)
-				}
-				l = &NPMLogin{Registry: reg, Token: tok, Name: "(from ~/.yarnrc.yml)"}
-			}
-			if c, err = a.npmTokenClient(ctx, l); err != nil {
-				return res, err
-			}
-			clients[reg] = c
-		}
-		doc, ok := docs[p.Name]
-		if !ok {
-			doc = &registryDoc{}
-			err := c.Do(ctx, "GET", "/npm/"+strings.Replace(p.Name, "/", "%2f", 1), nil, doc)
-			var se *api.StatusError
-			if errors.As(err, &se) && se.Status == 404 {
-				doc = nil
-			} else if err != nil {
-				return res, fmt.Errorf("%s: %w", p.Name, err)
-			}
-			docs[p.Name] = doc
-		}
-		switch {
-		case doc == nil:
-			res.Problems = append(res.Problems, npmProblem{p.Name, fmt.Sprintf("%s@%s is not in %s (removed, or your token cannot read it): yarn up %s", p.Name, p.Version, reg, p.Name)})
-		case doc.Versions[p.Version] == nil:
-			res.Problems = append(res.Problems, npmProblem{p.Name, fmt.Sprintf("%s@%s was removed by retention (latest is %s): yarn up %s", p.Name, p.Version, doc.DistTags["latest"], p.Name)})
-		case doc.Versions[p.Version].Deprecated != "":
-			res.Problems = append(res.Problems, npmProblem{p.Name, fmt.Sprintf("%s@%s is deprecated (%s): yarn up %s", p.Name, p.Version, doc.Versions[p.Version].Deprecated, p.Name)})
+// projectLock is the lockfile nearest to a project.
+type projectLock struct {
+	packages    []lockedPackage
+	unsupported string // a lockfile of another package manager beside it, or instead of it
+	err         error
+}
+
+func lockOf(dir string) projectLock {
+	var lock projectLock
+	at := ""
+	for _, f := range append(slices.Clone(lockfileNames), unsupportedLockfiles...) {
+		if p := findUp(dir, f, ""); p != "" && (at == "" || len(filepath.Dir(p)) > len(at)) {
+			at = filepath.Dir(p)
 		}
 	}
-	return res, nil
+	if at == "" {
+		return lock
+	}
+	for _, f := range unsupportedLockfiles {
+		if _, err := os.Stat(filepath.Join(at, f)); err == nil {
+			lock.unsupported = filepath.Join(at, f)
+		}
+	}
+	lock.packages, lock.err = lockedPackages(at)
+	return lock
+}
+
+// registryDocs asks the registries for packages, each once.
+type registryDocs struct {
+	a       *app
+	clients map[string]*api.Client
+	docs    map[string]*registryDoc
+}
+
+// of is what the registry reg serves of a package; nil when it has none, or the token cannot read it.
+func (r registryDocs) of(ctx context.Context, reg, name string) (*registryDoc, error) {
+	c, err := r.client(ctx, reg, name)
+	if err != nil {
+		return nil, err
+	}
+	doc, ok := r.docs[name]
+	if !ok {
+		doc = &registryDoc{}
+		err := c.Do(ctx, "GET", "/npm/"+strings.Replace(name, "/", "%2f", 1), nil, doc)
+		var se *api.StatusError
+		if errors.As(err, &se) && se.Status == 404 {
+			doc = nil
+		} else if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		r.docs[name] = doc
+	}
+	return doc, nil
+}
+
+// client is the registry's client: with the token of a login, or the one yarn keeps in the home folder.
+func (r registryDocs) client(ctx context.Context, reg, name string) (*api.Client, error) {
+	if c, ok := r.clients[reg]; ok {
+		return c, nil
+	}
+	l := r.a.cfg.npmLogin(reg)
+	if l == nil {
+		homeYarnrc, _ := homeFile(".yarnrc.yml")
+		tok, _ := yamlGet(homeYarnrc, "npmRegistries", reg, "npmAuthToken")
+		if tok == "" {
+			return nil, fmt.Errorf("no npm token for %s to check %s: clowctl npm login", reg, name)
+		}
+		l = &NPMLogin{Registry: reg, Token: tok, Name: "(from ~/.yarnrc.yml)"}
+	}
+	c, err := r.a.npmTokenClient(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	r.clients[reg] = c
+	return c, nil
+}
+
+// problemWith is what is wrong with the locked version of a package, "" when it is served; a nil
+// doc is a package the registry does not have.
+func (d *registryDoc) problemWith(p lockedPackage, reg string) string {
+	switch {
+	case d == nil:
+		return fmt.Sprintf("%s@%s is not in %s (removed, or your token cannot read it): yarn up %s", p.Name, p.Version, reg, p.Name)
+	case d.Versions[p.Version] == nil:
+		return fmt.Sprintf("%s@%s was removed by retention (latest is %s): yarn up %s", p.Name, p.Version, d.DistTags["latest"], p.Name)
+	case d.Versions[p.Version].Deprecated != "":
+		return fmt.Sprintf("%s@%s is deprecated (%s): yarn up %s", p.Name, p.Version, d.Versions[p.Version].Deprecated, p.Name)
+	}
+	return ""
 }
 
 type registryDoc struct {

@@ -119,7 +119,7 @@ registry, stops the deploy. --allow-outdated deploys anyway and is recorded in t
 	cmd.Flags().StringVar(&tag, "tag", "", "image tag (default: git commit)")
 	cmd.Flags().BoolVar(&noGC, "no-gc", false, "keep older local images and the build cache as they are")
 	cmd.Flags().StringVar(&keepCache, "keep-cache", "20GB", "build cache to keep after deploying (empty: do not touch)")
-	cmd.Flags().BoolVar(&a.allowOutdated, "allow-outdated", false, "skip the check of locked packages from clowdr registries (clowctl npm check); recorded in the release")
+	cmd.Flags().BoolVar(&a.allowOutdated, api.FeatureAllowOutdated, false, "skip the check of locked packages from clowdr registries (clowctl npm check); recorded in the release")
 	noHooksFlags(cmd, &a.noHooks)
 	return cmd
 }
