@@ -5,44 +5,44 @@ __metadata:
   version: 10
   cacheKey: 10c0
 
-"@veksa/shallowlint-darwin-arm64@npm:0.6.1":
-  version: 0.6.1
-  resolution: "@veksa/shallowlint-darwin-arm64@npm:0.6.1"
+"@veksa/shallowlint-darwin-arm64@npm:0.6.4":
+  version: 0.6.4
+  resolution: "@veksa/shallowlint-darwin-arm64@npm:0.6.4"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-darwin-x64@npm:0.6.1":
-  version: 0.6.1
-  resolution: "@veksa/shallowlint-darwin-x64@npm:0.6.1"
+"@veksa/shallowlint-darwin-x64@npm:0.6.4":
+  version: 0.6.4
+  resolution: "@veksa/shallowlint-darwin-x64@npm:0.6.4"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-linux-arm64@npm:0.6.1":
-  version: 0.6.1
-  resolution: "@veksa/shallowlint-linux-arm64@npm:0.6.1"
+"@veksa/shallowlint-linux-arm64@npm:0.6.4":
+  version: 0.6.4
+  resolution: "@veksa/shallowlint-linux-arm64@npm:0.6.4"
   conditions: os=linux & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-linux-x64@npm:0.6.1":
-  version: 0.6.1
-  resolution: "@veksa/shallowlint-linux-x64@npm:0.6.1"
+"@veksa/shallowlint-linux-x64@npm:0.6.4":
+  version: 0.6.4
+  resolution: "@veksa/shallowlint-linux-x64@npm:0.6.4"
   conditions: os=linux & cpu=x64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-win32-arm64@npm:0.6.1":
-  version: 0.6.1
-  resolution: "@veksa/shallowlint-win32-arm64@npm:0.6.1"
+"@veksa/shallowlint-win32-arm64@npm:0.6.4":
+  version: 0.6.4
+  resolution: "@veksa/shallowlint-win32-arm64@npm:0.6.4"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@veksa/shallowlint-win32-x64@npm:0.6.1":
-  version: 0.6.1
-  resolution: "@veksa/shallowlint-win32-x64@npm:0.6.1"
+"@veksa/shallowlint-win32-x64@npm:0.6.4":
+  version: 0.6.4
+  resolution: "@veksa/shallowlint-win32-x64@npm:0.6.4"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -51,20 +51,20 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "root-workspace-0b6124@workspace:."
   dependencies:
-    shallowlint: "npm:^0.6.1"
+    shallowlint: "npm:^0.6.4"
   languageName: unknown
   linkType: soft
 
-"shallowlint@npm:^0.6.1":
-  version: 0.6.1
-  resolution: "shallowlint@npm:0.6.1"
+"shallowlint@npm:^0.6.4":
+  version: 0.6.4
+  resolution: "shallowlint@npm:0.6.4"
   dependencies:
-    "@veksa/shallowlint-darwin-arm64": "npm:0.6.1"
-    "@veksa/shallowlint-darwin-x64": "npm:0.6.1"
-    "@veksa/shallowlint-linux-arm64": "npm:0.6.1"
-    "@veksa/shallowlint-linux-x64": "npm:0.6.1"
-    "@veksa/shallowlint-win32-arm64": "npm:0.6.1"
-    "@veksa/shallowlint-win32-x64": "npm:0.6.1"
+    "@veksa/shallowlint-darwin-arm64": "npm:0.6.4"
+    "@veksa/shallowlint-darwin-x64": "npm:0.6.4"
+    "@veksa/shallowlint-linux-arm64": "npm:0.6.4"
+    "@veksa/shallowlint-linux-x64": "npm:0.6.4"
+    "@veksa/shallowlint-win32-arm64": "npm:0.6.4"
+    "@veksa/shallowlint-win32-x64": "npm:0.6.4"
   dependenciesMeta:
     "@veksa/shallowlint-darwin-arm64":
       optional: true
@@ -80,6 +80,6 @@ __metadata:
       optional: true
   bin:
     shallowlint: npm/shallowlint.js
-  checksum: 10c0/944aa18024f0e39d6818e156efaa2a7ec1db3db916b063d0623dc1ce513ebc0c31cd4a471b7ca6d911bcb62bb552641a7bf11a5fc9fba4ab754ddb7c1964001f
+  checksum: 10c0/4717d86f048bfcdb226b00bbee036d8fbaceeb8db59315144133a3e08f0e4bd6a8c3e37e5bed605ff6cd27e2cc89d6ce3bf1f4eae4daea2b64324bf7bf91e71b
   languageName: node
   linkType: hard

@@ -1,15 +1,4 @@
 {
   "shallowlint": 1,
-  "findings": {
-    "long-function:internal/analytics/digest.go#eventLines": 3,
-    "long-function:internal/cli/npm.go#npmCheck": 3,
-    "long-function:internal/daemon/daemon.go#Run": 4,
-    "long-function:internal/deploy/engine.go#Deploy": 3,
-    "long-function:internal/deploy/rename.go#RenameProject": 4,
-    "twin-constant:internal/api+internal/cli": 1,
-    "twin-constant:internal/cli+pluginsdk": 1,
-    "twin-constant:internal/cli+sdk/node/src/profile": 1,
-    "twin-constant:internal/config+internal/plugin": 1,
-    "twin-constant:internal/ingress+internal/plugin": 1
-  }
+  "findings": {}
 }
